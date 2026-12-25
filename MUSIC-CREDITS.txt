@@ -1,0 +1,25 @@
+War Chaos — Background Music (CC0 / Public Domain)
+==================================================
+
+The launcher and website play an epic orchestral/military score under the
+Creative Commons CC0 (Public Domain) licence. No attribution is required,
+but credits are given below in good faith.
+
+1. war-theme.ogg
+   Title:  War Theme (orchestral war theme)
+   Author: Spring Spring
+   Source: https://opengameart.org/content/war-theme
+   License: CC0 (http://creativecommons.org/publicdomain/zero/1.0/)
+   File:   website/audio/war-theme.ogg
+
+2. battle-theme-a.mp3
+   Title:  Battle Theme A (epic battle theme)
+   Author: cynicmusic
+   Source: https://opengameart.org/content/battle-theme-a
+   License: CC0 (http://creativecommons.org/publicdomain/zero/1.0/)
+   File:   website/audio/battle-theme-a.mp3
+
+Both tracks loop seamlessly in the launcher and website background player.
+The music starts on the first user interaction (browsers block autoplay) and
+can be muted/unmuted with the volume slider in the launcher UI and on the
+website landing page.
