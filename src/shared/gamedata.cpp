@@ -117,7 +117,7 @@ std::string CloudEmailForCallsign(const std::string& callsign)
     {
         email += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
-    email += "@warchaos.local";
+    email += "@warchaos.com";
     return email;
 }
 
@@ -178,6 +178,13 @@ static unsigned long long JsonULLValue(const std::string& json, const std::strin
     return std::strtoull(json.substr(pos, end - pos).c_str(), nullptr, 10);
 }
 
+static std::string JsonAuthErrorMessage(const std::string& json)
+{
+    std::string message = JsonStringValue(json, "msg");
+    if (message.empty()) message = JsonStringValue(json, "error_description");
+    return message;
+}
+
 // Build the Supabase REST URL with the apikey query param.
 static std::string SupabaseUrl(const std::string& path)
 {
@@ -220,7 +227,7 @@ static std::string CurlJsonRequest(const char* method, const std::string& url, c
 }
 
 // ---- Cloud login (background thread friendly; caller must run on std::thread) ----
-static bool CloudDoLogin(const std::string& callsign, const std::string& password)
+static bool CloudDoLogin(const std::string& callsign, const std::string& password, std::string& errorMessage)
 {
     std::string email = CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=password";
@@ -228,15 +235,21 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
                        ",\"password\":" + JsonQuote(password) + "}";
 
     std::string resp = CurlJsonRequest("POST", url, json);
-    if (resp.empty()) return false;
+    if (resp.empty())
+    {
+        errorMessage = "Login failed: no response from server";
+        return false;
+    }
 
     gCloudAccessToken = JsonStringValue(resp, "access_token");
     gCloudUserId = JsonStringValue(resp, "id");
-    return !gCloudAccessToken.empty() && !gCloudUserId.empty();
+    if (!gCloudAccessToken.empty() && !gCloudUserId.empty()) return true;
+    errorMessage = JsonAuthErrorMessage(resp);
+    return false;
 }
 
 // ---- Cloud register ----
-static bool CloudDoRegister(const std::string& callsign, const std::string& password)
+static bool CloudDoRegister(const std::string& callsign, const std::string& password, std::string& errorMessage)
 {
     std::string email = CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/signup";
@@ -245,18 +258,25 @@ static bool CloudDoRegister(const std::string& callsign, const std::string& pass
                        ",\"data\":{\"callsign\":" + JsonQuote(callsign) + "}}";
 
     std::string resp = CurlJsonRequest("POST", url, json);
-    if (resp.empty()) return false;
+    if (resp.empty())
+    {
+        errorMessage = "Registration failed: no response from server";
+        return false;
+    }
 
     // On success, Supabase returns the user including access_token and id.
     gCloudAccessToken = JsonStringValue(resp, "access_token");
     gCloudUserId = JsonStringValue(resp, "id");
-    return !gCloudAccessToken.empty() && !gCloudUserId.empty();
+    if (!gCloudAccessToken.empty() && !gCloudUserId.empty()) return true;
+    errorMessage = JsonAuthErrorMessage(resp);
+    return false;
 }
 
 void CloudLogin(const std::string& callsign, const std::string& password)
 {
     gCloudStatus = "Authenticating...";
-    if (CloudDoLogin(callsign, password))
+    std::string errorMessage;
+    if (CloudDoLogin(callsign, password, errorMessage))
     {
         gCloudLoggedIn = true;
         gCloudCallsign = callsign;
@@ -265,7 +285,7 @@ void CloudLogin(const std::string& callsign, const std::string& password)
     else
     {
         gCloudLoggedIn = false;
-        gCloudStatus = "Invalid login";
+        gCloudStatus = errorMessage.empty() ? "Invalid login" : errorMessage;
     }
     gCloudBusy = false;
 }
@@ -273,7 +293,8 @@ void CloudLogin(const std::string& callsign, const std::string& password)
 void CloudRegister(const std::string& callsign, const std::string& password)
 {
     gCloudStatus = "Creating account...";
-    if (CloudDoRegister(callsign, password))
+    std::string errorMessage;
+    if (CloudDoRegister(callsign, password, errorMessage))
     {
         gCloudLoggedIn = true;
         gCloudCallsign = callsign;
@@ -282,7 +303,7 @@ void CloudRegister(const std::string& callsign, const std::string& password)
     else
     {
         gCloudLoggedIn = false;
-        gCloudStatus = "Registration failed";
+        gCloudStatus = errorMessage.empty() ? "Registration failed" : errorMessage;
     }
     gCloudBusy = false;
 }

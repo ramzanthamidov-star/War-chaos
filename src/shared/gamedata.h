@@ -80,7 +80,7 @@ inline bool DeveloperUnlockAll()
     return gCloudLoggedIn && gCloudIsDeveloper;
 }
 
-// Convert a callsign to a Supabase Auth email: lowercase + @warchaos.local
+// Convert a callsign to a Supabase Auth email: lowercase + @warchaos.com
 std::string CloudEmailForCallsign(const std::string& callsign);
 
 // Asynchronous cloud operations (run on background std::thread).
