@@ -347,7 +347,7 @@ Rectangle GetClassTabRect(int tab, int screenWidth);
 void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask);
 void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Nation playerNation, int thunderMetal);
 Rectangle GetUpgradeButtonRect(int screenWidth, int screenHeight, int line);
-void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign);
+void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign, bool armourMode);
 int GetTechNodeLane(int row);
 Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll);
 Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight);
@@ -1596,6 +1596,7 @@ struct LanSession
 enum class GameScreen
 {
     Login,
+    Tutorial,
     NationSelect,
     TechTree,
     TankSelect,
@@ -1609,4 +1610,10 @@ enum class GameScreen
 // Developer build: the whole tech tree is flown instantly, no research needed.
 // Flip to false to restore the Thunder Metal progression grind.
 constexpr bool kDevUnlockAll = true;
+
+// Game version displayed on menus.
+constexpr const char* kGameVersion = "v0.2.0";
+
+// Tutorial screen drawing.
+void DrawTutorialScreen(int screenWidth, int screenHeight, const std::string& callsign);
 

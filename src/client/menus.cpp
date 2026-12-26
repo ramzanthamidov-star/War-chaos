@@ -254,7 +254,7 @@ static void DrawMenuEmbers(int screenWidth, int screenHeight)
     }
 }
 
-void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign)
+void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign, bool armourMode)
 {
     Vector2 mouse = GetMousePosition();
     DrawRectangleGradientV(0, 0, screenWidth, screenHeight, Color{8, 8, 10, 255}, Color{30, 18, 10, 255});
@@ -265,7 +265,12 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
     const char* title = "WAR CHAOS";
     DrawText(title, screenWidth/2 - MeasureText(title, 38)/2 + 2, 16, 38, Color{0, 0, 0, 150});
     DrawText(title, screenWidth/2 - MeasureText(title, 38)/2, 14, 38, Color{218, 200, 162, 255});
-    DrawText(TextFormat("THUNDER METAL: %d", thunderMetal), screenWidth - 265, 32, 18, GOLD);
+
+    // Cooler thunder metal counter with glow
+    DrawRectangleRounded({static_cast<float>(screenWidth) - 300.0f, 20.0f, 270.0f, 40.0f}, 0.5f, 8, {4, 4, 6, 220});
+    DrawRectangleRoundedLines({static_cast<float>(screenWidth) - 300.0f, 20.0f, 270.0f, 40.0f}, 0.5f, 2.0f, GOLD);
+    DrawText(TextFormat("THUNDER METAL  %05d", thunderMetal), screenWidth - 280, 30, 22, GOLD);
+    DrawText(kGameVersion, screenWidth - 280, 54, 16, Color{150, 160, 162, 180});
 
     // Logged-in callsign in the top-left corner.
     if (!callsign.empty())
@@ -280,12 +285,23 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
     DrawTexturePro(logoTexture, {0.0f, 0.0f, static_cast<float>(kLogoWidth), static_cast<float>(kLogoHeight)},
                    logoDest, {0.0f, 0.0f}, 0.0f, WHITE);
 
-    const char* subtitle = "Choose a nation to open its aircraft tech tree";
+    const char* subtitle = armourMode ? "CHOOSE YOUR ARMOUR DIVISION" : "CHOOSE YOUR AIR FORCE";
     DrawText(subtitle, screenWidth/2 - MeasureText(subtitle, 19)/2, 162, 19, Color{205, 218, 220, 225});
+
+    // Card sizing: smaller for tanks
+    float cardScale = armourMode ? 0.85f : 1.0f;
 
     for (int nation = 0; nation < 4; ++nation)
     {
-        Rectangle card = GetNationCardRect(nation, screenWidth, screenHeight);
+        Rectangle baseCard = GetNationCardRect(nation, screenWidth, screenHeight);
+        Rectangle card = baseCard;
+        if (armourMode)
+        {
+            card.width *= cardScale;
+            card.height *= cardScale;
+            card.x = baseCard.x + (baseCard.width - card.width) * 0.5f;
+            card.y = baseCard.y + (baseCard.height - card.height) * 0.1f;
+        }
         bool hovered = CheckCollisionPointRec(mouse, card);
         bool selected = nation == selectedNation;
         Color nationColor = GetNationInterfaceColor(static_cast<Nation>(nation));
@@ -300,39 +316,71 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
 
         int x = static_cast<int>(card.x) + 20;
         int y = static_cast<int>(card.y) + 30;
-        const char* nationName = nation == static_cast<int>(Nation::Axis) ? "AXIS / ALT-HISTORY" : GetNationName(static_cast<Nation>(nation));
-        DrawText(nationName, x, y, 24, RAYWHITE);
-        DrawText(GetNationSubtitle(nation), x, y + 36, 14, nationColor);
 
-        // Era span from the actual roster.
-        int firstYear = GetAircraftSpec(nation*kAircraftsPerNation).year;
-        int lastYear = GetAircraftSpec(nation*kAircraftsPerNation + kAircraftsPerNation - 1).year;
-        DrawText(TextFormat("%d - %d", firstYear, lastYear), x, y + 72, 16, Color{215, 220, 222, 230});
-        DrawText(TextFormat("%d aircraft", kAircraftsPerNation), x, y + 98, 15, Color{180, 190, 192, 220});
-
-        // Flavour: list the first and last aircraft in the line.
-        DrawText("First:", x, y + 140, 13, Color{150, 160, 162, 210});
-        DrawText(GetAircraftSpec(nation*kAircraftsPerNation).name, x, y + 160, 15, Color{215, 220, 222, 235});
-        DrawText("Final:", x, y + 196, 13, Color{150, 160, 162, 210});
-        DrawText(GetAircraftSpec(nation*kAircraftsPerNation + kAircraftsPerNation - 1).name, x, y + 216, 15, Color{215, 220, 222, 235});
-
-        if (nation == static_cast<int>(Nation::Axis))
+        if (armourMode)
         {
-            DrawText("Entries after 1944 are fictional", x, y + 256, 13, Color{230, 129, 59, 235});
-            DrawText("alternate-history designs mixing", x, y + 276, 13, Color{230, 129, 59, 235});
-            DrawText("captured foreign technology.", x, y + 296, 13, Color{230, 129, 59, 235});
+            // Tank descriptions
+            const char* tankNames[] = {
+                "MATILDA II - INFANTRY TANK",
+                "M4 SHERMAN - MEDIUM TANK",
+                "T-34/85 - MEDIUM TANK",
+                "TIGER I - HEAVY TANK"
+            };
+            const char* tankDescs[] = {
+                "British infantry tank with thick armour",
+                "American reliable workhorse medium tank",
+                "Soviet sloped armour breakthrough tank",
+                "German heavy tank with devastating firepower"
+            };
+            DrawText(tankNames[nation], x, y, 22, RAYWHITE);
+            DrawText(tankDescs[nation], x, y + 28, 14, nationColor);
+            DrawText("TANK DIVISION", x, y + 52, 15, Color{215, 129, 59, 235});
         }
         else
         {
-            DrawText("Historically accurate progression", x, y + 256, 13, Color{150, 168, 170, 220});
-            DrawText("through real service aircraft.", x, y + 276, 13, Color{150, 168, 170, 220});
+            const char* nationName = nation == static_cast<int>(Nation::Axis) ? "AXIS / ALT-HISTORY" : GetNationName(static_cast<Nation>(nation));
+            DrawText(nationName, x, y, 22, RAYWHITE);
+            DrawText(GetNationSubtitle(nation), x, y + 28, 14, nationColor);
+
+            // Era span from the actual roster.
+            int firstYear = GetAircraftSpec(nation*kAircraftsPerNation).year;
+            int lastYear = GetAircraftSpec(nation*kAircraftsPerNation + kAircraftsPerNation - 1).year;
+            DrawText(TextFormat("%d - %d", firstYear, lastYear), x, y + 52, 15, Color{215, 220, 222, 230});
+            DrawText(TextFormat("%d aircraft", kAircraftsPerNation), x, y + 76, 14, Color{180, 190, 192, 220});
         }
 
         const char* enterText = hovered || selected ? "CLICK OR PRESS ENTER" : "";
-        DrawText(enterText, x, static_cast<int>(card.y + card.height) - 38, 13, GOLD);
+        DrawText(enterText, x, static_cast<int>(card.y + card.height) - 30, 13, GOLD);
     }
 
-    DrawText("Left/Right: choose nation   |   Enter/click: open tech tree   |   Esc: quit",
+    // Sparkling particles at bottom for tank tab
+    if (armourMode)
+    {
+        static struct TSpark { float x, y, speed; } tankSparks[30];
+        static bool tankSparksInit = false;
+        if (!tankSparksInit)
+        {
+            for (int i = 0; i < 30; ++i)
+            {
+                tankSparks[i].x = static_cast<float>(GetRandomValue(0, screenWidth));
+                tankSparks[i].y = static_cast<float>(GetRandomValue(screenHeight*0.85f, screenHeight));
+                tankSparks[i].speed = static_cast<float>(GetRandomValue(2, 8));
+            }
+            tankSparksInit = true;
+        }
+        float t = static_cast<float>(GetTime());
+        for (auto& s : tankSparks)
+        {
+            s.y -= s.speed * 0.5f * GetFrameTime();
+            s.x += sinf(t*2.0f + s.speed*3.0f)*8.0f*GetFrameTime();
+            if (s.y < screenHeight*0.80f) { s.y = static_cast<float>(screenHeight); s.x = static_cast<float>(GetRandomValue(0, screenWidth)); }
+            Color sparkCol = {255, 220, 100, static_cast<unsigned char>(150 + 100 * sinf(t*3.0f + s.speed))};
+            DrawCircle(static_cast<int>(s.x), static_cast<int>(s.y), 2.0f, sparkCol);
+            DrawCircle(static_cast<int>(s.x), static_cast<int>(s.y), 1.0f, {255, 255, 255, 220});
+        }
+    }
+
+    DrawText("Left/Right: choose division   |   Enter/click: open tree   |   Esc: quit",
              24, screenHeight - 30, 13, Color{150, 160, 162, 200});
 }
 

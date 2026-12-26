@@ -876,8 +876,8 @@ int main(int argc, char** argv)
                 }
                 else if (CheckCollisionPointRec(menuMouse, guestBtn))
                 {
-                    screen = GameScreen::NationSelect;
-                    continue;
+                    // Guest play removed — login is required to enter the game.
+                    gCloudStatus = "Login or register to play";
                 }
                 else
                 {
@@ -911,10 +911,10 @@ int main(int argc, char** argv)
                 }).detach();
             }
 
-            // Cloud save loaded: enter the game
+            // Cloud save loaded: enter the game - go to tutorial first
             if (gCloudLoggedIn && !gCloudBusy && gCloudLoadStarted && gCloudLoadDone)
             {
-                screen = GameScreen::NationSelect;
+                screen = GameScreen::Tutorial;
                 continue;
             }
 
@@ -948,6 +948,9 @@ int main(int argc, char** argv)
             int titleSize = 64;
             int tw = MeasureText(title, titleSize);
             DrawText(title, w/2 - tw/2, static_cast<int>(h*0.18f), titleSize, {216, 200, 160, 255});
+
+            // Version display
+            DrawText(kGameVersion, w/2 - MeasureText(kGameVersion, 20)/2, static_cast<int>(h*0.18f) + titleSize + 8, 20, Color{150, 160, 162, 200});
 
             // Callsign field
             Rectangle cf = callsignField;
@@ -1012,6 +1015,55 @@ int main(int argc, char** argv)
             continue;
         }
 
+        if (screen == GameScreen::Tutorial)
+        {
+            int w = GetScreenWidth();
+            int h = GetScreenHeight();
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                screen = GameScreen::NationSelect;
+                continue;
+            }
+
+            BeginDrawing();
+            ClearBackground({8, 8, 10, 255});
+
+            // Title
+            const char* tutTitle = "BRIEFING";
+            int tw = MeasureText(tutTitle, 56);
+            DrawText(tutTitle, w/2 - tw/2, h*0.12f, 56, {216, 200, 160, 255});
+
+            // Tutorial text
+            const char* lines[] = {
+                "WELCOME PILOT,",
+                "",
+                "1. PICK YOUR NATION - SELECT AIR FORCE OR ARMOUR",
+                "2. RESEARCH AND UNLOCK AIRCRAFT AND TANKS",
+                "3. FLY COMBAT SORTIES TO EARN THUNDER METAL",
+                "4. YOUR PROGRESS SAVES TO THE CLOUD AUTOMATICALLY",
+                "",
+                "GOOD LUCK, COMMANDER.",
+            };
+            float lineY = h*0.30f;
+            for (const char* line : lines)
+            {
+                int lw = MeasureText(line, 20);
+                Color lineColor = (line[0] == '\0' || line[0] == 'W' || line[0] == 'G') ? Color{217, 119, 6, 255} : Color{200, 210, 215, 240};
+                DrawText(line, w/2 - lw/2, static_cast<int>(lineY), 20, lineColor);
+                lineY += 34.0f;
+            }
+
+            // Hint
+            DrawText("PRESS ENTER OR CLICK TO CONTINUE",
+                     w/2 - MeasureText("PRESS ENTER OR CLICK TO CONTINUE", 16)/2,
+                     h - 60, 16, {150, 160, 162, 200});
+
+            if (IsKeyPressed(KEY_ESCAPE)) break;
+
+            EndDrawing();
+            continue;
+        }
+
         if (screen == GameScreen::NationSelect)
         {
             if (IsKeyPressed(KEY_LEFT)) menuNation = (menuNation + 3)%4;
@@ -1053,7 +1105,7 @@ int main(int argc, char** argv)
 
             BeginDrawing();
             ClearBackground({10, 18, 30, 255});
-            DrawNationSelectMenu(screenWidth, screenHeight, menuNation, thunderMetal, logoTexture, gCloudCallsign);
+            DrawNationSelectMenu(screenWidth, screenHeight, menuNation, thunderMetal, logoTexture, gCloudCallsign, armourMode);
             // Vehicle-class tabs: the same nations field both arms.
             for (int tab = 0; tab < 2; ++tab)
             {
@@ -1121,7 +1173,6 @@ int main(int argc, char** argv)
 
             Vector2 menuMouse = GetMousePosition();
             bool startRequested = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-            bool researchRequested = false;
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 for (int nodeRow = 0; nodeRow < kAircraftsPerNation; ++nodeRow)
@@ -1133,7 +1184,6 @@ int main(int argc, char** argv)
                     }
                 }
                 if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
-                if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
                 if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
                     && CheckCollisionPointRec(menuMouse, GetLanTreeButtonRect(screenWidth, screenHeight)))
                 {
@@ -1144,18 +1194,8 @@ int main(int argc, char** argv)
                 }
             }
 
-            // Researching spends Thunder Metal once and unlocks the aircraft permanently.
-            if (IsKeyPressed(KEY_R)) researchRequested = true;
-            if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
-            {
-                int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
-                if (thunderMetal >= cost)
-                {
-                    thunderMetal -= cost;
-                    unlockedMask |= (1ULL << selectedSpecIndex);
-                    SaveProgress(thunderMetal, unlockedMask, tankMask);
-                }
-            }
+            // Researching is handled via the research button only.
+
 
             if (previewSpecIndex != selectedSpecIndex)
             {
@@ -1244,7 +1284,6 @@ int main(int argc, char** argv)
 
             Vector2 menuMouse = GetMousePosition();
             bool deploy = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-            bool research = IsKeyPressed(KEY_R);
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 for (int row = 0; row < count; ++row)
@@ -1285,20 +1324,6 @@ int main(int argc, char** argv)
             int specIndex = base + selectedTankRow;
             const TankSpec& spec = GetTankSpec(specIndex);
             bool unlocked = kDevUnlockAll || spec.tier == 1 || (tankMask & (1ULL << specIndex)) != 0;
-
-            if (research && !unlocked)
-            {
-                int cost = GetTankUnlockCost(spec);
-                if (thunderMetal >= cost)
-                {
-                    thunderMetal -= cost;
-                    tankMask |= (1ULL << specIndex);
-                    unlocked = true;
-                    progressDirty = true;
-                    SaveProgress(thunderMetal, unlockedMask, tankMask);
-                    progressDirty = false;
-                }
-            }
 
             if (deploy && unlocked)
             {
@@ -1784,7 +1809,7 @@ int main(int argc, char** argv)
                 ? (g_tankNetActive && lan.active && lan.tankMode)
                 : (lan.active && !lan.tankMode);
             bool returnToHq = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-            bool retrySortie = !multiplayerDebrief && IsKeyPressed(KEY_R);
+            bool retrySortie = CheckCollisionPointRec(menuMouse, GetRetryButtonRect(screenWidth, screenHeight)) && !multiplayerDebrief;
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 if (CheckCollisionPointRec(menuMouse, GetHqButtonRect(screenWidth, screenHeight))) returnToHq = true;
@@ -1843,7 +1868,7 @@ int main(int argc, char** argv)
             const bool tankMultiplayer = g_tankNetActive && lan.active && lan.tankMode;
 
             if (IsKeyPressed(KEY_ESCAPE)) break;
-            if (!tankMultiplayer && IsKeyPressed(KEY_R) && !playerTank.wreck)
+            if (!tankMultiplayer && !playerTank.wreck)
             {
                 ResetTankScenario(tanks, tanks[0].specIndex, GetTankSpec(tanks[0].specIndex).nation);
                 tankShells.clear();
@@ -2695,22 +2720,6 @@ int main(int argc, char** argv)
         }
 
         if (IsKeyPressed(KEY_C)) cockpitView = !cockpitView;
-
-        if (!aircraftMultiplayer && IsKeyPressed(KEY_R))
-        {
-            ResetScenario(aircraft, selectedSpecIndex, !anyTestMode);
-            bullets.clear();
-            missiles.clear();
-            flares.clear();
-            effects.particles.clear();
-            effects.debris.clear();
-            score = 0;
-            waveResetTimer = 0.0f;
-            hitMarkerTimer = 0.0f;
-            playerHitTimer = 0.0f;
-            lossTimer = 0.0f;
-            virtualMouse = {screenWidth*0.5f, screenHeight*0.5f};
-        }
 
         Vector2 mouseDelta = GetMouseDelta();
         virtualMouse.x = std::clamp(virtualMouse.x + mouseDelta.x, 0.0f, static_cast<float>(screenWidth));

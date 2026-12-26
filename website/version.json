@@ -1,6 +1,6 @@
 {
   "name": "War Chaos",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "WWII Tactical Air & Armour Combat",
   "releasesBase": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download",
   "client": {
@@ -15,5 +15,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "War Chaos 1.0.0 initial release. Unpack the launcher beside the game client, then run the launcher."
+  "notes": "War Chaos 0.2.0 - Full release with Supabase account system, tutorial, cooler UI. Login required to play."
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WarChaos LANGUAGES CXX)
+project(WarChaos LANGUAGES CXX VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,7 @@ function(link_raylib_library target_name)
     endif()
 endfunction()
 
-add_executable(ww2_dogfight
+add_executable(WarChaos
     src/shared/gamedata.cpp
     src/game/sim_aircraft.cpp
     src/game/sim_tank.cpp
@@ -46,26 +46,26 @@ add_executable(ww2_dogfight
     src/client/main.cpp)
 if(WIN32)
     # GUI subsystem: no console window alongside the game.
-    set_target_properties(ww2_dogfight PROPERTIES WIN32_EXECUTABLE TRUE)
+    set_target_properties(WarChaos PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
-link_raylib_library(ww2_dogfight)
+link_raylib_library(WarChaos)
 
 if(WIN32)
-    target_link_libraries(ww2_dogfight PRIVATE ws2_32)
+    target_link_libraries(WarChaos PRIVATE ws2_32)
 endif()
 
-add_custom_command(TARGET ww2_dogfight POST_BUILD
+add_custom_command(TARGET WarChaos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/assets
-            $<TARGET_FILE_DIR:ww2_dogfight>/assets)
+            $<TARGET_FILE_DIR:WarChaos>/assets)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(ww2_dogfight PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(WarChaos PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 # ── War Chaos Launcher — the double-clickable front door ─────────────────
-add_executable(warchaos_launcher src/launcher/main.cpp)
-link_raylib_library(warchaos_launcher)
+add_executable(WarChaosLauncher src/launcher/main.cpp)
+link_raylib_library(WarChaosLauncher)
 
 if(APPLE)
     # Assemble "War Chaos Launcher.app": launcher + game binary + assets,
@@ -76,11 +76,11 @@ if(APPLE)
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>warchaos_launcher</string>
+    <key>CFBundleExecutable</key><string>WarChaosLauncher</string>
     <key>CFBundleName</key><string>War Chaos Launcher</string>
     <key>CFBundleDisplayName</key><string>War Chaos Launcher</string>
     <key>CFBundleIdentifier</key><string>com.warchaos.launcher</string>
-    <key>CFBundleVersion</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>0.2.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
@@ -88,10 +88,10 @@ if(APPLE)
 </dict>
 </plist>
 ]=])
-    add_custom_command(TARGET warchaos_launcher POST_BUILD
+    add_custom_command(TARGET WarChaosLauncher POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${APP_DIR}/Contents/MacOS/audio"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/Info.plist.in" "${APP_DIR}/Contents/Info.plist"
-        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:warchaos_launcher> "${APP_DIR}/Contents/MacOS/warchaos_launcher"
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:WarChaosLauncher> "${APP_DIR}/Contents/MacOS/WarChaosLauncher"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/website/audio" "${APP_DIR}/Contents/MacOS/audio"
     )
 endif()
