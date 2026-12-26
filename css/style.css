@@ -190,6 +190,29 @@ body::before {
 }
 .copy-hint.show { opacity: 1; }
 
+.xattr-steps {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.xattr-steps li { margin-bottom: 6px; }
+.xattr-steps li strong { color: var(--amber-glow); }
+.sparkle {
+  position: fixed;
+  width: 6px; height: 6px;
+  background: #ffd166;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0 12px #ffd166, 0 0 24px #f59e0b;
+  animation: sparkle 0.7s ease-out forwards;
+  z-index: 9999;
+}
+@keyframes sparkle {
+  0% { transform: translate(0, 0) scale(1); opacity: 1; }
+  100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
+}
+
 .audio-bar {
   background: var(--panel);
   border: 2px solid var(--border);

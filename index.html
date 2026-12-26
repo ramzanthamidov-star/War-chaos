@@ -31,8 +31,14 @@
         </a>
       </div>
       <div class="xattr-card">
-        <div class="xattr-label">First run on macOS (Safari auto-extracts Launcher_Mac.zip; clear quarantine):</div>
-        <pre class="xattr-cmd">xattr -cr "~/Downloads/War Chaos Launcher.app"</pre>
+        <div class="xattr-label">First run on macOS — clear Gatekeeper quarantine</div>
+        <ol class="xattr-steps">
+          <li>Download <strong>Launcher_Mac.zip</strong> (Safari auto-extracts it)</li>
+          <li>Open <strong>Terminal</strong></li>
+          <li>Paste and run the command below</li>
+          <li>Double-click <strong>War Chaos Launcher.app</strong> to play</li>
+        </ol>
+        <pre class="xattr-cmd">xattr -cr "$HOME/Downloads/War Chaos Launcher.app"</pre>
         <button id="btn-copy" class="btn-copy">Copy command</button>
         <span id="copy-hint" class="copy-hint">Copied!</span>
       </div>

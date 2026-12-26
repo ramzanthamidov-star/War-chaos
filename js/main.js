@@ -68,15 +68,58 @@
   window.addEventListener("keydown", bootMusic, { once: true });
 
   // One-click copy for the macOS quarantine command.
-  var CMD = 'xattr -cr "~/Downloads/War Chaos Launcher.app"';
+  var CMD = 'xattr -cr "$HOME/Downloads/War Chaos Launcher.app"';
   btnCopy.addEventListener("click", function () {
-    navigator.clipboard.writeText(CMD).then(function () {
+    var success = false;
+    function finishCopy() {
       copyHint.classList.add("show");
-      btnCopy.textContent = "Copied!";
+      btnCopy.textContent = success ? "Copied!" : "Copy failed";
+      spawnSparks(btnCopy);
       setTimeout(function () {
         copyHint.classList.remove("show");
         btnCopy.textContent = "Copy command";
       }, 1600);
-    });
+    }
+    function fallbackCopy() {
+      var ta = document.createElement("textarea");
+      ta.value = CMD;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "absolute";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      try { success = document.execCommand("copy"); } catch (e) { success = false; }
+      document.body.removeChild(ta);
+      finishCopy();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(CMD).then(function () {
+        success = true; finishCopy();
+      }).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
   });
+
+  // Sparkling stars on click
+  function spawnSparks(el) {
+    var rect = el.getBoundingClientRect();
+    var cx = rect.left + rect.width / 2;
+    var cy = rect.top + rect.height / 2;
+    var count = 14;
+    for (var i = 0; i < count; i++) {
+      var spark = document.createElement("div");
+      spark.className = "sparkle";
+      var angle = (i / count) * Math.PI * 2;
+      var dist = 24 + Math.random() * 46;
+      var tx = Math.cos(angle) * dist;
+      var ty = Math.sin(angle) * dist;
+      spark.style.left = cx + "px";
+      spark.style.top = cy + "px";
+      spark.style.setProperty("--tx", tx + "px");
+      spark.style.setProperty("--ty", ty + "px");
+      document.body.appendChild(spark);
+      setTimeout(function (s) { return function() { s.remove(); }; }(spark), 700);
+    }
+  }
 })();
