@@ -68,7 +68,7 @@
   window.addEventListener("keydown", bootMusic, { once: true });
 
   // One-click copy for the macOS quarantine command.
-  var CMD = "xattr -cr ~/Downloads/War Chaos Launcher.app";
+  var CMD = 'xattr -cr "~/Downloads/War Chaos Launcher.app"';
   btnCopy.addEventListener("click", function () {
     navigator.clipboard.writeText(CMD).then(function () {
       copyHint.classList.add("show");
