@@ -83,6 +83,151 @@ static std::string MacAppBundlePath(const std::string& executableDir)
 }
 #endif
 
+#if defined(_WIN32)
+// Windows has no shared /Applications folder. Use the standard per-user
+// Programs location instead: it does not need administrator rights and is
+// where Microsoft Store style per-user apps conventionally live.
+static std::string WindowsInstallDir()
+{
+    const char* localAppData = std::getenv("LOCALAPPDATA");
+    if (!localAppData || !*localAppData) return "";
+    return std::string(localAppData) + "\\Programs\\War Chaos";
+}
+
+static std::string NormalizeWindowsPath(std::string path)
+{
+    std::replace(path.begin(), path.end(), '/', '\\');
+    std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    while (path.size() > 1 && path.back() == '\\') path.pop_back();
+    return path;
+}
+
+static bool SameWindowsPath(const std::string& a, const std::string& b)
+{
+    return NormalizeWindowsPath(a) == NormalizeWindowsPath(b);
+}
+
+// Copy only the launcher/client payload. Windows users often extract zip
+// files directly into Downloads, so recursively copying the whole executable
+// directory could copy unrelated personal files into Programs.
+static bool CopyInstallTree(const std::string& sourceDir, const std::string& destDir, std::string& error)
+{
+    namespace fs = std::filesystem;
+    fs::path sourceRoot(sourceDir);
+    fs::path destRoot(destDir);
+    std::error_code ec;
+    fs::create_directories(destRoot, ec);
+    if (ec)
+    {
+        error = "Could not create the Programs folder.";
+        return false;
+    }
+
+    auto pathExists = [](const fs::path& path)
+    {
+        std::error_code existsEc;
+        return fs::exists(path, existsEc);
+    };
+    auto copyOne = [&](const fs::path& source, const fs::path& target)
+    {
+        std::error_code copyEc;
+        fs::create_directories(target.parent_path(), copyEc);
+        if (!copyEc) fs::copy_file(source, target, fs::copy_options::overwrite_existing, copyEc);
+        return !copyEc;
+    };
+
+    const char* payloadFiles[] = {
+        "WarChaosLauncher.exe", "WarChaos.exe", "raylib.dll", "libwinpthread-1.dll",
+        ".launcher-version", ".war-chaos-save"
+    };
+    for (const char* name : payloadFiles)
+    {
+        fs::path source = sourceRoot / name;
+        if (pathExists(source) && !copyOne(source, destRoot / name))
+        {
+            error = "Could not copy every launcher file. Close any running copy, then try again.";
+            return false;
+        }
+    }
+
+    const char* payloadDirs[] = {"audio", "assets"};
+    for (const char* name : payloadDirs)
+    {
+        fs::path source = sourceRoot / name;
+        if (!pathExists(source)) continue;
+        fs::recursive_directory_iterator it(source, ec);
+        fs::recursive_directory_iterator end;
+        if (ec)
+        {
+            error = "Could not read the downloaded game files.";
+            return false;
+        }
+        for (; it != end; it.increment(ec))
+        {
+            if (ec) break;
+            fs::path relative = it->path().lexically_relative(source);
+            fs::path target = destRoot / name / relative;
+            std::error_code typeEc;
+            if (it->is_directory(typeEc))
+            {
+                fs::create_directories(target, typeEc);
+            }
+            else if (it->is_regular_file(typeEc) && !copyOne(it->path(), target))
+            {
+                typeEc = std::make_error_code(std::errc::permission_denied);
+            }
+            if (typeEc)
+            {
+                error = "Could not copy every game file. Close any running copy, then try again.";
+                return false;
+            }
+        }
+        if (ec)
+        {
+            error = "Could not scan the downloaded game files.";
+            return false;
+        }
+    }
+    return true;
+}
+
+// Put the copied launcher in the Start Menu as well. The Programs directory
+// is the real install location; the shortcut is what makes it discoverable
+// like a normally installed Windows app. Failure is non-fatal because the
+// copied app itself is already usable.
+static void CreateWindowsStartMenuShortcut(const std::string& exePath, const std::string& workingDir)
+{
+    const char* roamingAppData = std::getenv("APPDATA");
+    if (!roamingAppData || !*roamingAppData) return;
+    namespace fs = std::filesystem;
+    fs::path shortcutDir = fs::path(roamingAppData) / "Microsoft" / "Windows" / "Start Menu" / "Programs";
+    std::error_code ec;
+    fs::create_directories(shortcutDir, ec);
+    if (ec) return;
+    std::string shortcutPath = (shortcutDir / "War Chaos.lnk").string();
+
+    auto psQuote = [](const std::string& value)
+    {
+        std::string quoted = "'";
+        for (char c : value)
+        {
+            if (c == '\'') quoted += "''";
+            else quoted += c;
+        }
+        quoted += "'";
+        return quoted;
+    };
+    std::string script = "$ws=New-Object -ComObject WScript.Shell;"
+        "$sc=$ws.CreateShortcut(" + psQuote(shortcutPath) + ");"
+        "$sc.TargetPath=" + psQuote(exePath) + ";"
+        "$sc.WorkingDirectory=" + psQuote(workingDir) + ";"
+        "$sc.IconLocation=" + psQuote(exePath + ",0") + ";"
+        "$sc.Save()";
+    std::string cmd = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"";
+    std::system(cmd.c_str());
+}
+#endif
+
 // Run a shell command, capture stdout.
 static std::string CurlCapture(const std::string& cmd)
 {
@@ -533,7 +678,7 @@ int main()
             }
         }
 
-        // ---------- install prompt (macOS: drag to Applications) ----------
+        // ---------- install prompt (drag the tank into the red app folder) ----------
         if (state == AppState::Installing && !installPrompted)
         {
             installPrompted = true;
@@ -549,6 +694,17 @@ int main()
             else
             {
                 updateStatus = "drag the tank into Applications";
+            }
+#elif defined(_WIN32)
+            std::string installDir = WindowsInstallDir();
+            if (installDir.empty() || SameWindowsPath(binDir, installDir))
+            {
+                state = AppState::Ready;
+                updateStatus = "ready";
+            }
+            else
+            {
+                updateStatus = "drag the tank into Apps";
             }
 #else
             state = AppState::Ready;
@@ -611,6 +767,40 @@ int main()
                         else
                         {
                             installError = "This launcher is not inside a macOS .app bundle.";
+                        }
+#elif defined(_WIN32)
+                        std::string destPath = WindowsInstallDir();
+                        if (destPath.empty())
+                        {
+                            installError = "Windows did not provide a per-user Programs folder.";
+                        }
+                        else
+                        {
+                            std::string copyError;
+                            bool copied = CopyInstallTree(binDir, destPath, copyError);
+                            std::string installedExe = destPath + "\\WarChaosLauncher.exe";
+                            if (copied && FileExists(installedExe))
+                            {
+                                CreateWindowsStartMenuShortcut(installedExe, destPath);
+                                char* argv[] = {const_cast<char*>(installedExe.c_str()), nullptr};
+                                intptr_t spawnResult = _spawnvp(_P_NOWAIT, installedExe.c_str(), argv);
+                                if (spawnResult != -1)
+                                {
+                                    dragCompleted = true;
+                                    updateStatus = "installed — launching from Apps";
+                                    installedExitTimer = 1.4f;
+                                }
+                                else
+                                {
+                                    installError = "Files copied, but Windows could not launch the installed copy.";
+                                }
+                            }
+                            else
+                            {
+                                installError = copyError.empty()
+                                    ? "Could not copy the launcher into the Apps folder."
+                                    : copyError;
+                            }
                         }
 #endif
                     }
@@ -751,12 +941,33 @@ int main()
         }
         else if (state == AppState::Installing)
         {
-            // Drag-to-Applications: the tank icon is the real install control.
+#if defined(__APPLE__)
+            const char* targetDisplay = "Applications";
+            const char* targetLabel = "APPLICATIONS";
+            const char* targetSubtitle = "folder";
+            const char* targetDetail = "";
+#elif defined(_WIN32)
+            const char* targetDisplay = "Programs";
+            const char* targetLabel = "APPS";
+            const char* targetSubtitle = "Programs";
+            const char* targetDetail = "installs to %LOCALAPPDATA%\\Programs\\War Chaos";
+#else
+            const char* targetDisplay = "Apps";
+            const char* targetLabel = "APPS";
+            const char* targetSubtitle = "folder";
+            const char* targetDetail = "";
+#endif
+            // Drag-to-install: the tank icon is the real install control.
             DrawText("INSTALL WAR CHAOS", w / 2 - MeasureText("INSTALL WAR CHAOS", 24) / 2,
                      h * 0.22f, 24, {217, 119, 6, 255});
-            const char* installPrompt = "Drag the firing tank into the red Applications folder";
-            DrawText(installPrompt, w / 2 - MeasureText(installPrompt, 16) / 2,
+            std::string installPrompt = std::string("Drag the firing tank into the red ") + targetDisplay + " folder";
+            DrawText(installPrompt.c_str(), w / 2 - MeasureText(installPrompt.c_str(), 16) / 2,
                      h * 0.34f, 16, {200, 210, 215, 240});
+            if (*targetDetail)
+            {
+                DrawText(targetDetail, w / 2 - MeasureText(targetDetail, 12) / 2,
+                         h * 0.39f, 12, {145, 150, 152, 200});
+            }
 
             Rectangle tankRect = {w * 0.25f - 45.0f, h * 0.55f - 45.0f, 90.0f, 90.0f};
             Rectangle appBox = {w * 0.75f - 55.0f, h * 0.55f - 55.0f, 110.0f, 110.0f};
@@ -788,9 +999,9 @@ int main()
             DrawRectangleRounded({appBox.x + 12.0f, appBox.y + 22.0f, 38.0f, 18.0f}, 0.2f, 5, redFolder);
             DrawRectangleRounded({appBox.x + 8.0f, appBox.y + 34.0f, appBox.width - 16.0f, 54.0f}, 0.12f, 6, redFolder);
             DrawRectangleRoundedLines({appBox.x + 8.0f, appBox.y + 34.0f, appBox.width - 16.0f, 54.0f}, 0.12f, 6, {230, 92, 76, 255});
-            DrawText("APPLICATIONS", static_cast<int>(appBox.x + appBox.width / 2 - MeasureText("APPLICATIONS", 10) / 2),
+            DrawText(targetLabel, static_cast<int>(appBox.x + appBox.width / 2 - MeasureText(targetLabel, 10) / 2),
                      static_cast<int>(appBox.y + 55), 10, RAYWHITE);
-            DrawText("folder", static_cast<int>(appBox.x + appBox.width / 2 - MeasureText("folder", 10) / 2),
+            DrawText(targetSubtitle, static_cast<int>(appBox.x + appBox.width / 2 - MeasureText(targetSubtitle, 10) / 2),
                      static_cast<int>(appBox.y + 71), 10, {255, 190, 178, 230});
 
             if (dragDragging)
@@ -805,9 +1016,11 @@ int main()
 
             if (dragCompleted)
             {
-                DrawText("INSTALLED TO APPLICATIONS!", w / 2 - MeasureText("INSTALLED TO APPLICATIONS!", 20) / 2,
+                std::string successText = std::string("INSTALLED TO ") + targetLabel + "!";
+                std::string launchingText = std::string("Launching from ") + targetDisplay + "…";
+                DrawText(successText.c_str(), w / 2 - MeasureText(successText.c_str(), 20) / 2,
                          h * 0.72f, 20, GREEN);
-                DrawText("Launching from Applications…", w / 2 - MeasureText("Launching from Applications…", 14) / 2,
+                DrawText(launchingText.c_str(), w / 2 - MeasureText(launchingText.c_str(), 14) / 2,
                          h * 0.77f, 14, {150, 160, 170, 220});
             }
             else if (!installError.empty())
