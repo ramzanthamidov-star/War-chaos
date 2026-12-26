@@ -229,7 +229,7 @@ int main()
     const std::string gameExe = binDir + "/WarChaos.exe";
 #else
     const std::string clientKey = "mac";
-    const std::string gameExe = binDir + "/ww2_dogfight";
+    const std::string gameExe = binDir + "/WarChaos";
 #endif
     const std::string musicPath = binDir + "/audio/war-theme.ogg";
 
@@ -269,7 +269,7 @@ int main()
                          static_cast<float>(GetRandomValue(0, 628)) / 100.0f});
 
     // ---------- auto-updater state ----------
-    enum class AppState { Checking, Downloading, Extracting, Ready, Failed };
+    enum class AppState { Checking, Downloading, Extracting, Installing, Ready, Failed };
     AppState state = AppState::Checking;
     std::string updateStatus = "checking for updates…";
     float downloadProgress = 0.0f;   // smoothed 0..1
@@ -278,7 +278,7 @@ int main()
 
     std::string versionJson;
     std::string clientUrl;
-    std::string versionStr = "1.0.0";
+    std::string versionStr = "0.2.0";
     std::thread dlThread;
     std::atomic<bool> dlComplete{false};
     std::atomic<bool> dlSuccess{false};
@@ -291,6 +291,8 @@ int main()
     bool dlStarted = false;
     bool updateFailed = false;
     std::string updateError;
+    bool installPrompted = false;
+    bool installRequested = false;
 
     auto beginCheck = [&]()
     {
@@ -455,8 +457,8 @@ int main()
                 std::ofstream vf(binDir + "/.launcher-version");
                 if (vf) vf << versionStr << "\n";
                 RemoveFile(dlOut);
-                state = AppState::Ready;
-                updateStatus = "ready";
+                state = AppState::Installing;
+                updateStatus = "installing…";
             }
             else
             {
@@ -479,6 +481,29 @@ int main()
                 e.life = e.maxLife;
                 e.heat = static_cast<unsigned char>(GetRandomValue(120, 255));
             }
+        }
+
+        // ---------- install prompt (macOS: drag to Applications) ----------
+        if (state == AppState::Installing && !installPrompted)
+        {
+            installPrompted = true;
+#if defined(__APPLE__)
+            // Check if running from ~/Downloads
+            std::string downloadsDir = std::string(getenv("HOME")) + "/Downloads";
+            if (binDir.find(downloadsDir) != std::string::npos)
+            {
+                // Stay in Installing state - show drag prompt below
+                updateStatus = "drag War Chaos Launcher to Applications";
+            }
+            else
+            {
+                state = AppState::Ready;
+                updateStatus = "ready";
+            }
+#else
+            state = AppState::Ready;
+            updateStatus = "ready";
+#endif
         }
 
         // ---------- input ----------
@@ -603,6 +628,71 @@ int main()
                      h * 0.5f - 8, 16, {217, 80, 40, 255});
             DrawText("check your connection and restart the launcher", w / 2 - MeasureText("check your connection and restart the launcher", 13) / 2,
                      h * 0.5f + 24, 13, {180, 140, 120, 230});
+        }
+        else if (state == AppState::Installing)
+        {
+            // Drag-to-Applications prompt for macOS.
+            DrawText("INSTALL WAR CHAOS", w / 2 - MeasureText("INSTALL WAR CHAOS", 24) / 2,
+                     h * 0.30f, 24, {217, 119, 6, 255});
+            DrawText("Drag War Chaos Launcher to your Applications folder",
+                     w / 2 - MeasureText("Drag War Chaos Launcher to your Applications folder", 16) / 2,
+                     h * 0.40f, 16, {200, 210, 215, 240});
+            DrawText("then open it from there", w / 2 - MeasureText("then open it from there", 16) / 2,
+                     h * 0.44f, 16, {200, 210, 215, 240});
+
+            // Visual Applications folder box.
+            Rectangle appBox = {w * 0.5f - 150.0f, h * 0.52f, 300.0f, 90.0f};
+            DrawRectangleRounded(appBox, 0.1f, 8, {34, 30, 26, 255});
+            DrawRectangleRoundedLines(appBox, 0.1f, 2.0f, GOLD);
+            DrawText("APPLICATIONS", w / 2 - MeasureText("APPLICATIONS", 14) / 2,
+                     static_cast<int>(appBox.y + 22), 14, GOLD);
+
+            // Arrow pointing into box.
+            DrawText("--->", w / 2 - 20, h * 0.46f, 20, {217, 119, 6, 255});
+
+            // Install now button (attempts auto-move).
+            Rectangle installBtn = {w * 0.5f - 150.0f, h * 0.68f, 300.0f, 56.0f};
+            bool installHover = CheckCollisionPointRec(mouse, installBtn);
+            Color installColor = installHover ? Color{58, 48, 34, 255} : Color{34, 30, 26, 255};
+            DrawRectangleRec(installBtn, installColor);
+            DrawRectangleRoundedLines(installBtn, 0.2f, 2.0f, GOLD);
+            const char* instText = installRequested ? "MOVING…" : "INSTALL TO APPLICATIONS";
+            DrawText(instText, static_cast<int>(installBtn.x + installBtn.width / 2 - MeasureText(instText, 18) / 2),
+                     static_cast<int>(installBtn.y + 16), 18, {232, 214, 178, 255});
+
+            if (installHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                installRequested = true;
+#if defined(__APPLE__)
+                // Attempt to move the app bundle to /Applications.
+                std::string appPath = binDir + "/War Chaos Launcher.app";
+                std::string destPath = "/Applications/War Chaos Launcher.app";
+                std::string mvCmd = "mv -f " + ShellQuote(appPath.c_str()) + " " + ShellQuote(destPath.c_str());
+                int rc = std::system(mvCmd.c_str());
+                if (rc == 0)
+                {
+                    // Relaunch from Applications.
+                    std::string openCmd = "open " + ShellQuote(destPath.c_str());
+                    std::system(openCmd.c_str());
+                }
+#endif
+            }
+
+            // Or skip install.
+            DrawText("or click PLAY to run from current location", w / 2 - MeasureText("or click PLAY to run from current location", 13) / 2,
+                     h * 0.82f, 13, {150, 160, 162, 200});
+            Rectangle playBtn = {w * 0.5f - 150.0f, h * 0.88f, 300.0f, 56.0f};
+            bool playHover = CheckCollisionPointRec(mouse, playBtn);
+            Color playColor = playHover ? Color{58, 48, 34, 255} : Color{34, 30, 26, 255};
+            DrawRectangleRec(playBtn, playColor);
+            DrawRectangleRoundedLines(playBtn, 0.2f, 2.0f, {150, 160, 170, 255});
+            DrawText("P L A Y", static_cast<int>(playBtn.x + playBtn.width / 2 - MeasureText("P L A Y", 20) / 2),
+                     static_cast<int>(playBtn.y + 14), 20, {232, 214, 178, 255});
+            if (playHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                state = AppState::Ready;
+                updateStatus = "ready";
+            }
         }
 
         if (state == AppState::Ready)
