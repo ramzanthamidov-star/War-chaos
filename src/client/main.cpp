@@ -1254,6 +1254,7 @@ int main(int argc, char** argv)
 
             Vector2 menuMouse = GetMousePosition();
             bool startRequested = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+            bool researchRequested = false;
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
                 for (int nodeRow = 0; nodeRow < kAircraftsPerNation; ++nodeRow)
@@ -1265,6 +1266,7 @@ int main(int argc, char** argv)
                     }
                 }
                 if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
+                if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
                 if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
                     && CheckCollisionPointRec(menuMouse, GetLanTreeButtonRect(screenWidth, screenHeight)))
                 {
@@ -1275,7 +1277,18 @@ int main(int argc, char** argv)
                 }
             }
 
-            // Researching is handled via the research button only.
+            // Researching spends Thunder Metal once and unlocks the aircraft permanently.
+            if (IsKeyPressed(KEY_R)) researchRequested = true;
+            if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+            {
+                int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
+                if (thunderMetal >= cost)
+                {
+                    thunderMetal -= cost;
+                    unlockedMask |= (1ULL << selectedSpecIndex);
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                }
+            }
 
 
             if (previewSpecIndex != selectedSpecIndex)
@@ -1404,6 +1417,21 @@ int main(int argc, char** argv)
 
             int specIndex = base + selectedTankRow;
             bool unlocked = IsTankUnlocked(specIndex, tankMask);
+
+            // Armour research uses the same one-time Thunder Metal purchase as
+            // the aircraft tree. This menu shortcut is outside battle, so it
+            // does not conflict with the multiplayer reset/respawn restrictions.
+            if (IsKeyPressed(KEY_R) && !unlocked)
+            {
+                int cost = GetTankUnlockCost(GetTankSpec(specIndex));
+                if (thunderMetal >= cost)
+                {
+                    thunderMetal -= cost;
+                    tankMask |= (1ULL << specIndex);
+                    unlocked = true;
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                }
+            }
 
             if (deploy && unlocked)
             {
