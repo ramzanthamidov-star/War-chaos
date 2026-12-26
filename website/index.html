@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>War Chaos — WWII Tactical Combat</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="rank-stripe"></div>
+      <h1 class="title">WAR<span class="accent">CHAOS</span></h1>
+      <div class="tagline">STEEL ACROSS NORMANDY &mdash; WWII Tactical Air &amp; Armour Combat</div>
+    </header>
+
+    <section class="hero">
+      <p class="intro">Command fighter squadrons and tank divisions across the theatres of World War II.
+      LAN multiplayer, dynamic campaigns, per-part structural damage, rotating theatre tracks, and a
+      procedural orchestral score. Built with raylib &mdash; no installers, no tracking.</p>
+    </section>
+
+    <section class="downloads">
+      <h2 class="section-title">Deploy the Launcher</h2>
+      <div class="btn-row">
+        <a href="#" id="btn-mac" class="btn btn-mac">
+          <span class="btn-icon">&#127969;</span> Download Launcher for macOS
+        </a>
+        <a href="#" id="btn-win" class="btn btn-win">
+          <span class="btn-icon">&#127959;</span> Download Launcher for Windows
+        </a>
+      </div>
+      <div class="xattr-card">
+        <div class="xattr-label">First run on macOS — clear Gatekeeper quarantine</div>
+        <ol class="xattr-steps">
+          <li>Download <strong>Launcher_Mac.zip</strong> (Safari auto-extracts it)</li>
+          <li>Open <strong>Terminal</strong></li>
+          <li>Paste and run the command below</li>
+          <li>Double-click <strong>War Chaos Launcher.app</strong> to play</li>
+        </ol>
+        <pre class="xattr-cmd">xattr -cr "$HOME/Downloads/War Chaos Launcher.app"</pre>
+        <button id="btn-copy" class="btn-copy">Copy command</button>
+        <span id="copy-hint" class="copy-hint">Copied!</span>
+      </div>
+      <div style="margin-top:12px; font-size:12px; color:var(--muted);">
+        The launcher checks for updates on startup and downloads the matching
+        game client automatically &mdash; just run it and click PLAY.
+      </div>
+    </section>
+
+    <section class="audio-bar">
+      <div class="audio-controls">
+        <button id="btn-mute" class="audio-btn" aria-pressed="false" title="Mute music">&#127929; Music</button>
+        <input type="range" id="slider-volume" min="0" max="1" step="0.05" value="0.6">
+        <span id="volume-label" class="volume-label">60%</span>
+      </div>
+      <div class="audio-note">Epic CC0 orchestral score &mdash; starts on your first click</div>
+    </section>
+  </div>
+
+  <audio id="bg-music" loop preload="auto">
+    <source src="audio/war-theme.ogg" type="audio/ogg">
+    <source src="audio/battle-theme-a.mp3" type="audio/mpeg">
+  </audio>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

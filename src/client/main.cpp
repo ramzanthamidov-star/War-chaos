@@ -1,0 +1,3258 @@
+#include "../shared/gamedata.h"
+
+int main(int argc, char** argv)
+{
+#ifdef _WIN32
+    WsaLifetime wsaLifetime;
+#endif
+    bool screenshotMode = false;
+    bool flightTestMode = false;
+    bool combatTestMode = false;
+    bool dogfightTestMode = false;
+    bool chaseViewTestMode = false;
+    bool wingTestMode = false;
+    bool maneuverTestMode = false;
+    bool gunneryTestMode = false;
+    bool rollTestMode = false;
+    bool stallTestMode = false;
+    bool menuTestMode = false;
+    bool tankMenuTestMode = false;
+    bool mpTestMode = false;
+    bool nationTestMode = false;
+    bool collisionTestMode = false;
+    bool debriefTestMode = false;
+    bool missileTestMode = false;
+    bool lrmTestMode = false;
+    bool tankTestMode = false;
+    bool takeoffTestMode = false;
+    bool lanHostTestMode = false;
+    bool lanJoinTestMode = false;
+    std::string lanJoinTestAddress = "127.0.0.1";
+    bool aircraftArgumentGiven = false;
+    int initialSpecIndex = 0;
+    int screenshotCaptureFrame = 180;
+    std::string screenshotPath = "prototype-screenshot.png";
+    for (int i = 1; i < argc; ++i)
+    {
+        std::string argument = argv[i];
+        if (argument == "--screenshot") screenshotMode = true;
+        if (argument == "--flight-test")
+        {
+            screenshotMode = true;
+            flightTestMode = true;
+        }
+        if (argument.rfind("--join=", 0) == 0)
+        {
+            lanJoinTestMode = true;
+            lanJoinTestAddress = argument.substr(7);
+        }
+        if (argument == "--host") lanHostTestMode = true;
+        if (argument == "--takeoff-test")
+        {
+            takeoffTestMode = true;
+            screenshotMode = true;
+        }
+        if (argument == "--combat-test")
+        {
+            screenshotMode = true;
+            combatTestMode = true;
+        }
+        if (argument == "--dogfight-test")
+        {
+            screenshotMode = true;
+            dogfightTestMode = true;
+        }
+        if (argument == "--wing-test")
+        {
+            screenshotMode = true;
+            wingTestMode = true;
+            chaseViewTestMode = true;
+        }
+        if (argument == "--chase")
+        {
+            screenshotMode = true;
+            chaseViewTestMode = true;
+        }
+        if (argument == "--maneuver-test")
+        {
+            screenshotMode = true;
+            maneuverTestMode = true;
+        }
+        if (argument == "--gunnery-test")
+        {
+            screenshotMode = true;
+            combatTestMode = true;
+            gunneryTestMode = true;
+        }
+        if (argument == "--roll-test")
+        {
+            screenshotMode = true;
+            rollTestMode = true;
+        }
+        if (argument == "--stall-test")
+        {
+            screenshotMode = true;
+            stallTestMode = true;
+        }
+        if (argument == "--menu-test")
+        {
+            screenshotMode = true;
+            menuTestMode = true;
+        }
+        if (argument == "--mp-test")
+        {
+            mpTestMode = true;
+            tankMenuTestMode = true;
+        }
+        if (argument == "--tank-menu-test")
+        {
+            screenshotMode = true;
+            tankMenuTestMode = true;
+        }
+        if (argument == "--nation-test")
+        {
+            screenshotMode = true;
+            nationTestMode = true;
+        }
+        if (argument == "--collision-test")
+        {
+            screenshotMode = true;
+            collisionTestMode = true;
+        }
+        if (argument == "--debrief-test")
+        {
+            screenshotMode = true;
+            debriefTestMode = true;
+        }
+        if (argument == "--missile-test")
+        {
+            screenshotMode = true;
+            missileTestMode = true;
+        }
+        if (argument == "--tank-test")
+        {
+            screenshotMode = true;
+            tankTestMode = true;
+        }
+        if (argument == "--lrm-test")
+        {
+            screenshotMode = true;
+            missileTestMode = true;
+            lrmTestMode = true;
+        }
+        if (argument.rfind("--screenshot=", 0) == 0)
+        {
+            screenshotMode = true;
+            screenshotPath = argument.substr(13);
+        }
+        if (argument.rfind("--screenshot-frame=", 0) == 0)
+        {
+            screenshotCaptureFrame = std::max(1, atoi(argument.substr(19).c_str()));
+        }
+        if (argument.rfind("--aircraft=", 0) == 0)
+        {
+            aircraftArgumentGiven = true;
+            initialSpecIndex = std::clamp(atoi(argument.substr(11).c_str()), 0, kAircraftSpecCount - 1);
+        }
+    }
+    if (missileTestMode && !aircraftArgumentGiven)
+    {
+        for (int i = 0; i < kAircraftSpecCount; ++i)
+        {
+            bool usable = lrmTestMode ? (GetAircraftSpec(i).armament.missileCount > 0 && GetAircraftSpec(i).tier >= 9)
+                                      : GetAircraftSpec(i).armament.missileCount > 0;
+            if (usable)
+            {
+                initialSpecIndex = i;
+                break;
+            }
+        }
+    }
+
+    int screenshotFrame = 0;
+
+    constexpr int initialWidth = 1440;
+    constexpr int initialHeight = 900;
+
+    unsigned int windowFlags = FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE;
+    if (screenshotMode) windowFlags |= FLAG_WINDOW_HIDDEN;
+    SetConfigFlags(windowFlags);
+    InitWindow(initialWidth, initialHeight, "War Chaos");
+    SetTargetFPS(60);
+
+    GameScreen screen = (screenshotMode && !menuTestMode && !nationTestMode && !tankMenuTestMode) ? GameScreen::Combat
+        : (menuTestMode ? GameScreen::TechTree : (tankMenuTestMode ? GameScreen::TankSelect : GameScreen::Login));
+    int selectedSpecIndex = initialSpecIndex;
+    int menuNation = initialSpecIndex/kAircraftsPerNation;
+    int thunderMetal = 0;
+    unsigned long long unlockedMask = 0;
+    unsigned long long tankMask = 0;
+    LoadProgress(thunderMetal, unlockedMask, tankMask);
+    bool armourMode = false;
+    bool tankFirstPerson = false;
+    bool tankCloseup = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::string(argv[i]) == "--fp") tankFirstPerson = true;
+        if (std::string(argv[i]) == "--closeup") tankCloseup = true;
+    }
+    int selectedTankRow = 0;
+    int lobbySpecIndex = 0;
+    Nation lobbyNation = Nation::Britain;
+    std::vector<Tank> tanks;
+    std::vector<TankShell> tankShells;
+    float tankWaveTimer = 0.0f;
+    float ricochetTimer = 0.0f;
+    if (tankTestMode)
+    {
+        // Straight into a mid-tier battle: the T-34/85 is the canonical middleweight.
+        int testSpec = 0;
+        for (int i = 0; i < kTankSpecCount; ++i)
+        {
+            if (std::string(GetTankSpec(i).name).find("T-34/85") != std::string::npos) testSpec = i;
+        }
+        armourMode = true;
+        ResetTankScenario(tanks, testSpec, GetTankSpec(testSpec).nation);
+    }
+
+    std::vector<TankObstacle> tankObstacles = BuildTankVillage();
+    gTankObstacles = &tankObstacles;
+
+    // ---- Login / cloud auth state ----
+    std::string loginCallsign;
+    std::string loginPassword;
+    int callsignCursor = 0;
+    int passwordCursor = 0;
+    bool callsignFocused = true;
+    bool passwordFocused = false;
+    float blinkTimer = 0.0f;
+    bool gCloudLoadStarted = false;
+
+    LanSession lan;
+    gLanSession = &lan;
+    bool lanStartRequested = false;
+    bool lanTankStartRequested = false;
+    int lastHitShooter = 0;
+    int mpResult = 0;
+    bool lanChoosingRole = true;
+    double lanJoinResendTimer = 0.0;
+    double lanLobbyBroadcastTimer = 0.0;
+    double lanStateSendTimer = 0.0;
+    int sortieMetal = 0;
+    int playerHitCount = 0;
+    bool progressDirty = false;
+    float saveTimer = 0.0f;
+    if (screen == GameScreen::Combat) DisableCursor();
+    else EnableCursor();
+    SetExitKey(KEY_NULL);  // Esc is handled manually: back in menus, quit in combat.
+
+    InitAudioDevice();
+
+    Texture2D particleTexture = CreateParticleTexture();
+
+    // World lighting: sun + hemispheric ambient + distance fog + specular, one
+    // shader for everything in the 3D scene — the flat default look is gone.
+    Shader worldShader = LoadShader(AppRelativePath("assets/shaders/warchaos.vs").c_str(), AppRelativePath("assets/shaders/warchaos.fs").c_str());
+    int locViewPos = GetShaderLocation(worldShader, "viewPos");
+    int locSunDir = GetShaderLocation(worldShader, "sunDir");
+    int locSunColor = GetShaderLocation(worldShader, "sunColor");
+    int locSkyAmb = GetShaderLocation(worldShader, "skyAmbient");
+    int locGroundAmb = GetShaderLocation(worldShader, "groundAmbient");
+    int locFogColor = GetShaderLocation(worldShader, "fogColor");
+    int locFogDensity = GetShaderLocation(worldShader, "fogDensity");
+    int locSpec = GetShaderLocation(worldShader, "specStrength");
+    Vector3 sunDirection = SafeNormalize({0.45f, 0.75f, 0.35f}, {0.0f, 1.0f, 0.0f});
+    Vector3 sunCol = {0.55f, 0.52f, 0.46f};
+    Vector3 skyAmb = {0.54f, 0.58f, 0.64f};
+    Vector3 groundAmb = {0.36f, 0.33f, 0.27f};
+    Vector3 fogCol = {0.62f, 0.72f, 0.85f};
+    float specStrength = 0.22f;
+    SetShaderValue(worldShader, locSunDir, &sunDirection, SHADER_UNIFORM_VEC3);
+    SetShaderValue(worldShader, locSunColor, &sunCol, SHADER_UNIFORM_VEC3);
+    SetShaderValue(worldShader, locSkyAmb, &skyAmb, SHADER_UNIFORM_VEC3);
+    SetShaderValue(worldShader, locGroundAmb, &groundAmb, SHADER_UNIFORM_VEC3);
+    SetShaderValue(worldShader, locFogColor, &fogCol, SHADER_UNIFORM_VEC3);
+    SetShaderValue(worldShader, locSpec, &specStrength, SHADER_UNIFORM_FLOAT);
+    g_worldShader = worldShader;
+    g_locDetailAmount = GetShaderLocation(worldShader, "detailAmount");
+    g_locTreadActive = GetShaderLocation(worldShader, "treadActive");
+    g_locUvOffL = GetShaderLocation(worldShader, "uvOffL");
+    g_locUvOffR = GetShaderLocation(worldShader, "uvOffR");
+    {
+        float zero = 0.0f;
+        SetShaderValue(worldShader, g_locDetailAmount, &zero, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, g_locUvOffL, &zero, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, g_locUvOffR, &zero, SHADER_UNIFORM_FLOAT);
+    }
+    Sound gunSound = CreateGunSound();
+    Sound cannonSound = CreateCannonSound();
+    Sound machineGunSound = CreateMachineGunSound();
+    Sound explosionSound = CreateExplosionSound();
+    Sound engineSound = CreateEngineSound();
+    SetSoundVolume(gunSound, 0.22f);
+    SetSoundVolume(cannonSound, 0.5f);
+    SetSoundVolume(machineGunSound, 0.3f);
+    SetSoundVolume(explosionSound, 0.45f);
+    SetSoundVolume(engineSound, 0.24f);
+
+    AudioStream musicStream = LoadAudioStream(static_cast<unsigned int>(kMusicSampleRate), 16, 1);
+    SetAudioStreamVolume(musicStream, 0.42f);
+    PlayAudioStream(musicStream);
+    long long musicSamplePosition = 0;
+
+    SetRandomSeed(static_cast<unsigned int>(GetTime()*1000.0));
+
+    bool anyTestMode = flightTestMode || maneuverTestMode || gunneryTestMode || rollTestMode || combatTestMode
+        || stallTestMode || dogfightTestMode || collisionTestMode || debriefTestMode || missileTestMode || chaseViewTestMode || wingTestMode || tankTestMode;
+
+    std::vector<Aircraft> aircraft;
+    std::vector<Bullet> bullets;
+    std::vector<Missile> missiles;
+    std::vector<Flare> flares;
+    EffectSystem effects;
+    ResetScenario(aircraft, selectedSpecIndex, takeoffTestMode);
+    if (flightTestMode) aircraft.resize(1);
+    if (wingTestMode)
+    {
+        aircraft.resize(1);
+        aircraft[0].damage.leftWing.integrity = 48.0f;
+        aircraft[0].damage.rightWing.integrity = 16.0f;
+    }
+    if (gunneryTestMode)
+    {
+        aircraft.resize(2);
+        ResetAircraft(aircraft[1], {0.0f, 1000.0f, 440.0f}, 0.0f, false, 1, 1, 0);
+    }
+    if (missileTestMode)
+    {
+        // One target flying the same heading, far enough ahead to be a valid shot.
+        aircraft.resize(2);
+        ResetAircraft(aircraft[1], {0.0f, 1000.0f, lrmTestMode ? -1500.0f : -100.0f}, 0.0f, false, 1, 1, 0);
+        aircraft[1].controls.throttle = 0.9f;
+    }
+    if (collisionTestMode)
+    {
+        aircraft.resize(2);
+        ResetAircraft(aircraft[1], {0.0f, 1000.0f, 300.0f}, PI, false, 1, 1, 0);
+        aircraft[1].controls.throttle = 1.0f;
+    }
+
+    // Automated LAN verification: host starts a battle immediately, the client
+    // joins it in progress. Both run headless in the hidden-window test mode.
+    if (lanHostTestMode)
+    {
+        lan = LanSession{};
+        if (LanOpenSocket(lan, true))
+        {
+            lan.localSpecIndex = selectedSpecIndex;
+            lan.battleStarted = true;
+            SetupLanBattle(aircraft, lan, selectedSpecIndex);
+            screen = GameScreen::Combat;
+            DisableCursor();
+        }
+    }
+    if (lanJoinTestMode)
+    {
+        lan = LanSession{};
+        if (LanOpenSocket(lan, false))
+        {
+            lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+            lan.localSpecIndex = selectedSpecIndex;
+            LanPeer hostPeer;
+            hostPeer.address = LanMakeAddress(lanJoinTestAddress, kLanPort);
+            hostPeer.netId = 1;
+            hostPeer.connected = true;
+            lan.peers.push_back(hostPeer);
+            LanJoinPacket join;
+            join.netId = lan.localNetId;
+            join.specIndex = selectedSpecIndex;
+            for (int attempt = 0; attempt < 5; ++attempt) LanSendPacket(lan, &join, sizeof(join), hostPeer.address);
+            lan.battleStarted = false;
+            screen = GameScreen::Combat;
+            SetupLanBattle(aircraft, lan, selectedSpecIndex);
+            DisableCursor();
+        }
+    }
+
+    std::vector<Tree> trees;
+    while (trees.size() < 150)
+    {
+        Vector3 position = {RandomFloat(-1800.0f, 1800.0f), 0.0f, RandomFloat(-1800.0f, 1800.0f)};
+        bool onRunway = std::fabs(position.x) < 42.0f && position.z > -330.0f && position.z < 830.0f;
+        bool onAirfield = position.x > 42.0f && position.x < 125.0f && position.z > 360.0f && position.z < 505.0f;
+        if (onRunway || onAirfield) continue;
+        trees.push_back({position, RandomFloat(8.0f, 17.0f)});
+    }
+
+    std::vector<Cloud> clouds;
+    for (int i = 0; i < 34; ++i)
+    {
+        clouds.push_back({
+            {RandomFloat(-2300.0f, 2300.0f), RandomFloat(210.0f, 500.0f), RandomFloat(-2300.0f, 2300.0f)},
+            RandomFloat(45.0f, 110.0f)
+        });
+    }
+
+    TerrainVisuals terrain = CreateTerrainVisuals();
+
+    RenderTexture2D previewTarget = LoadRenderTexture(560, 330);
+
+    // The pixel-art logo doubles as the window icon and the menu emblem.
+    Image logoImage = CreateLogoImage();
+    SetWindowIcon(logoImage);
+    Texture2D logoTexture = LoadTextureFromImage(logoImage);
+    SetTextureFilter(logoTexture, TEXTURE_FILTER_POINT);
+    UnloadImage(logoImage);
+
+    // Into-multiplayer-battle state machine.
+    enum class TankMpStage { Off, Listening, InLobby, InBattle };
+    TankMpStage tankMpStage = TankMpStage::Off;
+    float mpListenTimer = 0.0f;
+    float mpBeaconTimer = 0.0f;
+    float mpStateTimer = 0.0f;
+    float mpRespawnTimer = 0.0f;
+    int mpKills = 0;
+    bool cockpitView = !chaseViewTestMode;
+    Vector2 virtualMouse = {initialWidth*0.5f, initialHeight*0.5f};
+    float shake = 0.0f;
+    float waveResetTimer = 0.0f;
+    float hitMarkerTimer = 0.0f;
+    float playerHitTimer = 0.0f;
+    float lossTimer = 0.0f;
+    float treeScroll = 0.0f;
+    int score = 0;
+
+    // Rotating hangar-preview aircraft shown in the menu sidebar.
+    Aircraft previewCraft;
+    int previewSpecIndex = -1;
+    float previewYaw = 0.6f;
+
+    auto startSortie = [&]()
+    {
+        ResetScenario(aircraft, selectedSpecIndex, !anyTestMode);
+        bullets.clear();
+        missiles.clear();
+        flares.clear();
+        effects.particles.clear();
+        effects.debris.clear();
+        score = 0;
+        sortieMetal = 0;
+        playerHitCount = 0;
+        waveResetTimer = 0.0f;
+        hitMarkerTimer = 0.0f;
+        playerHitTimer = 0.0f;
+        lossTimer = 0.0f;
+        virtualMouse = {GetScreenWidth()*0.5f, GetScreenHeight()*0.5f};
+        screen = GameScreen::Combat;
+        DisableCursor();
+    };
+
+    // Processes every pending LAN datagram. Shared by the lobby and combat so
+    // pilots can join a battle already in progress.
+    auto processLanPackets = [&]()
+    {
+        if (!lan.active) return;
+        char buffer[1024];
+        while (true)
+        {
+            sockaddr_in sender = {};
+            socklen_t senderLength = sizeof(sender);
+            int received = recvfrom(lan.socketFd, buffer, static_cast<int>(sizeof(buffer)), 0,
+                                    reinterpret_cast<sockaddr*>(&sender), &senderLength);
+            if (received <= 0) break;
+            uint8_t type = static_cast<uint8_t>(buffer[0]);
+
+            if (type == static_cast<uint8_t>(LanPacketType::Join) && lan.isHost && !lan.tankMode && received >= static_cast<int>(sizeof(LanJoinPacket)))
+            {
+                LanJoinPacket join;
+                memcpy(&join, buffer, sizeof(join));
+                LanPeer* existing = nullptr;
+                for (LanPeer& peer : lan.peers)
+                {
+                    if (peer.netId == join.netId) existing = &peer;
+                }
+                if (existing != nullptr)
+                {
+                    existing->address = sender;
+                    existing->specIndex = join.specIndex;
+                    existing->connected = true;
+                    existing->lastHeard = GetTime();
+                }
+                else if (static_cast<int>(lan.peers.size()) < kMaxLanPlayers - 1)
+                {
+                    LanPeer peer;
+                    peer.address = sender;
+                    peer.netId = join.netId;
+                    peer.specIndex = join.specIndex;
+                    peer.lastHeard = GetTime();
+                    peer.connected = true;
+                    lan.peers.push_back(peer);
+                    snprintf(lan.statusLine, sizeof(lan.statusLine), "Pilot P%d joined the lobby", join.netId);
+                }
+                // A battle already running accepts the newcomer mid-flight.
+                if (lan.battleStarted)
+                {
+                    LanStartPacket start;
+                    start.aiEnabled = lan.aiEnabled ? 1 : 0;
+                    start.yourNetId = join.netId;
+                    LanSendPacket(lan, &start, sizeof(start), sender);
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::Lobby) && !lan.isHost && !lan.tankMode && received >= static_cast<int>(sizeof(LanLobbyPacket)))
+            {
+                memcpy(&lan.lastLobby, buffer, sizeof(LanLobbyPacket));
+                lan.joined = true;
+                lan.aiEnabled = lan.lastLobby.aiEnabled != 0;
+                snprintf(lan.statusLine, sizeof(lan.statusLine), "Connected - waiting for the host to start");
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::Start) && !lan.isHost && !lan.tankMode && received >= static_cast<int>(sizeof(LanStartPacket)))
+            {
+                LanStartPacket start;
+                memcpy(&start, buffer, sizeof(start));
+                lan.aiEnabled = start.aiEnabled != 0;
+                lan.battleStarted = true;
+                lanStartRequested = true;
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::State) && received >= static_cast<int>(sizeof(LanStatePacket)))
+            {
+                LanStatePacket state;
+                memcpy(&state, buffer, sizeof(state));
+                if (state.netId == lan.localNetId) continue;
+
+                Aircraft* remote = nullptr;
+                for (Aircraft& craft : aircraft)
+                {
+                    if (craft.netId == state.netId && !craft.player) remote = &craft;
+                }
+                if (remote == nullptr && screen == GameScreen::Combat)
+                {
+                    Aircraft entry;
+                    entry.remoteControlled = true;
+                    // Host-owned AI are simulated on the host; everywhere else they are remote.
+                    if (!(lan.isHost && state.netId >= 100)) entry.remoteControlled = true;
+                    entry.netId = state.netId;
+                    entry.id = 150 + state.netId;
+                    entry.player = false;
+                    entry.position = {state.px, state.py, state.pz};
+                    entry.netTargetPosition = entry.position;
+                    aircraft.push_back(entry);
+                    remote = &aircraft.back();
+                }
+                if (remote != nullptr && remote->remoteControlled) ApplyStatePacket(*remote, state);
+
+                // The host relays every client state to the other clients.
+                if (lan.isHost)
+                {
+                    for (const LanPeer& peer : lan.peers)
+                    {
+                        if (!peer.connected || peer.netId == state.netId) continue;
+                        LanSendPacket(lan, &state, sizeof(state), peer.address);
+                    }
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::Hit) && received >= static_cast<int>(sizeof(LanHitPacket)))
+            {
+                LanHitPacket hit;
+                memcpy(&hit, buffer, sizeof(hit));
+                if (hit.victimNetId == lan.localNetId)
+                {
+                    ApplyDamage(aircraft[0], hit.part, {hit.hx, hit.hy, hit.hz}, effects, hit.damage);
+                    playerHitTimer = 0.3f;
+                }
+                else if (lan.isHost)
+                {
+                    bool handled = false;
+                    for (Aircraft& craft : aircraft)
+                    {
+                        if (!craft.remoteControlled && craft.netId == hit.victimNetId)
+                        {
+                            ApplyDamage(craft, hit.part, {hit.hx, hit.hy, hit.hz}, effects, hit.damage);
+                            handled = true;
+                            break;
+                        }
+                    }
+                    if (!handled)
+                    {
+                        for (const LanPeer& peer : lan.peers)
+                        {
+                            if (peer.connected && peer.netId == hit.victimNetId)
+                            {
+                                LanSendPacket(lan, &hit, sizeof(hit), peer.address);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::FlareBurst) && received >= static_cast<int>(sizeof(LanFlarePacket)))
+            {
+                LanFlarePacket flareBurst;
+                memcpy(&flareBurst, buffer, sizeof(flareBurst));
+                for (int i = 0; i < 3; ++i)
+                {
+                    Flare flare;
+                    flare.position = {flareBurst.px + RandomFloat(-1.0f, 1.0f), flareBurst.py + RandomFloat(-1.0f, 0.2f), flareBurst.pz + RandomFloat(-1.0f, 1.0f)};
+                    flare.velocity = {RandomFloat(-3.0f, 3.0f), RandomFloat(-2.0f, 0.5f), RandomFloat(-3.0f, 3.0f)};
+                    flare.life = RandomFloat(2.4f, 3.3f);
+                    flare.active = true;
+                    flares.push_back(flare);
+                }
+                if (lan.isHost)
+                {
+                    for (const LanPeer& peer : lan.peers)
+                    {
+                        if (peer.connected && peer.netId != flareBurst.netId) LanSendPacket(lan, &flareBurst, sizeof(flareBurst), peer.address);
+                    }
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::Lobby) && lan.tankMode &&
+                     !lan.isHost && received >= static_cast<int>(sizeof(LanLobbyPacket)))
+            {
+                memcpy(&lan.lastLobby, buffer, sizeof(LanLobbyPacket));
+                lan.joined = true;
+                lan.ffaMode = lan.lastLobby.ffaMode != 0;
+                lan.hostAddress = sender;
+                lan.lastHeard = GetTime();
+                if (!lan.discoveryDone)
+                    snprintf(lan.statusLine, sizeof(lan.statusLine), "Battle found - joining");
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::Join) && lan.tankMode && lan.isHost &&
+                     received >= static_cast<int>(sizeof(LanJoinPacket)))
+            {
+                LanJoinPacket join;
+                memcpy(&join, buffer, sizeof(join));
+                bool known = false;
+                for (LanPeer& peer : lan.peers)
+                {
+                    if (peer.netId == join.netId)
+                    {
+                        peer.address = sender;
+                        peer.specIndex = join.specIndex;
+                        peer.connected = true;
+                        peer.lastHeard = GetTime();
+                        known = true;
+                    }
+                }
+                if (!known && static_cast<int>(lan.peers.size()) < kMaxLanPlayers - 1)
+                {
+                    LanPeer peer;
+                    peer.address = sender;
+                    peer.netId = join.netId;
+                    peer.specIndex = join.specIndex;
+                    peer.lastHeard = GetTime();
+                    peer.connected = true;
+                    lan.peers.push_back(peer);
+                    snprintf(lan.statusLine, sizeof(lan.statusLine), "Tanker P%d rolled in", join.netId);
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::Start) && lan.tankMode && !lan.isHost &&
+                     received >= static_cast<int>(sizeof(LanStartPacket)))
+            {
+                memcpy(&lan.lastLobby, buffer, sizeof(LanLobbyPacket) < static_cast<size_t>(received) ? sizeof(LanLobbyPacket) : static_cast<size_t>(received));
+                lan.battleStarted = true;
+                lanTankStartRequested = true;
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::TankState) && received >= static_cast<int>(sizeof(LanTankStatePacket)))
+            {
+                LanTankStatePacket st;
+                memcpy(&st, buffer, sizeof(st));
+                if (st.netId == lan.localNetId) continue;
+                Tank* remote = nullptr;
+                for (Tank& t : tanks)
+                {
+                    if (t.netId == st.netId && t.remoteControlled) { remote = &t; break; }
+                }
+                if (remote == nullptr && screen == GameScreen::Combat)
+                {
+                    Tank entry;
+                    ResetTank(entry, {st.px, 0.0f, st.pz}, st.hullYaw, false, 200 + st.netId, st.faction, st.specIndex);
+                    entry.netId = st.netId;
+                    entry.remoteControlled = true;
+                    entry.lives = st.lives;
+                    entry.mpKills = st.kills;
+                    tanks.push_back(entry);
+                    remote = &tanks.back();
+                    if (mpTestMode) { printf("mp-test: REMOTE TANK P%d APPEARED\n", st.netId); fflush(stdout); }
+                }
+                if (remote != nullptr)
+                {
+                    remote->position = {st.px, st.py, st.pz};
+                    remote->hullYaw = st.hullYaw;
+                    remote->turretYaw = st.turretYaw;
+                    remote->hitpoints = st.hitpoints;
+                    remote->lives = st.lives;
+                    remote->mpKills = st.kills;
+                    bool wasWreck = remote->wreck;
+                    remote->wreck = st.wreck != 0;
+                    if (remote->wreck && !wasWreck)
+                        effects.SpawnFire(remote->position, {0, 6, 0}, 2.2f, 1.4f);
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::TankHit) && received >= static_cast<int>(sizeof(LanTankHitPacket)))
+            {
+                LanTankHitPacket hit;
+                memcpy(&hit, buffer, sizeof(hit));
+                if (hit.victimNetId == lan.localNetId && hit.damage > 0.0f)
+                {
+                    // Owner authority: this machine applies the damage report.
+                    for (Tank& t : tanks)
+                    {
+                        if (t.netId == lan.localNetId && !t.remoteControlled)
+                        {
+                            t.hitpoints -= hit.damage;
+                            lastHitShooter = hit.shooterNetId;
+                            playerHitTimer = 0.8f;
+                            break;
+                        }
+                    }
+                }
+                if (hit.damage <= 0.0f && hit.victimNetId != 0)
+                {
+                    // Kill-credit signal: victim owner reports shooter scored.
+                    for (Tank& t : tanks)
+                        if (t.netId == hit.shooterNetId) t.mpKills += 1;
+                }
+            }
+            else if (type == static_cast<uint8_t>(LanPacketType::TankFire) && received >= static_cast<int>(sizeof(LanTankFirePacket)))
+            {
+                LanTankFirePacket fire;
+                memcpy(&fire, buffer, sizeof(fire));
+                if (fire.netId != lan.localNetId && screen == GameScreen::Combat)
+                {
+                    // Visual tracer copy — collision effects play but damage
+                    // only ever lands through owner-applied hit reports.
+                    TankShell shell;
+                    shell.position = {fire.px, fire.py, fire.pz};
+                    shell.origin = shell.position;
+                    shell.velocity = {fire.dx*620.0f, fire.dy*620.0f, fire.dz*620.0f};
+                    shell.ownerNetId = fire.netId;
+                    shell.damage = 0.0f;
+                    shell.penetration = 1.0f;
+                    shell.active = true;
+                    tankShells.push_back(shell);
+                    effects.SpawnFire(shell.position, {0, 2, 0}, 0.7f, 0.25f);
+                }
+            }
+        }
+    };
+
+    bool cursorLocked = (screen == GameScreen::Combat);
+    while (!WindowShouldClose())
+    {
+        float dt = std::min(GetFrameTime(), 0.033f);
+        int screenWidth = GetScreenWidth();
+        int screenHeight = GetScreenHeight();
+
+        // Cursor authority: exactly one place in the program decides cursor
+        // state, and only on TRANSITIONS. Spamming EnableCursor every frame
+        // disturbs the OS cursor pipeline on macOS — the mouse stalls. The
+        // state machine tracks what it last set and only flips on change.
+        bool wantLock = (screen == GameScreen::Combat);
+        if (wantLock != cursorLocked)
+        {
+            if (wantLock) DisableCursor();
+            else EnableCursor();
+            cursorLocked = wantLock;
+        }
+
+        // Keep the procedural music stream fed. Combat ducks the music so the
+        // engine and guns stay audible; menus let it carry the atmosphere.
+        SetAudioStreamVolume(musicStream, screen == GameScreen::Combat ? 0.16f : 0.42f);
+        while (IsAudioStreamProcessed(musicStream))
+        {
+            constexpr int musicChunkFrames = 2048;
+            short musicChunk[musicChunkFrames];
+            for (int i = 0; i < musicChunkFrames; ++i)
+            {
+                musicChunk[i] = static_cast<short>(RenderMusicSample(musicSamplePosition + i)*30000.0f);
+            }
+            UpdateAudioStream(musicStream, musicChunk, musicChunkFrames);
+            musicSamplePosition += musicChunkFrames;
+        }
+
+        // ===================================================================
+        // LOGIN SCREEN — default entry point (cloud save / auth)
+        // ===================================================================
+        if (screen == GameScreen::Login)
+        {
+            blinkTimer += dt;
+            if (blinkTimer > 0.5f) blinkTimer = 0.0f;
+
+            // --- Text input ---
+            int key = GetCharPressed();
+            while (key > 0)
+            {
+                if (key >= 32 && key <= 126)
+                {
+                    if (callsignFocused)
+                    {
+                        if (std::isalnum(static_cast<unsigned char>(key)) || key == '_')
+                        {
+                            if (loginCallsign.size() < 24)
+                            {
+                                loginCallsign.insert(loginCallsign.begin() + callsignCursor, static_cast<char>(key));
+                                callsignCursor++;
+                            }
+                        }
+                    }
+                    else if (passwordFocused)
+                    {
+                        if (loginPassword.size() < 64)
+                        {
+                            loginPassword.insert(loginPassword.begin() + passwordCursor, static_cast<char>(key));
+                            passwordCursor++;
+                        }
+                    }
+                }
+                key = GetCharPressed();
+            }
+
+            // Backspace
+            if (IsKeyPressed(KEY_BACKSPACE))
+            {
+                if (callsignFocused && callsignCursor > 0)
+                {
+                    loginCallsign.erase(loginCallsign.begin() + callsignCursor - 1);
+                    callsignCursor--;
+                }
+                else if (passwordFocused && passwordCursor > 0)
+                {
+                    loginPassword.erase(loginPassword.begin() + passwordCursor - 1);
+                    passwordCursor--;
+                }
+            }
+
+            // Tab switches focus between fields
+            if (IsKeyPressed(KEY_TAB))
+            {
+                callsignFocused = !callsignFocused;
+                passwordFocused = !passwordFocused;
+            }
+
+            // Mouse input
+            Vector2 menuMouse = GetMousePosition();
+            int w = GetScreenWidth();
+            int h = GetScreenHeight();
+            Rectangle callsignField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.40f, 400.0f, 44.0f};
+            Rectangle passwordField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.48f, 400.0f, 44.0f};
+            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.58f, 260.0f, 52.0f};
+            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.66f, 260.0f, 52.0f};
+            Rectangle guestBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.74f, 260.0f, 52.0f};
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                if (CheckCollisionPointRec(menuMouse, callsignField))
+                {
+                    callsignFocused = true;
+                    passwordFocused = false;
+                    callsignCursor = static_cast<int>(loginCallsign.size());
+                }
+                else if (CheckCollisionPointRec(menuMouse, passwordField))
+                {
+                    passwordFocused = true;
+                    callsignFocused = false;
+                    passwordCursor = static_cast<int>(loginPassword.size());
+                }
+                else if (CheckCollisionPointRec(menuMouse, loginBtn) && !gCloudBusy)
+                {
+                    if (!loginCallsign.empty() && !loginPassword.empty())
+                    {
+                        gCloudBusy = true;
+                        std::thread([callsign = loginCallsign, password = loginPassword]() {
+                            CloudLogin(callsign, password);
+                        }).detach();
+                    }
+                }
+                else if (CheckCollisionPointRec(menuMouse, registerBtn) && !gCloudBusy)
+                {
+                    if (!loginCallsign.empty() && !loginPassword.empty())
+                    {
+                        gCloudBusy = true;
+                        std::thread([callsign = loginCallsign, password = loginPassword]() {
+                            CloudRegister(callsign, password);
+                        }).detach();
+                    }
+                }
+                else if (CheckCollisionPointRec(menuMouse, guestBtn))
+                {
+                    screen = GameScreen::NationSelect;
+                    continue;
+                }
+                else
+                {
+                    callsignFocused = false;
+                    passwordFocused = false;
+                }
+            }
+
+            // Enter submits login
+            if (IsKeyPressed(KEY_ENTER) && !gCloudBusy)
+            {
+                if (!loginCallsign.empty() && !loginPassword.empty())
+                {
+                    gCloudBusy = true;
+                    std::thread([callsign = loginCallsign, password = loginPassword]() {
+                        CloudLogin(callsign, password);
+                    }).detach();
+                }
+            }
+
+            // Auth thread completed: start cloud save load on a background thread
+            if (gCloudLoggedIn && !gCloudBusy && !gCloudLoadStarted)
+            {
+                gCloudLoadStarted = true;
+                gCloudLoadDone = false;
+                gCloudBusy = true;
+                std::thread([&]() {
+                    CloudLoadProgress(thunderMetal, unlockedMask, tankMask);
+                    gCloudLoadDone = true;
+                    gCloudBusy = false;
+                }).detach();
+            }
+
+            // Cloud save loaded: enter the game
+            if (gCloudLoggedIn && !gCloudBusy && gCloudLoadStarted && gCloudLoadDone)
+            {
+                screen = GameScreen::NationSelect;
+                continue;
+            }
+
+            // --- Draw ---
+            BeginDrawing();
+            ClearBackground({10, 10, 12, 255});
+            DrawRectangleGradientV(0, 0, w, h, {6, 7, 9, 255}, {26, 16, 10, 255});
+
+            // Drifting embers background (simple version)
+            static struct Ember { float x, y, speed; } loginEmbers[40];
+            static bool embersInit = false;
+            if (!embersInit)
+            {
+                for (int i = 0; i < 40; ++i)
+                {
+                    loginEmbers[i].x = static_cast<float>(GetRandomValue(0, w));
+                    loginEmbers[i].y = static_cast<float>(GetRandomValue(0, h));
+                    loginEmbers[i].speed = static_cast<float>(GetRandomValue(10, 40));
+                }
+                embersInit = true;
+            }
+            for (auto& e : loginEmbers)
+            {
+                e.y -= e.speed * 0.3f * dt;
+                if (e.y < 0) { e.y = static_cast<float>(h); e.x = static_cast<float>(GetRandomValue(0, w)); }
+                DrawCircle(static_cast<int>(e.x), static_cast<int>(e.y), 3.0f, {200, 80, 20, static_cast<unsigned char>(100 + 50 * sinf(GetTime()))});
+            }
+
+            // Title
+            const char* title = "WAR CHAOS";
+            int titleSize = 64;
+            int tw = MeasureText(title, titleSize);
+            DrawText(title, w/2 - tw/2, static_cast<int>(h*0.18f), titleSize, {216, 200, 160, 255});
+
+            // Callsign field
+            Rectangle cf = callsignField;
+            Color cfColor = callsignFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
+            DrawRectangleRounded(cf, 0.15f, 8, Color{20, 24, 28, 255});
+            DrawRectangleRoundedLines(cf, 0.15f, 2.0f, cfColor);
+            DrawText("CALLSIGN", static_cast<int>(cf.x), static_cast<int>(cf.y) - 24, 16, Color{180, 168, 170, 230});
+            std::string callsignDisplay = loginCallsign;
+            if (callsignFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
+                callsignDisplay.insert(callsignDisplay.begin() + callsignCursor, '_');
+            DrawText(callsignDisplay.c_str(), static_cast<int>(cf.x + 12), static_cast<int>(cf.y + 10), 20, RAYWHITE);
+
+            // Password field
+            Rectangle pf = passwordField;
+            Color pfColor = passwordFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
+            DrawRectangleRounded(pf, 0.15f, 8, Color{20, 24, 28, 255});
+            DrawRectangleRoundedLines(pf, 0.15f, 2.0f, pfColor);
+            DrawText("PASSWORD", static_cast<int>(pf.x), static_cast<int>(pf.y) - 24, 16, Color{180, 168, 170, 230});
+            std::string passDisplay;
+            for (size_t i = 0; i < loginPassword.size(); ++i) passDisplay += '*';
+            if (passwordFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
+                passDisplay.insert(passDisplay.begin() + passwordCursor, '_');
+            DrawText(passDisplay.c_str(), static_cast<int>(pf.x + 12), static_cast<int>(pf.y + 10), 20, RAYWHITE);
+
+            // Buttons
+            Color loginColor = gCloudBusy ? Color{80, 80, 80, 255} : Color{34, 50, 58, 245};
+            DrawRectangleRounded(loginBtn, 0.2f, 8, loginColor);
+            DrawRectangleRoundedLines(loginBtn, 0.2f, 2.0f, gCloudBusy ? Color{120, 120, 120, 255} : GOLD);
+            DrawText(gCloudBusy ? "AUTHENTICATING..." : "LOG IN",
+                     static_cast<int>(loginBtn.x + loginBtn.width/2 - MeasureText(gCloudBusy ? "AUTHENTICATING..." : "LOG IN", 20)/2),
+                     static_cast<int>(loginBtn.y + 14), 20, RAYWHITE);
+
+            Color regColor = gCloudBusy ? Color{80, 80, 80, 255} : Color{34, 50, 58, 245};
+            DrawRectangleRounded(registerBtn, 0.2f, 8, regColor);
+            DrawRectangleRoundedLines(registerBtn, 0.2f, 2.0f, gCloudBusy ? Color{120, 120, 120, 255} : GOLD);
+            DrawText(gCloudBusy ? "CREATING..." : "REGISTER",
+                     static_cast<int>(registerBtn.x + registerBtn.width/2 - MeasureText(gCloudBusy ? "CREATING..." : "REGISTER", 20)/2),
+                     static_cast<int>(registerBtn.y + 14), 20, RAYWHITE);
+
+            DrawRectangleRounded(guestBtn, 0.2f, 8, Color{34, 50, 58, 180});
+            DrawRectangleRoundedLines(guestBtn, 0.2f, 2.0f, Color{150, 160, 170, 255});
+            DrawText("PLAY OFFLINE (GUEST)",
+                     static_cast<int>(guestBtn.x + guestBtn.width/2 - MeasureText("PLAY OFFLINE (GUEST)", 18)/2),
+                     static_cast<int>(guestBtn.y + 14), 18, RAYWHITE);
+
+            // Status message
+            if (!gCloudStatus.empty())
+            {
+                Color statusColor = gCloudLoggedIn ? GOLD : Color{220, 100, 80, 255};
+                DrawText(gCloudStatus.c_str(), w/2 - MeasureText(gCloudStatus.c_str(), 16)/2,
+                         static_cast<int>(h*0.84f), 16, statusColor);
+            }
+
+            // Hint
+            DrawText("Tab: switch fields   |   Enter: log in   |   Esc: quit",
+                     w/2 - MeasureText("Tab: switch fields   |   Enter: log in   |   Esc: quit", 13)/2,
+                     h - 30, 13, Color{150, 160, 162, 200});
+
+            if (IsKeyPressed(KEY_ESCAPE)) break;
+
+            EndDrawing();
+            continue;
+        }
+
+        if (screen == GameScreen::NationSelect)
+        {
+            if (IsKeyPressed(KEY_LEFT)) menuNation = (menuNation + 3)%4;
+            if (IsKeyPressed(KEY_RIGHT)) menuNation = (menuNation + 1)%4;
+
+            bool openTree = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+            Vector2 menuMouse = GetMousePosition();
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                if (CheckCollisionPointRec(menuMouse, GetClassTabRect(0, screenWidth))) armourMode = false;
+                if (CheckCollisionPointRec(menuMouse, GetClassTabRect(1, screenWidth))) armourMode = true;
+                for (int nation = 0; nation < 4; ++nation)
+                {
+                    if (CheckCollisionPointRec(menuMouse, GetNationCardRect(nation, screenWidth, screenHeight)))
+                    {
+                        if (menuNation == nation) openTree = true;
+                        menuNation = nation;
+                    }
+                }
+            }
+            if (IsKeyPressed(KEY_TAB)) armourMode = !armourMode;
+
+            if (openTree)
+            {
+                if (armourMode)
+                {
+                    selectedTankRow = 0;
+                    screen = GameScreen::TankSelect;
+                }
+                else
+                {
+                    // Keep the selection inside the newly opened nation's block.
+                    int row = selectedSpecIndex%kAircraftsPerNation;
+                    selectedSpecIndex = menuNation*kAircraftsPerNation + row;
+                    screen = GameScreen::TechTree;
+                }
+            }
+            if (IsKeyPressed(KEY_ESCAPE)) break;
+
+            BeginDrawing();
+            ClearBackground({10, 18, 30, 255});
+            DrawNationSelectMenu(screenWidth, screenHeight, menuNation, thunderMetal, logoTexture, gCloudCallsign);
+            // Vehicle-class tabs: the same nations field both arms.
+            for (int tab = 0; tab < 2; ++tab)
+            {
+                Rectangle tabRect = GetClassTabRect(tab, screenWidth);
+                bool activeTab = (tab == 1) == armourMode;
+                DrawRectangleRounded(tabRect, 0.2f, 8, activeTab ? Color{52, 66, 46, 250} : Color{18, 26, 32, 230});
+                DrawRectangleRoundedLines(tabRect, 0.2f, 8, activeTab ? GOLD : Color{90, 100, 104, 255});
+                const char* label = tab == 0 ? "AIR FORCES" : "TANKS";
+                DrawText(label, static_cast<int>(tabRect.x + tabRect.width/2 - MeasureText(label, 17)/2), static_cast<int>(tabRect.y + 11), 17,
+                         activeTab ? RAYWHITE : Color{160, 168, 170, 255});
+            }
+            if (armourMode)
+            {
+                const char* hint = "Armour selected: pick a nation for its WW2 tank line";
+                DrawText(hint, screenWidth/2 - MeasureText(hint, 15)/2, 186, 15, Color{220, 200, 150, 230});
+            }
+            EndDrawing();
+
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
+            continue;
+        }
+
+        if (screen == GameScreen::TechTree)
+        {
+            int row = selectedSpecIndex%kAircraftsPerNation;
+            bool keyboardNav = false;
+            if (IsKeyPressed(KEY_LEFT)) { menuNation = (menuNation + 3)%4; keyboardNav = true; }
+            if (IsKeyPressed(KEY_RIGHT)) { menuNation = (menuNation + 1)%4; keyboardNav = true; }
+            if (IsKeyPressed(KEY_UP)) { row = (row + kAircraftsPerNation - 1)%kAircraftsPerNation; keyboardNav = true; }
+            if (IsKeyPressed(KEY_DOWN)) { row = (row + 1)%kAircraftsPerNation; keyboardNav = true; }
+            selectedSpecIndex = menuNation*kAircraftsPerNation + row;
+
+            // Back to the nation-select page.
+            bool backRequested = IsKeyPressed(KEY_ESCAPE);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), GetTechBackButtonRect())) backRequested = true;
+            if (backRequested)
+            {
+                screen = GameScreen::NationSelect;
+                continue;
+            }
+
+            float maxScroll = GetTechTreeMaxScroll(screenWidth, screenHeight);
+            float treeTop = GetTechTreeTop(screenHeight);
+            float viewportBottom = GetTechTreeViewportBottom(screenHeight);
+            treeScroll -= GetMouseWheelMove()*64.0f;
+            if (IsKeyDown(KEY_PAGE_UP)) treeScroll -= 260.0f*dt;
+            if (IsKeyDown(KEY_PAGE_DOWN)) treeScroll += 260.0f*dt;
+            treeScroll = std::clamp(treeScroll, 0.0f, maxScroll);
+
+            // Keep the selection visible only when keyboard navigation moved it;
+            // doing this every frame would fight the mouse wheel.
+            if (keyboardNav)
+            {
+                Rectangle selectedRect = GetTechNodeRect(selectedSpecIndex, screenWidth, screenHeight, treeScroll);
+                if (selectedRect.y < treeTop) treeScroll -= treeTop - selectedRect.y;
+                if (selectedRect.y + selectedRect.height > viewportBottom)
+                    treeScroll += selectedRect.y + selectedRect.height - viewportBottom;
+                treeScroll = std::clamp(treeScroll, 0.0f, maxScroll);
+            }
+
+            Vector2 menuMouse = GetMousePosition();
+            bool startRequested = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+            bool researchRequested = false;
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                for (int nodeRow = 0; nodeRow < kAircraftsPerNation; ++nodeRow)
+                {
+                    int index = menuNation*kAircraftsPerNation + nodeRow;
+                    if (CheckCollisionPointRec(menuMouse, GetTechNodeRect(index, screenWidth, screenHeight, treeScroll)))
+                    {
+                        selectedSpecIndex = index;
+                    }
+                }
+                if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
+                if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
+                if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                    && CheckCollisionPointRec(menuMouse, GetLanTreeButtonRect(screenWidth, screenHeight)))
+                {
+                    lan = LanSession{};
+                    lanChoosingRole = true;
+                    screen = GameScreen::LanLobby;
+                    continue;
+                }
+            }
+
+            // Researching spends Thunder Metal once and unlocks the aircraft permanently.
+            if (IsKeyPressed(KEY_R)) researchRequested = true;
+            if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+            {
+                int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
+                if (thunderMetal >= cost)
+                {
+                    thunderMetal -= cost;
+                    unlockedMask |= (1ULL << selectedSpecIndex);
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                }
+            }
+
+            if (previewSpecIndex != selectedSpecIndex)
+            {
+                ResetAircraft(previewCraft, {0.0f, 0.0f, 0.0f}, 0.0f, false, 90, 0, selectedSpecIndex);
+                previewSpecIndex = selectedSpecIndex;
+            }
+            previewYaw += dt*0.5f;
+            previewCraft.orientation = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, previewYaw);
+            previewCraft.propellerAngle += dt*22.0f;
+
+            BeginTextureMode(previewTarget);
+            ClearBackground({38, 62, 84, 255});
+            DrawRectangleGradientV(0, 0, previewTarget.texture.width, previewTarget.texture.height,
+                                   Color{82, 122, 156, 255}, Color{40, 64, 86, 255});
+            Camera3D previewCamera = {};
+            previewCamera.position = {9.0f, 3.4f, 9.0f};
+            previewCamera.target = {0.0f, 0.1f, 0.0f};
+            previewCamera.up = {0.0f, 1.0f, 0.0f};
+            previewCamera.fovy = 36.0f;
+            previewCamera.projection = CAMERA_PERSPECTIVE;
+            BeginMode3D(previewCamera);
+            DrawCylinder({0.0f, -1.78f, 0.0f}, 8.2f, 8.2f, 0.16f, 36, Color{54, 86, 50, 255});
+            DrawCubeV({0.0f, -1.68f, 0.0f}, {2.3f, 0.05f, 13.5f}, Color{76, 78, 76, 255});
+            DrawCubeV({0.0f, -1.64f, 0.0f}, {0.16f, 0.02f, 12.6f}, Color{198, 198, 188, 255});
+            DrawAircraft(previewCraft);
+            EndMode3D();
+            EndTextureMode();
+
+            BeginDrawing();
+            ClearBackground({12, 22, 34, 255});
+            DrawTechTreeMenu(screenWidth, screenHeight, selectedSpecIndex, thunderMetal, unlockedMask, treeScroll, previewTarget.texture, menuNation);
+            EndDrawing();
+
+            if (IsKeyPressed(KEY_L) && IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+            {
+                lan = LanSession{};
+                lanChoosingRole = true;
+                screen = GameScreen::LanLobby;
+                continue;
+            }
+            if (startRequested && IsAircraftUnlocked(selectedSpecIndex, unlockedMask)) startSortie();
+
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
+            continue;
+        }
+
+        if (screen == GameScreen::TankSelect)
+        {
+            if (mpTestMode)
+            {
+                static int mpArm = 0;
+                if (++mpArm == 10)
+                {
+                    lan = LanSession{};
+                    if (LanOpenBroadcastSocket(lan))
+                    {
+                        lan.tankMode = true;
+                        lan.ffaMode = true;
+                        lan.localSpecIndex = GetTankNationBase(static_cast<Nation>(menuNation)) + selectedTankRow;
+                        lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+                        lan.inLobby = true;
+                        lan.discoveryTimer = 1.4f;
+                        lan.discoveryDone = false;
+                        tankMpStage = TankMpStage::Listening;
+                        mpListenTimer = 1.4f;
+                        printf("mp-test: entering discovery netId=%d\n", lan.localNetId);
+                        screen = GameScreen::LanLobby;
+                        continue;
+                    }
+                }
+            }
+            Nation nation = static_cast<Nation>(menuNation);
+            int count = GetTankNationCount(nation);
+            int base = GetTankNationBase(nation);
+            if (IsKeyPressed(KEY_UP)) selectedTankRow = (selectedTankRow + count - 1)%count;
+            if (IsKeyPressed(KEY_DOWN)) selectedTankRow = (selectedTankRow + 1)%count;
+            if (IsKeyPressed(KEY_ESCAPE)) screen = GameScreen::NationSelect;
+            if (IsKeyPressed(KEY_N)) g_enemyNationPick = g_enemyNationPick >= 3 ? -1 : g_enemyNationPick + 1;
+            if (IsKeyPressed(KEY_M)) g_enemyTierOffset = g_enemyTierOffset <= -2 ? 0 : g_enemyTierOffset - 1;
+            if (IsKeyPressed(KEY_F)) g_ffaMode = g_ffaMode ? 0 : 1;
+
+            Vector2 menuMouse = GetMousePosition();
+            bool deploy = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+            bool research = IsKeyPressed(KEY_R);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                for (int row = 0; row < count; ++row)
+                {
+                    if (CheckCollisionPointRec(menuMouse, GetTankRowRect(row, screenWidth, screenHeight)))
+                    {
+                        if (selectedTankRow == row) deploy = true;
+                        selectedTankRow = row;
+                    }
+                }
+                Rectangle deployBtn = {screenWidth*0.5f - 170.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
+                if (CheckCollisionPointRec(menuMouse, deployBtn)) deploy = true;
+                // The big one-button multiplayer: click and you are in — host
+                // or join decided automatically by what the LAN already has.
+                Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
+                int mpSpec = base + selectedTankRow;
+                bool mpUnlocked = kDevUnlockAll || GetTankSpec(mpSpec).tier == 1 || (tankMask & (1ULL << mpSpec)) != 0;
+                if (CheckCollisionPointRec(menuMouse, mpBtn) && mpUnlocked)
+                {
+                    lan = LanSession{};
+                    if (LanOpenBroadcastSocket(lan))
+                    {
+                        lan.tankMode = true;
+                        lan.ffaMode = true;
+                        lan.localSpecIndex = mpSpec;
+                        lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+                        lan.inLobby = true;
+                        lan.discoveryTimer = 1.4f;
+                        lan.discoveryDone = false;
+                        tankMpStage = TankMpStage::Listening;
+                        mpListenTimer = 1.4f;
+                        snprintf(lan.statusLine, sizeof(lan.statusLine), "Scanning the LAN for a battle...");
+                        screen = GameScreen::LanLobby;
+                    }
+                }
+            }
+
+            int specIndex = base + selectedTankRow;
+            const TankSpec& spec = GetTankSpec(specIndex);
+            bool unlocked = kDevUnlockAll || spec.tier == 1 || (tankMask & (1ULL << specIndex)) != 0;
+
+            if (research && !unlocked)
+            {
+                int cost = GetTankUnlockCost(spec);
+                if (thunderMetal >= cost)
+                {
+                    thunderMetal -= cost;
+                    tankMask |= (1ULL << specIndex);
+                    unlocked = true;
+                    progressDirty = true;
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    progressDirty = false;
+                }
+            }
+
+            if (deploy && unlocked)
+            {
+                lobbySpecIndex = specIndex;
+                lobbyNation = nation;
+                screen = GameScreen::TankLobby;
+            }
+
+            BeginDrawing();
+            ClearBackground({14, 18, 12, 255});
+            DrawTankSelectMenu(screenWidth, screenHeight, nation, selectedTankRow, thunderMetal, tankMask);
+            {
+                Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
+                Vector2 mm = GetMousePosition();
+                bool hov = CheckCollisionPointRec(mm, mpBtn);
+                DrawRectangleRec(mpBtn, hov ? Color{58, 42, 22, 255} : Color{34, 26, 16, 255});
+                DrawRectangleLinesEx(mpBtn, 2.5f, hov ? Color{255, 170, 60, 255} : Color{150, 100, 44, 255});
+                const char* mpText = "INTO MULTIPLAYER BATTLE";
+                DrawText(mpText, static_cast<int>(mpBtn.x + mpBtn.width/2 - MeasureText(mpText, 19)/2),
+                         static_cast<int>(mpBtn.y + mpBtn.height/2 - 9), 19, {235, 210, 165, 255});
+            }
+            EndDrawing();
+
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
+            continue;
+        }
+
+        if (screen == GameScreen::TankLobby)
+        {
+            bool deployNow = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+            if (IsKeyPressed(KEY_ESCAPE)) screen = GameScreen::TankSelect;
+            int btnW = 320, btnH = 56;
+            Rectangle btn = {screenWidth*0.5f - btnW*0.5f, static_cast<float>(screenHeight) - 108.0f, static_cast<float>(btnW), static_cast<float>(btnH)};
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), btn)) deployNow = true;
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                for (int line = 0; line < 4; ++line)
+                {
+                    if (!CheckCollisionPointRec(GetMousePosition(), GetUpgradeButtonRect(screenWidth, screenHeight, line))) continue;
+                    int cost = GetTankUpgradeCost(lobbySpecIndex, line);
+                    if (cost > 0 && thunderMetal >= cost)
+                    {
+                        thunderMetal -= cost;
+                        g_tankUpgrades[lobbySpecIndex][line] += 1;
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    }
+                }
+            }
+
+            if (deployNow)
+            {
+                ResetTankScenario(tanks, lobbySpecIndex, lobbyNation);
+                tankShells.clear();
+                effects.particles.clear();
+                effects.debris.clear();
+                score = 0;
+                sortieMetal = 0;
+                playerHitCount = 0;
+                tankWaveTimer = 0.0f;
+                hitMarkerTimer = 0.0f;
+                playerHitTimer = 0.0f;
+                lossTimer = 0.0f;
+                ricochetTimer = 0.0f;
+                screen = GameScreen::Combat;
+                DisableCursor();
+            }
+
+            BeginDrawing();
+            ClearBackground({14, 18, 12, 255});
+            DrawTankLobby(screenWidth, screenHeight, lobbySpecIndex, lobbyNation, thunderMetal);
+            EndDrawing();
+
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
+            continue;
+        }
+
+        if (screen == GameScreen::LanLobby && lan.tankMode)
+        {
+            Vector2 menuMouse = GetMousePosition();
+            processLanPackets();
+            float ldt = GetFrameTime();
+
+            if (IsKeyPressed(KEY_ESCAPE))
+            {
+                LanClose(lan);
+                lan = LanSession{};
+                tankMpStage = TankMpStage::Off;
+                screen = GameScreen::TankSelect;
+                continue;
+            }
+
+            // --- Discovery: hear a beacon -> client; silence -> host ---
+            if (!lan.discoveryDone)
+            {
+                lan.discoveryTimer -= ldt;
+                if (lan.joined)
+                {
+                    lan.discoveryDone = true;
+                    tankMpStage = TankMpStage::InLobby;
+                    LanJoinPacket join;
+                    join.netId = lan.localNetId;
+                    join.specIndex = lan.localSpecIndex;
+                    for (int i = 0; i < 4; ++i) LanSendBroadcast(lan, &join, sizeof(join));
+                    snprintf(lan.statusLine, sizeof(lan.statusLine), "Joined - waiting for the host to launch");
+                }
+                else if (lan.discoveryTimer <= 0.0f)
+                {
+                    lan.isHost = true;
+                    lan.localNetId = 1;
+                    lan.joined = true;
+                    lan.discoveryDone = true;
+                    tankMpStage = TankMpStage::InLobby;
+                    snprintf(lan.statusLine, sizeof(lan.statusLine), "Hosting - waiting for tankers on this network");
+                }
+            }
+
+            // --- Host heartbeat + roster assembly ---
+            int rosterCount = 0;
+            LanLobbyEntry roster[kMaxLanPlayers] = {};
+            if (lan.isHost && lan.discoveryDone)
+            {
+                roster[0] = {lan.localNetId, lan.localSpecIndex};
+                rosterCount = 1;
+                for (const LanPeer& peer : lan.peers)
+                {
+                    if (!peer.connected || rosterCount >= kMaxLanPlayers) continue;
+                    roster[rosterCount++] = {peer.netId, peer.specIndex};
+                }
+                lan.beaconTimer -= ldt;
+                if (lan.beaconTimer <= 0.0f)
+                {
+                    lan.beaconTimer = 0.5f;
+                    LanLobbyPacket beacon;
+                    beacon.playerCount = rosterCount;
+                    beacon.hostNetId = lan.localNetId;
+                    beacon.ffaMode = lan.ffaMode ? 1 : 0;
+                    beacon.aiEnabled = 0;
+                    for (int i = 0; i < rosterCount; ++i) beacon.players[i] = roster[i];
+                    LanSendBroadcast(lan, &beacon, sizeof(beacon));
+                }
+                if (IsKeyPressed(KEY_F)) lan.ffaMode = !lan.ffaMode;
+            }
+            else if (!lan.isHost && lan.joined)
+            {
+                rosterCount = lan.lastLobby.playerCount;
+                for (int i = 0; i < rosterCount && i < kMaxLanPlayers; ++i) roster[i] = lan.lastLobby.players[i];
+                lan.beaconTimer -= ldt;
+                if (lan.beaconTimer <= 0.0f)
+                {
+                    lan.beaconTimer = 1.5f;
+                    LanJoinPacket rejoin;
+                    rejoin.netId = lan.localNetId;
+                    rejoin.specIndex = lan.localSpecIndex;
+                    LanSendBroadcast(lan, &rejoin, sizeof(rejoin));
+                }
+            }
+
+            if (mpTestMode)
+            {
+                static int lastRoster = -1;
+                static bool roleLogged = false;
+                if (lan.discoveryDone && !roleLogged)
+                {
+                    roleLogged = true;
+                    printf("mp-test: role=%s netId=%d\n", lan.isHost ? "HOST" : "CLIENT", lan.localNetId);
+                    fflush(stdout);
+                }
+                int rc = lan.isHost ? 1 + static_cast<int>(lan.peers.size()) : lan.lastLobby.playerCount;
+                if (rc != lastRoster && lan.discoveryDone)
+                {
+                    lastRoster = rc;
+                    printf("mp-test: roster=%d\n", rc);
+                    fflush(stdout);
+                }
+            }
+            int minPlayers = lan.ffaMode ? 3 : 2;
+            if (mpTestMode) minPlayers = 2;  // two-instance harness
+
+            // --- Launch ---
+            bool wantStart = false;
+            Rectangle startBtn = {screenWidth*0.5f - 190.0f, screenHeight*0.78f, 380.0f, 58.0f};
+            if (lan.isHost && rosterCount >= minPlayers)
+            {
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(menuMouse, startBtn)) wantStart = true;
+                if (IsKeyPressed(KEY_ENTER)) wantStart = true;
+                if (mpTestMode) wantStart = true;
+            }
+            if (wantStart || lanTankStartRequested)
+            {
+                if (lan.isHost)
+                {
+                    LanLobbyPacket finalBeacon;
+                    finalBeacon.playerCount = rosterCount;
+                    finalBeacon.hostNetId = lan.localNetId;
+                    finalBeacon.ffaMode = lan.ffaMode ? 1 : 0;
+                    finalBeacon.aiEnabled = 0;
+                    for (int i = 0; i < rosterCount; ++i) finalBeacon.players[i] = roster[i];
+                    for (int i = 0; i < 3; ++i) LanSendBroadcast(lan, &finalBeacon, sizeof(finalBeacon));
+                    LanStartPacket start;
+                    start.ffaMode = lan.ffaMode ? 1 : 0;
+                    start.aiEnabled = 0;
+                    for (int i = 0; i < 4; ++i) LanSendBroadcast(lan, &start, sizeof(start));
+                    lan.battleStarted = true;
+                }
+                else lan.ffaMode = lan.lastLobby.ffaMode != 0;
+
+                // --- Battle setup: spawn by roster order, factions by mode ---
+                int order = 0, myOrder = 0, total = rosterCount;
+                for (int i = 0; i < rosterCount; ++i)
+                    if (roster[i].netId == lan.localNetId) myOrder = i;
+                (void)order;
+                tanks.clear();
+                tankShells.clear();
+                effects.particles.clear();
+                effects.debris.clear();
+                float angle = (2.0f*PI*myOrder)/std::max(1, total);
+                Vector3 spawn = {560.0f + cosf(angle)*180.0f, 0.0f, 340.0f + sinf(angle)*180.0f};
+                int faction = lan.ffaMode ? lan.localNetId : (myOrder%2) + 1;
+                Tank me;
+                ResetTank(me, spawn, atan2f(-cosf(angle), -sinf(angle)), true, 1, faction, lan.localSpecIndex);
+                me.netId = lan.localNetId;
+                me.lives = 3;
+                me.mpKills = 0;
+                tanks.push_back(me);
+                g_tankNetLocalId = lan.localNetId;
+                g_tankNetActive = true;
+                if (mpTestMode) { printf("mp-test: ENTERING BATTLE players=%d faction=%d\n", rosterCount, faction); fflush(stdout); }
+                tankMpStage = TankMpStage::InBattle;
+                lanTankStartRequested = false;
+                mpRespawnTimer = 0.0f;
+                mpResult = 0;
+                lastHitShooter = 0;
+                score = 0;
+                screen = GameScreen::Combat;
+                armourMode = true;
+                DisableCursor();
+                continue;
+            }
+
+            // --- Draw: dark ember-styled roster room ---
+            BeginDrawing();
+            ClearBackground({10, 9, 8, 255});
+            for (int i = 0; i < 28; ++i)
+            {
+                float px = fmodf(i*173.7f + static_cast<float>(GetTime())*12.0f, screenWidth + 60.0f) - 30.0f;
+                float py = screenHeight - fmodf(i*97.3f + static_cast<float>(GetTime())*22.0f, screenHeight + 80.0f) + 20.0f;
+                float glow = 0.4f + 0.6f*sinf(static_cast<float>(GetTime())*2.0f + i);
+                DrawCircle(static_cast<int>(px), static_cast<int>(py), 1.5f + (i%3),
+                           {255, static_cast<uint8_t>(110 + 40*glow), 30, static_cast<uint8_t>(46 + 40*glow)});
+            }
+            const char* title = "MULTIPLAYER BATTLEGROUP";
+            DrawText(title, screenWidth/2 - MeasureText(title, 34)/2, 60, 34, {235, 210, 165, 255});
+            const char* sub = !lan.discoveryDone ? "Scanning the LAN for a battle..." :
+                (lan.isHost ? "You are the host" : "Connected to host");
+            DrawText(sub, screenWidth/2 - MeasureText(sub, 17)/2, 106, 17, {170, 150, 120, 255});
+            const char* mode = lan.ffaMode ? "FREE-FOR-ALL - first standing wins, 3 respawns each" : "TEAM BATTLE - 2 vs rest, 3 respawns each";
+            DrawText(mode, screenWidth/2 - MeasureText(mode, 16)/2, 136, 16, {200, 150, 90, 255});
+            if (lan.isHost)
+                DrawText("[F] toggle mode", screenWidth/2 - MeasureText("[F] toggle mode", 13)/2, 160, 13, {130, 115, 95, 255});
+
+            int rowY = 210;
+            for (int i = 0; i < rosterCount; ++i)
+            {
+                Rectangle row = {screenWidth*0.5f - 280.0f, static_cast<float>(rowY), 560.0f, 46.0f};
+                DrawRectangleRec(row, {22, 19, 15, 255});
+                DrawRectangleLinesEx(row, 1.5f, {90, 70, 45, 255});
+                char line[96];
+                const TankSpec& pspec = GetTankSpec(roster[i].specIndex);
+                snprintf(line, sizeof(line), "P%d  -  %s%s", roster[i].netId, pspec.name,
+                         roster[i].netId == lan.localNetId ? "  (you)" : (roster[i].netId == 1 ? "  (host)" : ""));
+                DrawText(line, static_cast<int>(row.x + 18), static_cast<int>(row.y + 14), 18, {225, 205, 170, 255});
+                rowY += 54;
+            }
+            char countLine[64];
+            snprintf(countLine, sizeof(countLine), "%d / %d minimum tankers", rosterCount, minPlayers);
+            DrawText(countLine, screenWidth/2 - MeasureText(countLine, 15)/2, rowY + 12, 15,
+                     rosterCount >= minPlayers ? Color{150, 210, 130, 255} : Color{190, 120, 90, 255});
+
+            if (lan.isHost)
+            {
+                bool ready = rosterCount >= minPlayers;
+                bool hov = ready && CheckCollisionPointRec(menuMouse, startBtn);
+                DrawRectangleRec(startBtn, !ready ? Color{26, 24, 20, 255} : (hov ? Color{72, 50, 22, 255} : Color{46, 32, 16, 255}));
+                DrawRectangleLinesEx(startBtn, 2.5f, !ready ? Color{70, 62, 50, 255} : (hov ? Color{255, 175, 60, 255} : Color{170, 110, 50, 255}));
+                const char* st = "COMMENCE BATTLE";
+                DrawText(st, static_cast<int>(startBtn.x + startBtn.width/2 - MeasureText(st, 21)/2),
+                         static_cast<int>(startBtn.y + startBtn.height/2 - 10), 21,
+                         ready ? Color{240, 215, 170, 255} : Color{110, 100, 85, 255});
+            }
+            else
+            {
+                const char* wt = "Waiting for the host to commence...";
+                DrawText(wt, screenWidth/2 - MeasureText(wt, 17)/2, static_cast<int>(startBtn.y + 16), 17, {180, 160, 130, 255});
+            }
+            if (lan.statusLine[0])
+                DrawText(lan.statusLine, 30, screenHeight - 34, 14, {120, 105, 85, 255});
+            EndDrawing();
+            continue;
+        }
+
+        if (screen == GameScreen::LanLobby)
+        {
+            Vector2 menuMouse = GetMousePosition();
+            processLanPackets();
+
+            if (IsKeyPressed(KEY_ESCAPE))
+            {
+                LanClose(lan);
+                lan = LanSession{};
+                screen = GameScreen::TechTree;
+                continue;
+            }
+
+            if (lanChoosingRole)
+            {
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                {
+                    if (CheckCollisionPointRec(menuMouse, GetLanHostButtonRect(screenWidth, screenHeight)))
+                    {
+                        lan = LanSession{};
+                        if (LanOpenSocket(lan, true))
+                        {
+                            lan.localSpecIndex = selectedSpecIndex;
+                            lanChoosingRole = false;
+                            snprintf(lan.statusLine, sizeof(lan.statusLine), "Hosting - waiting for pilots on this network");
+                        }
+                        else
+                        {
+                            snprintf(lan.statusLine, sizeof(lan.statusLine), "Could not open UDP port %d - already hosting?", kLanPort);
+                        }
+                    }
+                    else if (CheckCollisionPointRec(menuMouse, GetLanJoinButtonRect(screenWidth, screenHeight)))
+                    {
+                        lanChoosingRole = false;
+                        lan.joinLength = 0;
+                        lan.joinBuffer[0] = '\0';
+                    }
+                }
+            }
+            else if (!lan.isHost && !lan.joined)
+            {
+                // Text entry for the host address.
+                int key = GetCharPressed();
+                while (key > 0)
+                {
+                    if ((key == '.') || (key >= '0' && key <= '9'))
+                    {
+                        if (lan.joinLength < 30)
+                        {
+                            lan.joinBuffer[lan.joinLength++] = static_cast<char>(key);
+                            lan.joinBuffer[lan.joinLength] = '\0';
+                        }
+                    }
+                    key = GetCharPressed();
+                }
+                if (IsKeyPressed(KEY_BACKSPACE) && lan.joinLength > 0) lan.joinBuffer[--lan.joinLength] = '\0';
+
+                bool connectRequested = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+                Rectangle connectButton = {screenWidth*0.5f - 130.0f, screenHeight*0.5f, 260.0f, 50.0f};
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(menuMouse, connectButton)) connectRequested = true;
+
+                if (connectRequested && lan.joinLength > 0)
+                {
+                    if (!lan.active && !LanOpenSocket(lan, false))
+                    {
+                        snprintf(lan.statusLine, sizeof(lan.statusLine), "Could not open a UDP socket");
+                    }
+                    else
+                    {
+                        lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+                        lan.localSpecIndex = selectedSpecIndex;
+                        lan.peers.clear();
+                        LanPeer hostPeer;
+                        hostPeer.address = LanMakeAddress(lan.joinBuffer, kLanPort);
+                        hostPeer.netId = 1;
+                        hostPeer.connected = true;
+                        lan.peers.push_back(hostPeer);
+                        lanJoinResendTimer = 0.0;
+                        snprintf(lan.statusLine, sizeof(lan.statusLine), "Connecting to %s ...", lan.joinBuffer);
+                    }
+                }
+
+                // Re-send the join request until the host answers with a lobby state.
+                if (lan.active && !lan.joined && !lan.peers.empty())
+                {
+                    lanJoinResendTimer -= dt;
+                    if (lanJoinResendTimer <= 0.0)
+                    {
+                        lanJoinResendTimer = 0.6;
+                        LanJoinPacket join;
+                        join.netId = lan.localNetId;
+                        join.specIndex = selectedSpecIndex;
+                        LanSendPacket(lan, &join, sizeof(join), lan.peers[0].address);
+                    }
+                }
+            }
+            else
+            {
+                // In the room. Host controls; clients wait.
+                if (lan.isHost)
+                {
+                    lanLobbyBroadcastTimer -= dt;
+                    if (lanLobbyBroadcastTimer <= 0.0)
+                    {
+                        lanLobbyBroadcastTimer = 0.5;
+                        LanLobbyPacket lobby;
+                        lobby.aiEnabled = lan.aiEnabled ? 1 : 0;
+                        lobby.hostNetId = lan.localNetId;
+                        lobby.players[0] = {lan.localNetId, lan.localSpecIndex};
+                        lobby.playerCount = 1;
+                        for (const LanPeer& peer : lan.peers)
+                        {
+                            if (peer.connected && lobby.playerCount < kMaxLanPlayers)
+                            {
+                                lobby.players[lobby.playerCount++] = {peer.netId, peer.specIndex};
+                            }
+                        }
+                        lan.lastLobby = lobby;
+                        LanBroadcastToClients(lan, &lobby, sizeof(lobby));
+                    }
+
+                    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                    {
+                        if (CheckCollisionPointRec(menuMouse, GetLanAiToggleRect(screenWidth, screenHeight)))
+                        {
+                            lan.aiEnabled = !lan.aiEnabled;
+                            lanLobbyBroadcastTimer = 0.0;
+                        }
+                        if (CheckCollisionPointRec(menuMouse, GetLanStartButtonRect(screenWidth, screenHeight)))
+                        {
+                            lan.battleStarted = true;
+                            LanStartPacket start;
+                            start.aiEnabled = lan.aiEnabled ? 1 : 0;
+                            LanBroadcastToClients(lan, &start, sizeof(start));
+                            lanStartRequested = true;
+                        }
+                    }
+                }
+            }
+
+            BeginDrawing();
+            ClearBackground({8, 14, 24, 255});
+            DrawLanLobby(screenWidth, screenHeight, lan, selectedSpecIndex, lanChoosingRole);
+            EndDrawing();
+
+            if (lanStartRequested)
+            {
+                lanStartRequested = false;
+                SetupLanBattle(aircraft, lan, selectedSpecIndex);
+                bullets.clear();
+                missiles.clear();
+                flares.clear();
+                effects.particles.clear();
+                effects.debris.clear();
+                score = 0;
+                sortieMetal = 0;
+                playerHitCount = 0;
+                waveResetTimer = 0.0f;
+                hitMarkerTimer = 0.0f;
+                playerHitTimer = 0.0f;
+                lossTimer = 0.0f;
+                virtualMouse = {screenWidth*0.5f, screenHeight*0.5f};
+                screen = GameScreen::Combat;
+                DisableCursor();
+            }
+            continue;
+        }
+
+        if (screen == GameScreen::Debrief)
+        {
+            Vector2 menuMouse = GetMousePosition();
+            bool multiplayerDebrief = armourMode
+                ? (g_tankNetActive && lan.active && lan.tankMode)
+                : (lan.active && !lan.tankMode);
+            bool returnToHq = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+            bool retrySortie = !multiplayerDebrief && IsKeyPressed(KEY_R);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                if (CheckCollisionPointRec(menuMouse, GetHqButtonRect(screenWidth, screenHeight))) returnToHq = true;
+                if (!multiplayerDebrief && CheckCollisionPointRec(menuMouse, GetRetryButtonRect(screenWidth, screenHeight))) retrySortie = true;
+            }
+
+            BeginDrawing();
+            ClearBackground({18, 10, 13, 255});
+            if (armourMode && !tanks.empty()) DrawTankDebriefMenu(screenWidth, screenHeight, tanks[0], score, sortieMetal, thunderMetal, multiplayerDebrief);
+            else DrawDebriefMenu(screenWidth, screenHeight, aircraft[0], score, sortieMetal, thunderMetal, multiplayerDebrief);
+            EndDrawing();
+
+            if (returnToHq)
+            {
+                screen = armourMode ? GameScreen::TankSelect : GameScreen::TechTree;
+                    lossTimer = 0.0f;
+            }
+            else if (retrySortie)
+            {
+                if (armourMode && !tanks.empty())
+                {
+                    int retrySpec = tanks[0].specIndex;
+                    Nation retryNation = GetTankSpec(retrySpec).nation;
+                    ResetTankScenario(tanks, retrySpec, retryNation);
+                    tankShells.clear();
+                    effects.particles.clear();
+                    effects.debris.clear();
+                    score = 0;
+                    sortieMetal = 0;
+                    playerHitCount = 0;
+                    hitMarkerTimer = 0.0f;
+                    playerHitTimer = 0.0f;
+                    ricochetTimer = 0.0f;
+                    lossTimer = 0.0f;
+                    screen = GameScreen::Combat;
+                    DisableCursor();
+                }
+                else startSortie();
+            }
+
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
+            continue;
+        }
+
+        // ================= TANK BATTLE =================
+        if (screen == GameScreen::Combat && armourMode && !tanks.empty())
+        {
+            Tank& playerTank = tanks[0];
+            float dt = GetFrameTime();
+            dt = std::min(dt, 0.05f);
+            const bool tankMultiplayer = g_tankNetActive && lan.active && lan.tankMode;
+
+            if (IsKeyPressed(KEY_ESCAPE)) break;
+            if (!tankMultiplayer && IsKeyPressed(KEY_R) && !playerTank.wreck)
+            {
+                ResetTankScenario(tanks, tanks[0].specIndex, GetTankSpec(tanks[0].specIndex).nation);
+                tankShells.clear();
+                effects.particles.clear();
+                effects.debris.clear();
+                score = 0;
+                sortieMetal = 0;
+                playerHitCount = 0;
+                hitMarkerTimer = 0.0f;
+                playerHitTimer = 0.0f;
+                ricochetTimer = 0.0f;
+            }
+            if (IsKeyPressed(KEY_T))
+            {
+                screen = GameScreen::TankSelect;
+                    continue;
+            }
+
+            if (IsKeyPressed(KEY_V)) tankFirstPerson = !tankFirstPerson;
+
+            // --- Player driving input ---
+            if (tankTestMode && !playerTank.wreck)
+            {
+                // Test autopilot: lay onto the nearest hostile with the same
+                // ballistic solution the AI uses, and fire when ready.
+                Tank* testTarget = nullptr;
+                float testBest = 1e9f;
+                for (Tank& other : tanks)
+                {
+                    if (!other.active || other.wreck || other.faction == playerTank.faction) continue;
+                    float d = Vector3Distance(other.position, playerTank.position);
+                    if (d < testBest) { testBest = d; testTarget = &other; }
+                }
+                if (testTarget != nullptr)
+                {
+                    const TankSpec& playerSpec = GetTankSpec(playerTank.specIndex);
+                    Vector3 toTarget = testTarget->position - playerTank.position;
+                    float desiredYaw = atan2f(toTarget.x, toTarget.z);
+                    float yawErr = desiredYaw - playerTank.turretYaw;
+                    while (yawErr > PI) yawErr -= 2.0f*PI;
+                    while (yawErr < -PI) yawErr += 2.0f*PI;
+                    float step = playerSpec.turretTraverse*dt;
+                    playerTank.turretYaw += std::clamp(yawErr, -step, step);
+                    float ft = testBest/playerSpec.gun.muzzleVelocity;
+                    float drop = 4.9f*ft*ft;
+                    float hd = (testTarget->position.y + 0.62f) - (playerTank.position.y + 1.66f);
+                    float elev = atan2f(hd + drop, testBest);
+                    playerTank.gunElevation += (elev - playerTank.gunElevation)*std::min(dt*4.0f, 1.0f);
+                    if (fabsf(yawErr) < 0.03f && fabsf(elev - playerTank.gunElevation) < 0.0025f && playerTank.reloadTimer <= 0.0f)
+                        FireTankGun(playerTank, tankShells, effects, false, cannonSound);
+                }
+            }
+            if (!tankTestMode && !playerTank.wreck)
+            {
+                // Command architecture: input gathering produces a command, the
+                // simulation consumes it. Keys never touch sim state directly —
+                // this is the same unit the network server will receive.
+                TankCommand cmd;
+                if (IsKeyDown(KEY_W)) cmd.throttle += 1.0f;
+                if (IsKeyDown(KEY_S)) cmd.throttle -= 1.0f;
+                if (IsKeyDown(KEY_A)) cmd.steer -= 1.0f;
+                if (IsKeyDown(KEY_D)) cmd.steer += 1.0f;
+
+                // Mouse moves the aim point instantly — the camera and crosshair
+                // follow it. The turret itself is heavy steel: it slews toward the
+                // aim at the real traverse rate, always trailing the camera.
+                Vector2 mouseDelta = GetMouseDelta();
+                cmd.aimYawDelta = -mouseDelta.x*0.0028f;
+                cmd.aimElevationDelta = -mouseDelta.y*0.0022f;
+
+                // Shell nature selection: 1 AP, 2 APCR, 3 HE.
+                if (IsKeyPressed(KEY_ONE)) cmd.shellType = static_cast<int>(TankShellType::AP);
+                if (IsKeyPressed(KEY_TWO)) cmd.shellType = static_cast<int>(TankShellType::APCR);
+                if (IsKeyPressed(KEY_THREE)) cmd.shellType = static_cast<int>(TankShellType::HE);
+
+                // Right click fires the main gun; SPACE hosing the coaxial
+                // machine gun — the finisher for holed machines and tracks.
+                cmd.fireMain = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+                cmd.fireMg = IsKeyDown(KEY_SPACE);
+                ApplyTankCommand(playerTank, cmd, tankShells, effects, dt, true, cannonSound, machineGunSound);
+                if (cmd.fireMg)
+                {
+                    static float mgAudioTimer = 0.0f;
+                    mgAudioTimer -= dt;
+                    if (mgAudioTimer <= 0.0f)
+                    {
+                        PlaySound(machineGunSound);
+                        mgAudioTimer = 0.075f;
+                    }
+                }
+            }
+
+            // --- Simulation ---
+            ResolveTankObstacleCollision(playerTank, tankObstacles);
+            playerTank.reloadTimer = std::max(0.0f, playerTank.reloadTimer - dt);
+            for (Tank& tank : tanks)
+            {
+                if (tank.remoteControlled) continue;  // state arrives over the wire
+                if (!tank.player) tank.reloadTimer = std::max(0.0f, tank.reloadTimer - dt);
+                UpdateTankAI(tank, tanks, tankShells, effects, dt, cannonSound);
+                UpdateTankPhysics(tank, dt);
+                ResolveTankObstacleCollision(tank, tankObstacles);
+                UpdateTankBurning(tank, effects, dt);
+
+                // Dust kicked up behind the drive sprockets — the weight and
+                // speed of thirty tons moving reads in the dirt it throws.
+                if (!tank.wreck && fabsf(tank.speed) > 2.0f)
+                {
+                    tank.smokeAccumulator += dt*fabsf(tank.speed)*0.55f;
+                    if (tank.smokeAccumulator >= 1.0f)
+                    {
+                        tank.smokeAccumulator = fmodf(tank.smokeAccumulator, 1.0f);
+                        const TankSpec& dustSpec = GetTankSpec(tank.specIndex);
+                        Vector3 back = TankHullForward(tank.hullYaw)*(-dustSpec.length*0.45f);
+                        Vector3 right = {cosf(tank.hullYaw), 0.0f, -sinf(tank.hullYaw)};
+                        // Both treads throw dirt — one plume per side per pulse.
+                        for (float side : {-1.0f, 1.0f})
+                        {
+                            Vector3 at = tank.position + back + right*(side*dustSpec.width*0.42f) + Vector3{0.0f, 0.3f, 0.0f};
+                            effects.SpawnSmoke(at, {RandomFloat(-0.8f, 0.8f), RandomFloat(1.2f, 2.4f), RandomFloat(-0.8f, 0.8f)},
+                                               1.1f, RandomFloat(1.2f, 2.0f), {148, 128, 96, 110});
+                        }
+                    }
+                }
+
+                // Crude tank-vs-tank separation so they never overlap.
+                for (Tank& other : tanks)
+                {
+                    if (other.id == tank.id || !other.active) continue;
+                    Vector3 apart = tank.position - other.position;
+                    apart.y = 0.0f;
+                    float gap = Vector3Length(apart);
+                    float minimum = 5.6f;
+                    if (gap < minimum && gap > 0.01f)
+                    {
+                        tank.position += apart/gap*((minimum - gap)*0.5f);
+                    }
+                }
+            }
+
+            // Spotting: an enemy is marked only while someone in the player's
+            // faction can actually see it — woodland and buildings hide tanks.
+            // The mark lingers a couple of seconds after contact breaks.
+            for (Tank& spotted : tanks)
+            {
+                if (spotted.faction == playerTank.faction || spotted.wreck || !spotted.active) continue;
+                bool visible = false;
+                for (const Tank& observer : tanks)
+                {
+                    if (observer.faction != playerTank.faction || observer.wreck || !observer.active) continue;
+                    if (TankCanSpot(tankObstacles, observer.position, spotted.position, 950.0f))
+                    {
+                        visible = true;
+                        break;
+                    }
+                }
+                if (visible) spotted.spottedTimer = 2.5f;
+                else spotted.spottedTimer = std::max(0.0f, spotted.spottedTimer - dt);
+            }
+
+            int tankPlayerScore = 0;
+            UpdateTankShells(tankShells, tanks, effects, dt, explosionSound, hitMarkerTimer, playerHitTimer, playerHitCount,
+                             score, tankPlayerScore, thunderMetal, sortieMetal, ricochetTimer);
+            effects.Update(dt);
+
+            // ═══ Multiplayer battle sync ═══
+            if (tankMultiplayer)
+            {
+                mpStateTimer -= dt;
+                if (mpStateTimer <= 0.0f)
+                {
+                    mpStateTimer = 1.0f/15.0f;
+                    LanTankStatePacket pkt;
+                    pkt.netId = lan.localNetId;
+                    pkt.specIndex = playerTank.specIndex;
+                    pkt.faction = playerTank.faction;
+                    pkt.px = playerTank.position.x; pkt.py = playerTank.position.y; pkt.pz = playerTank.position.z;
+                    pkt.hullYaw = playerTank.hullYaw;
+                    pkt.turretYaw = playerTank.turretYaw;
+                    pkt.speed = playerTank.speed;
+                    pkt.hitpoints = playerTank.hitpoints;
+                    pkt.wreck = playerTank.wreck ? 1 : 0;
+                    pkt.lives = playerTank.lives;
+                    pkt.kills = playerTank.mpKills;
+                    LanBroadcastTankState(lan, pkt);
+                }
+                LanFlushTankHits(lan);
+                processLanPackets();
+
+                // Fire-event broadcast: reload jumping from zero means a shot.
+                {
+                    static float prevReload = 0.0f;
+                    if (prevReload <= 0.0f && playerTank.reloadTimer > 0.5f && !playerTank.wreck)
+                    {
+                        LanTankFirePacket fire;
+                        fire.netId = lan.localNetId;
+                        Vector3 fwd = {sinf(playerTank.turretYaw)*cosf(playerTank.gunElevation),
+                                       sinf(playerTank.gunElevation),
+                                       cosf(playerTank.turretYaw)*cosf(playerTank.gunElevation)};
+                        const TankSpec& fireSpec = GetTankSpec(playerTank.specIndex);
+                        fire.px = playerTank.position.x + fwd.x*fireSpec.length*0.5f;
+                        fire.py = playerTank.position.y + 1.8f;
+                        fire.pz = playerTank.position.z + fwd.z*fireSpec.length*0.5f;
+                        fire.dx = fwd.x; fire.dy = fwd.y; fire.dz = fwd.z;
+                        LanBroadcastTankFire(lan, fire);
+                    }
+                    prevReload = playerTank.reloadTimer;
+                }
+
+                // Death accounting: a wreck transition costs a life and the
+                // owner broadcasts the kill credit once.
+                if (playerTank.wreck && !playerTank.wreckCounted)
+                {
+                    playerTank.wreckCounted = true;
+                    playerTank.lives = std::max(0, playerTank.lives - 1);
+                    LanTankHitPacket credit;
+                    credit.victimNetId = lan.localNetId;
+                    credit.shooterNetId = static_cast<uint8_t>(lastHitShooter);
+                    credit.damage = 0.0f;
+                    for (int i = 0; i < 3; ++i) LanBroadcastTankHit(lan, credit);
+                    mpRespawnTimer = 0.0f;
+                }
+                if (playerTank.wreck && playerTank.lives > 0)
+                {
+                    mpRespawnTimer += dt;
+                    if (mpRespawnTimer >= 4.0f)
+                    {
+                        mpRespawnTimer = 0.0f;
+                        int keepLives = playerTank.lives;
+                        int keepKills = playerTank.mpKills;
+                        int spec = playerTank.specIndex;
+                        int faction = playerTank.faction;
+                        Vector3 spawn = {560.0f + RandomFloat(-140.0f, 140.0f), 0.0f, 340.0f + RandomFloat(-140.0f, 140.0f)};
+                        ResetTank(playerTank, spawn, RandomFloat(-PI, PI), true, 1, faction, spec);
+                        playerTank.netId = lan.localNetId;
+                        playerTank.lives = keepLives;
+                        playerTank.mpKills = keepKills;
+                        lastHitShooter = 0;
+                    }
+                }
+
+                // Win check: count players still standing by netId.
+                int standingNet[16] = {};
+                int standingCount = 0;
+                int standingFaction[16] = {};
+                for (const Tank& t : tanks)
+                {
+                    if (t.netId == 0 || t.lives <= 0) continue;
+                    bool seen = false;
+                    for (int i = 0; i < standingCount; ++i) if (standingNet[i] == t.netId) seen = true;
+                    if (!seen && standingCount < 16)
+                    {
+                        standingNet[standingCount] = t.netId;
+                        standingFaction[standingCount] = t.faction;
+                        ++standingCount;
+                    }
+                }
+                int totalPlayers = 0;
+                {
+                    int seen[16] = {};
+                    for (const Tank& t : tanks)
+                    {
+                        if (t.netId == 0) continue;
+                        bool dup = false;
+                        for (int i = 0; i < totalPlayers; ++i) if (seen[i] == t.netId) dup = true;
+                        if (!dup && totalPlayers < 16) seen[totalPlayers++] = t.netId;
+                    }
+                }
+                if (mpTestMode)
+            {
+                static int lastRoster = -1;
+                static bool roleLogged = false;
+                if (lan.discoveryDone && !roleLogged)
+                {
+                    roleLogged = true;
+                    printf("mp-test: role=%s netId=%d\n", lan.isHost ? "HOST" : "CLIENT", lan.localNetId);
+                    fflush(stdout);
+                }
+                int rc = lan.isHost ? 1 + static_cast<int>(lan.peers.size()) : lan.lastLobby.playerCount;
+                if (rc != lastRoster && lan.discoveryDone)
+                {
+                    lastRoster = rc;
+                    printf("mp-test: roster=%d\n", rc);
+                    fflush(stdout);
+                }
+            }
+            int minPlayers = lan.ffaMode ? 3 : 2;
+            if (mpTestMode) minPlayers = 2;  // two-instance harness
+                if (totalPlayers >= minPlayers && mpResult == 0)
+                {
+                    bool decided = false;
+                    bool iWon = false;
+                    if (lan.ffaMode)
+                    {
+                        if (standingCount == 1)
+                        {
+                            decided = true;
+                            iWon = standingNet[0] == lan.localNetId;
+                        }
+                    }
+                    else
+                    {
+                        bool oneTeam = standingCount > 0;
+                        for (int i = 1; i < standingCount; ++i)
+                            if (standingFaction[i] != standingFaction[0]) oneTeam = false;
+                        if (oneTeam && standingCount > 0)
+                        {
+                            decided = true;
+                            for (int i = 0; i < standingCount; ++i)
+                                if (standingNet[i] == lan.localNetId) iWon = true;
+                        }
+                    }
+                    if (decided) mpResult = iWon ? 1 : 2;
+                }
+            }
+
+            // Hits to Thunder Metal, same rule as the aircraft.
+            if (playerHitCount > 0)
+            {
+                thunderMetal += playerHitCount*100;
+                sortieMetal += playerHitCount*100;
+                playerHitCount = 0;
+                progressDirty = true;
+            }
+
+            // Wave reinforcement: fresh enemy armour rolls in once the field is clear.
+            int aliveEnemies = 0;
+            for (const Tank& tank : tanks)
+            {
+                if (!tank.player && tank.faction == 1 && tank.active && !tank.wreck) ++aliveEnemies;
+            }
+            if (!g_tankNetActive && aliveEnemies < 4)
+            {
+                tankWaveTimer += dt;
+                if (tankWaveTimer > 7.0f)
+                {
+                    tankWaveTimer = 0.0f;
+                    Nation playerNation = GetTankSpec(playerTank.specIndex).nation;
+                    int nextId = 100;
+                    for (const Tank& tank : tanks) nextId = std::max(nextId, tank.id + 1);
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        Tank reinforcement;
+                        float angle = RandomFloat(-0.9f, 0.9f);
+                        int spec = PickEnemySpec(playerTank.specIndex, playerNation, GetRandomValue(-1, 1)*std::min(1, std::max(0, g_enemyTierOffset + 1)));
+                        int faction = g_ffaMode ? (20 + nextId + i) : 1;
+                        ResetTank(reinforcement, {playerTank.position.x - 160.0f + i*34.0f + angle*100.0f, 0.0f, playerTank.position.z - 460.0f - (i%2)*30.0f},
+                                  0.0f, false, nextId + i, faction, spec);
+                        // Face roughly toward the player.
+                        Vector3 toPlayer = playerTank.position - reinforcement.position;
+                        reinforcement.hullYaw = atan2f(toPlayer.x, toPlayer.z);
+                        reinforcement.turretYaw = reinforcement.hullYaw;
+                        tanks.push_back(reinforcement);
+                    }
+                }
+            }
+            else tankWaveTimer = 0.0f;
+
+            // Throttled save, same as the aircraft pipeline.
+            if (progressDirty)
+            {
+                saveTimer += dt;
+                if (saveTimer > 1.0f)
+                {
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    progressDirty = false;
+                    saveTimer = 0.0f;
+                }
+            }
+
+            // --- Death and debrief ---
+            if (playerTank.wreck && (!tankMultiplayer || playerTank.lives <= 0)) lossTimer += dt;
+            else lossTimer = 0.0f;
+            if (lossTimer > 1.9f)
+            {
+                if (progressDirty)
+                {
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    progressDirty = false;
+                    saveTimer = 0.0f;
+                }
+                screen = GameScreen::Debrief;
+                    continue;
+            }
+
+            hitMarkerTimer = std::max(0.0f, hitMarkerTimer - dt);
+            playerHitTimer = std::max(0.0f, playerHitTimer - dt);
+            ricochetTimer = std::max(0.0f, ricochetTimer - dt);
+            g_killAnalysis.timer = std::max(0.0f, g_killAnalysis.timer - dt);
+
+            // --- Camera ---
+            // The camera rides the aim point — it answers the mouse instantly.
+            // The gun itself trails behind at the real traverse rate, so you
+            // watch the barrel swing onto target like a gunner waiting on the
+            // hydraulic drive.
+            float elevationCos = cosf(playerTank.aimElevation);
+            Vector3 gunDirection = {sinf(playerTank.aimYaw)*elevationCos, sinf(playerTank.aimElevation), cosf(playerTank.aimYaw)*elevationCos};
+            Vector3 turretForward = {sinf(playerTank.aimYaw), 0.0f, cosf(playerTank.aimYaw)};
+            float boreCos = cosf(playerTank.gunElevation);
+            Vector3 boreDirection = {sinf(playerTank.turretYaw)*boreCos, sinf(playerTank.gunElevation), cosf(playerTank.turretYaw)*boreCos};
+            Camera3D camera = {};
+            if (tankFirstPerson)
+            {
+                // Gunner sight: perched at the turret roof, looking straight
+                // down the bore. A tighter field of view, like a gunsight.
+                camera.position = playerTank.position + turretForward*0.6f + Vector3{0.0f, 2.1f, 0.0f};
+                camera.target = camera.position + gunDirection*30.0f;
+                camera.fovy = 34.0f;
+            }
+            else if (tankTestMode && tankCloseup)
+            {
+                float orbit = static_cast<float>(GetTime())*0.3f;
+                camera.position = playerTank.position + Vector3{sinf(orbit)*9.0f, 3.2f, cosf(orbit)*9.0f};
+                camera.target = playerTank.position + Vector3{0.0f, 1.2f, 0.0f};
+                camera.fovy = 50.0f;
+            }
+            else
+            {
+                camera.position = playerTank.position - turretForward*12.0f + Vector3{0.0f, 4.6f, 0.0f};
+                camera.target = playerTank.position + gunDirection*24.0f + Vector3{0.0f, 1.2f, 0.0f};
+                camera.fovy = 58.0f;
+            }
+            camera.up = {0.0f, 1.0f, 0.0f};
+            camera.projection = CAMERA_PERSPECTIVE;
+
+            // --- Render ---
+            BeginDrawing();
+            ClearBackground({112, 169, 214, 255});
+            DrawRectangleGradientV(0, 0, screenWidth, screenHeight, {96, 142, 196, 255}, {176, 190, 200, 255});
+            float tankFogDensity = 0.00042f;
+            SetShaderValue(worldShader, locFogDensity, &tankFogDensity, SHADER_UNIFORM_FLOAT);
+            SetShaderValue(worldShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
+            BeginShaderMode(worldShader);
+            g_cameraPosition = camera.position;
+            BeginMode3D(camera);
+            DrawTerrain(trees, terrain);
+            DrawClouds(clouds, camera, particleTexture);
+            DrawTankObstacles(tankObstacles);
+            for (const Tank& tank : tanks)
+            {
+                if (!tank.active) continue;
+                if (tankFirstPerson && tank.player) continue;
+                DrawTankVehicle(tank);
+            }
+            DrawTankShells(tankShells);
+            // The kill shot leaves a lingering tracer — you watch the exact line
+            // the shell took into the target while the banner is up.
+            if (g_killAnalysis.timer > 0.5f)
+            {
+                float fade = std::clamp((g_killAnalysis.timer - 0.5f)/2.0f, 0.0f, 1.0f);
+                Color beam = {255, 120, 60, static_cast<unsigned char>(190*fade)};
+                Vector3 from = g_killAnalysis.muzzle;
+                Vector3 to = g_killAnalysis.impact;
+                for (int seg = 0; seg < 3; ++seg)
+                {
+                    float t0 = seg/3.0f;
+                    float t1 = (seg + 0.72f)/3.0f;
+                    Vector3 a = from + (to - from)*t0;
+                    Vector3 b = from + (to - from)*t1;
+                    DrawLine3D(a, b, beam);
+                    DrawLine3D(a + Vector3{0.0f, 0.05f, 0.0f}, b + Vector3{0.0f, 0.05f, 0.0f}, beam);
+                }
+                DrawSphere(to, 0.35f, {255, 90, 50, static_cast<unsigned char>(230*fade)});
+            }
+            DrawEffects(effects, camera, particleTexture);
+            EndMode3D();
+            EndShaderMode();
+            DrawVignette(screenWidth, screenHeight, 0.8f);
+
+            // Tank markers: same language as the air war - red diamonds hostile,
+            // blue circles allied, integrity bars underneath.
+            Vector3 cameraForward = SafeNormalize(camera.target - camera.position, {0.0f, 0.0f, -1.0f});
+            for (const Tank& tank : tanks)
+            {
+                if (!tank.active || tank.player || tank.wreck) continue;
+                bool hostileFaction = tank.faction != playerTank.faction;
+                if (hostileFaction && tank.spottedTimer <= 0.0f) continue;
+                Vector3 toTank = tank.position - camera.position;
+                if (Vector3DotProduct(toTank, cameraForward) <= 0.0f) continue;
+                float distance = Vector3Distance(tank.position, playerTank.position);
+                if (distance > 1200.0f) continue;
+                Vector2 screenPos = GetWorldToScreen(tank.position + Vector3{0.0f, 2.6f, 0.0f}, camera);
+                int x = static_cast<int>(screenPos.x);
+                int y = static_cast<int>(screenPos.y);
+                if (x < 30 || x > screenWidth - 30 || y < 30 || y > screenHeight - 30) continue;
+                bool hostile = tank.faction != playerTank.faction;
+                bool flashing = hostile && playerHitTimer > 0.0f && hitMarkerTimer > 0.0f;
+                Color markerColor = flashing ? Color{255, 240, 150, 255} : (hostile ? Color{235, 80, 70, 220} : Color{80, 140, 255, 220});
+                if (hostile)
+                {
+                    DrawLine(x - 7, y, x, y - 7, markerColor);
+                    DrawLine(x, y - 7, x + 7, y, markerColor);
+                    DrawLine(x + 7, y, x, y + 7, markerColor);
+                    DrawLine(x, y + 7, x - 7, y, markerColor);
+                }
+                else
+                {
+                    DrawCircleLines(x, y, 6, markerColor);
+                    DrawCircleLines(x, y, 3, markerColor);
+                }
+                // Integrity bar.
+                const TankSpec& markerSpec = GetTankSpec(tank.specIndex);
+                float integrity = std::clamp(tank.hitpoints/markerSpec.hitpoints, 0.0f, 1.0f);
+                if (hostile && distance < 900.0f)
+                {
+                    DrawRectangle(x - 16, y + 10, 32, 4, Color{0, 0, 0, 130});
+                    Color hpColor = integrity > 0.55f ? Color{110, 220, 110, 230} : (integrity > 0.25f ? Color{230, 190, 80, 230} : Color{235, 90, 70, 230});
+                    DrawRectangle(x - 16, y + 10, static_cast<int>(32*integrity), 4, hpColor);
+                }
+                if (distance < 700.0f)
+                {
+                    const char* label = TextFormat("%s %dm", hostile ? markerSpec.name : "ALLY", static_cast<int>(distance));
+                    DrawText(label, x - MeasureText(label, 11)/2, y - 24, 11, markerColor);
+                }
+            }
+
+            // Crosshair with shell-drop reference ticks.
+            int cx = screenWidth/2;
+            int cy = screenHeight/2;
+
+            // --- Minimap ---
+            // Fixed extent over the battlefield, north up. Enemies appear only
+            // while spotted — the map shows what your faction knows, not what
+            // it guesses.
+            {
+                int mapSize = 132;
+                int mapX = screenWidth - mapSize - 16;
+                int mapY = 68;
+                DrawRectangle(mapX - 2, mapY - 2, mapSize + 4, mapSize + 4, Color{8, 12, 8, 150});
+                DrawRectangleLines(mapX - 2, mapY - 2, mapSize + 4, mapSize + 4, Color{160, 170, 150, 130});
+                // World extent: x 180-680, z -340..+340.
+                auto mapPoint = [&](float wx, float wz, int& sx, int& sy) {
+                    sx = mapX + static_cast<int>((wx - 180.0f)/500.0f*mapSize);
+                    sy = mapY + static_cast<int>((wz + 340.0f)/680.0f*mapSize);
+                };
+                for (const TankObstacle& obstacle : tankObstacles)
+                {
+                    int ox = 0;
+                    int oy = 0;
+                    mapPoint(obstacle.x, obstacle.z, ox, oy);
+                    int ow = std::max(2, static_cast<int>(obstacle.w/500.0f*mapSize));
+                    int od = std::max(2, static_cast<int>(obstacle.d/680.0f*mapSize));
+                    Color oc = obstacle.kind == 2 ? Color{50, 110, 50, 170} : Color{130, 115, 95, 190};
+                    DrawRectangle(ox - ow/2, oy - od/2, ow, od, oc);
+                }
+                for (const Tank& dot : tanks)
+                {
+                    if (!dot.active || dot.wreck) continue;
+                    bool dotHostile = dot.faction != playerTank.faction;
+                    if (dotHostile && dot.spottedTimer <= 0.0f) continue;
+                    int dx = 0;
+                    int dy = 0;
+                    mapPoint(dot.position.x, dot.position.z, dx, dy);
+                    if (dot.player)
+                    {
+                        // White wedge pointing along the hull.
+                        float wy = dot.hullYaw;
+                        Vector2 tip = {static_cast<float>(dx) + sinf(wy)*6.0f, static_cast<float>(dy) + cosf(wy)*6.0f};
+                        Vector2 left = {static_cast<float>(dx) + sinf(wy + 2.5f)*4.5f, static_cast<float>(dy) + cosf(wy + 2.5f)*4.5f};
+                        Vector2 right = {static_cast<float>(dx) + sinf(wy - 2.5f)*4.5f, static_cast<float>(dy) + cosf(wy - 2.5f)*4.5f};
+                        DrawTriangle(tip, left, right, WHITE);
+                    }
+                    else
+                    {
+                        DrawCircle(dx, dy, 2.4f, dotHostile ? Color{235, 80, 70, 235} : Color{80, 140, 255, 235});
+                    }
+                }
+            }
+
+            // --- Penetration indicator ---
+            // March the true ballistic arc of the currently selected shell and
+            // find the first thing it would strike. If that's a tank, evaluate
+            // the exact armour face the hit would land on — same maths as the
+            // live resolution — and colour the verdict green or red.
+            const TankSpec& aimSpec = GetTankSpec(playerTank.specIndex);
+            Tank* aimedTank = nullptr;
+            Vector3 aimedPoint = {0.0f, 0.0f, 0.0f};
+            float aimedTravel = 0.0f;
+            {
+                float aimPen = 0.0f;
+                float aimDamage = 0.0f;
+                float aimVelocity = 0.0f;
+                GetShellStats(aimSpec.gun, static_cast<TankShellType>(playerTank.shellType), aimPen, aimDamage, aimVelocity);
+                Vector3 muzzle = playerTank.position + Vector3{0.0f, 1.66f, 0.0f} + boreDirection*(aimSpec.length*0.72f);
+                Vector3 velocity = boreDirection*aimVelocity;
+                Vector3 sample = muzzle;
+                float stepTime = 0.011f;
+                for (int step = 0; step < 160 && aimedTank == nullptr; ++step)
+                {
+                    velocity.y -= 9.8f*stepTime;
+                    sample += velocity*stepTime;
+                    if (sample.y <= 0.0f) break;
+                    bool blockedByCover = false;
+                    for (const TankObstacle& obstacle : tankObstacles)
+                    {
+                        if (obstacle.kind == 2) continue;
+                        if (TankPointInObstacle(obstacle, sample.x, sample.y, sample.z)) { blockedByCover = true; break; }
+                    }
+                    if (blockedByCover) break;
+                    for (Tank& candidate : tanks)
+                    {
+                        if (!candidate.active || candidate.wreck || candidate.faction == playerTank.faction) continue;
+                        Vector3 relative = sample - candidate.position;
+                        float hitX = 0.0f;
+                        float hitZ = 0.0f;
+                        TankWorldToHull(candidate, relative, hitX, hitZ);
+                        const TankSpec& candidateSpec = GetTankSpec(candidate.specIndex);
+                        if (fabsf(hitX) > candidateSpec.width*0.68f || fabsf(hitZ) > candidateSpec.length*0.6f) continue;
+                        if (relative.y < -0.1f || relative.y > 2.9f) continue;
+                        aimedTank = &candidate;
+                        aimedPoint = sample;
+                        aimedTravel = Vector3Distance(sample, muzzle);
+                        break;
+                    }
+                }
+            }
+
+            bool penVerdictKnown = aimedTank != nullptr;
+            bool penVerdictYes = false;
+            const char* damageReadout = "";
+            if (penVerdictKnown)
+            {
+                float pen = 0.0f;
+                float damage = 0.0f;
+                float velocityOut = 0.0f;
+                GetShellStats(aimSpec.gun, static_cast<TankShellType>(playerTank.shellType), pen, damage, velocityOut);
+                Vector3 shotDir = SafeNormalize(aimedPoint - (playerTank.position + Vector3{0.0f, 1.66f, 0.0f}));
+                TankArmorProfile profile = EvaluateTankArmor(*aimedTank, shotDir, aimedPoint.y - aimedTank->position.y);
+                float penAtRange = PenetrationAtRange(pen, aimedTravel);
+                // The verdict uses the unlucky end of the scatter: green means
+                // penetration is genuinely reliable, not a coin flip.
+                penVerdictYes = penAtRange*0.92f >= profile.effectiveArmor;
+                int faceBit = profile.turretHit ? 8 : (profile.frontHit ? 1 : (profile.sideHit ? 2 : 4));
+                bool breached = (aimedTank->breachMask & faceBit) != 0;
+                bool overmatched = aimSpec.tier >= GetTankSpec(aimedTank->specIndex).tier + 2;
+                if (!penVerdictYes) damageReadout = "NO PEN";
+                else if (profile.trackZone) damageReadout = "TRACK";
+                else if (breached) damageReadout = "KILL - BREACHED";
+                else if (overmatched) damageReadout = "KILL - OVERMATCH";
+                else damageReadout = "PEN - LIKELY KILL";
+            }
+
+            Color crossColor = hitMarkerTimer > 0.0f ? Color{255, 240, 150, 255} : Color{235, 240, 235, 215};
+            if (penVerdictKnown && hitMarkerTimer <= 0.0f)
+                crossColor = penVerdictYes ? Color{90, 235, 110, 235} : Color{235, 70, 60, 235};
+            DrawCircleLines(cx, cy, 12, crossColor);
+            DrawLine(cx - 22, cy, cx - 7, cy, crossColor);
+            DrawLine(cx + 7, cy, cx + 22, cy, crossColor);
+            DrawLine(cx, cy - 22, cx, cy - 7, crossColor);
+            DrawLine(cx, cy + 7, cx, cy + 22, crossColor);
+            DrawCircle(cx, cy, 1.8f, crossColor);
+            // Drop reference: each tick below centre is roughly 200m more range for
+            // a typical 800m/s gun.
+            DrawText(". . .", cx - 6, cy + 30, 14, Color{230, 235, 230, 120});
+            if (penVerdictKnown && hitMarkerTimer <= 0.0f && ricochetTimer <= 0.0f)
+            {
+                int w = MeasureText(damageReadout, 15);
+                DrawText(damageReadout, cx - w/2, cy + 46, 15, crossColor);
+            }
+
+            // --- Kill banner: big red TARGET DESTROYED plus the post-mortem of
+            // exactly how the shell got through ---
+            if (g_killAnalysis.timer > 0.0f)
+            {
+                float pulse = 1.0f + sinf(static_cast<float>(GetTime())*9.0f)*0.04f;
+                const char* banner = "TARGET DESTROYED";
+                int size = static_cast<int>(44*pulse);
+                int bw = MeasureText(banner, size);
+                float alpha = std::clamp(g_killAnalysis.timer, 0.0f, 1.0f);
+                Color red = {235, 40, 30, static_cast<unsigned char>(255*alpha)};
+                DrawText(banner, screenWidth/2 - bw/2 + 3, 103, size, Color{0, 0, 0, static_cast<unsigned char>(180*alpha)});
+                DrawText(banner, screenWidth/2 - bw/2, 100, size, red);
+
+                // The analysis panel: shell, target, face, armour vs penetration,
+                // and the mechanism that finished it.
+                int px = screenWidth/2 - 250;
+                int py = 158;
+                DrawRectangleRounded({static_cast<float>(px), static_cast<float>(py), 500.0f, 96.0f}, 0.09f, 8,
+                                     Color{20, 8, 8, static_cast<unsigned char>(190*alpha)});
+                const char* faceName = (g_killAnalysis.faceBit == 8) ? "turret" : (g_killAnalysis.faceBit == 1) ? "hull front" : (g_killAnalysis.faceBit == 2) ? "hull side" : "hull rear";
+                const char* shellName = GetShellTypeName(static_cast<TankShellType>(g_killAnalysis.shellType));
+                Color lineCol = {255, 200, 180, static_cast<unsigned char>(240*alpha)};
+                DrawText(TextFormat("%s shell  ->  %s  %s", shellName, g_killAnalysis.targetName, faceName), px + 18, py + 10, 17, lineCol);
+                DrawText(TextFormat("penetration %.0fmm   defeated   %.0fmm effective", g_killAnalysis.penetration, g_killAnalysis.armor),
+                         px + 18, py + 36, 16, lineCol);
+                DrawText(g_killAnalysis.cause, px + 18, py + 62, 18, {255, 90, 70, static_cast<unsigned char>(255*alpha)});
+            }
+
+            if (ricochetTimer > 0.0f)
+            {
+                const char* text = "RICOCHET";
+                DrawText(text, cx - MeasureText(text, 20)/2, cy + 44, 20, Color{255, 210, 120, static_cast<unsigned char>(140 + ricochetTimer*100.0f)});
+            }
+            if (hitMarkerTimer > 0.0f)
+            {
+                const char* text = "PENETRATION";
+                DrawText(text, cx - MeasureText(text, 18)/2, cy + 44, 18, Color{255, 240, 150, 230});
+            }
+
+            // HUD strip.
+            DrawRectangle(0, screenHeight - 46, screenWidth, 46, Color{15, 18, 17, 210});
+            const TankSpec& playerSpec = GetTankSpec(playerTank.specIndex);
+            float hpFraction = std::clamp(playerTank.hitpoints/playerSpec.hitpoints, 0.0f, 1.0f);
+            DrawText("HULL", 20, screenHeight - 35, 18, RAYWHITE);
+            DrawRectangle(72, screenHeight - 33, 130, 14, Color{0, 0, 0, 130});
+            DrawRectangle(72, screenHeight - 33, static_cast<int>(130*hpFraction), 14,
+                          hpFraction > 0.55f ? Color{110, 220, 110, 255} : (hpFraction > 0.25f ? Color{230, 190, 80, 255} : Color{235, 90, 70, 255}));
+            // Crew pips — each man still fighting. Under three the machine is lost.
+            for (int man = 0; man < 6; ++man)
+            {
+                bool alive = man < playerTank.crew;
+                Color manColor = playerTank.crew <= 3 ? Color{235, 90, 70, 255} : Color{255, 220, 140, 255};
+                if (!alive) manColor = Color{60, 52, 48, 255};
+                DrawCircle(207 + man*11, screenHeight - 26, 4.2f, manColor);
+            }
+            // Reload indicator.
+            float reloadFraction = playerSpec.gun.reloadTime > 0.0f ? 1.0f - playerTank.reloadTimer/playerSpec.gun.reloadTime : 1.0f;
+            DrawText("GUN", 296, screenHeight - 35, 18, RAYWHITE);
+            DrawRectangle(340, screenHeight - 33, 110, 14, Color{0, 0, 0, 130});
+            DrawRectangle(340, screenHeight - 33, static_cast<int>(110*std::clamp(reloadFraction, 0.0f, 1.0f)), 14,
+                          reloadFraction >= 1.0f ? Color{120, 220, 255, 255} : Color{140, 150, 160, 255});
+            if (reloadFraction >= 1.0f) DrawText("READY", 458, screenHeight - 35, 16, Color{120, 220, 255, 255});
+            TankShellType loadedShell = static_cast<TankShellType>(playerTank.shellType);
+            Color shellColor = loadedShell == TankShellType::APCR ? Color{255, 210, 120, 255} : (loadedShell == TankShellType::HE ? Color{255, 140, 90, 255} : Color{200, 220, 200, 255});
+            DrawText(TextFormat("%s [1/2/3]", GetShellTypeName(loadedShell)), 510, screenHeight - 35, 16, shellColor);
+            DrawText(TextFormat("SPD %02d km/h", static_cast<int>(fabsf(playerTank.speed)*3.6f)), 640, screenHeight - 35, 18, RAYWHITE);
+            if (playerTank.trackDamage > 0.0f) DrawText("TRACK DAMAGED", 720, screenHeight - 35, 17, ORANGE);
+            if (playerTank.gunDamage >= 1.0f) DrawText("GUN KNOCKED OUT", 860, screenHeight - 35, 17, RED);
+            else if (playerTank.gunDamage > 0.0f) DrawText("GUN DAMAGED", 860, screenHeight - 35, 17, ORANGE);
+            if (playerTank.burning > 0.0f) DrawText("FIRE", 1020, screenHeight - 35, 18, RED);
+            int tankLabelWidth = MeasureText(playerSpec.name, 18);
+            DrawText(playerSpec.name, screenWidth - tankLabelWidth - 20, screenHeight - 35, 18, GOLD);
+
+            DrawText(TextFormat("ENEMY ARMOUR DESTROYED %d", score), screenWidth - 265, 20, 17, Color{255, 220, 130, 235});
+            DrawText(TextFormat("SCORE %d", score), screenWidth - 265, 42, 15, GOLD);
+
+            // Multiplayer battlegroup strip: lives, standings, banners.
+            if (g_tankNetActive && lan.tankMode)
+            {
+                DrawText(TextFormat("LIVES %d", playerTank.lives), 20, 60, 19, playerTank.lives > 1 ? Color{150, 220, 140, 255} : Color{240, 110, 80, 255});
+                DrawText(TextFormat("KILLS %d", playerTank.mpKills), 20, 84, 17, GOLD);
+                int boardY = 60;
+                for (const Tank& t : tanks)
+                {
+                    if (t.netId == 0 || t.netId == lan.localNetId) continue;
+                    const TankSpec& ts = GetTankSpec(t.specIndex);
+                    DrawText(TextFormat("P%d %s - %d lives, %d kills", t.netId, ts.name, t.lives, t.mpKills),
+                             screenWidth - 330, boardY, 14, t.lives > 0 ? Color{190, 175, 150, 235} : Color{120, 100, 90, 200});
+                    boardY += 18;
+                }
+                if (playerTank.wreck && playerTank.lives > 0)
+                {
+                    const char* rt = TextFormat("RESPAWN IN %.0f", 4.0f - mpRespawnTimer);
+                    DrawText(rt, screenWidth/2 - MeasureText(rt, 30)/2, screenHeight/2 - 60, 30, {235, 210, 160, 255});
+                }
+                if (playerTank.wreck && playerTank.lives <= 0 && mpResult == 0)
+                {
+                    const char* ot = "MACHINE LOST - BATTLE CONTINUES";
+                    DrawText(ot, screenWidth/2 - MeasureText(ot, 24)/2, screenHeight/2 - 60, 24, {200, 120, 90, 255});
+                }
+                if (mpResult != 0)
+                {
+                    DrawRectangle(0, screenHeight/2 - 110, screenWidth, 130, {8, 7, 6, 215});
+                    const char* bt = mpResult == 1 ? "VICTORY - LAST MACHINE STANDING" : "DEFEAT - THE FIELD IS LOST";
+                    Color bc = mpResult == 1 ? Color{255, 215, 120, 255} : Color{220, 90, 70, 255};
+                    DrawText(bt, screenWidth/2 - MeasureText(bt, 34)/2, screenHeight/2 - 76, 34, bc);
+                    const char* xt = "ESC to withdraw";
+                    DrawText(xt, screenWidth/2 - MeasureText(xt, 16)/2, screenHeight/2 - 24, 16, {170, 155, 130, 255});
+                }
+            }
+
+            if (tankMultiplayer)
+                DrawText("W/S drive | A/D steer hull | mouse turret+elevation | LMB fire | SPACE mg | V gunner sight | T menu | ESC quit", 20, 14, 16, RAYWHITE);
+            else
+                DrawText("W/S drive | A/D steer hull | mouse turret+elevation | LMB fire | SPACE mg | V gunner sight | R restart | T menu | ESC quit", 20, 14, 16, RAYWHITE);
+
+            // Once-per-second telemetry for the harness.
+            static double lastTankTelemetry = 0.0;
+            if (tankTestMode && GetTime() - lastTankTelemetry >= 1.0)
+            {
+                lastTankTelemetry = GetTime();
+                int wrecks = 0;
+                int hostiles = 0;
+                float nearestEnemyHp = -1.0f;
+                for (const Tank& tank : tanks)
+                {
+                    if (tank.faction == 1)
+                    {
+                        ++hostiles;
+                        if (tank.wreck) ++wrecks;
+                        if (nearestEnemyHp < 0.0f && !tank.wreck) nearestEnemyHp = tank.hitpoints;
+                    }
+                }
+                float nearestDist = 1e9f;
+                Vector3 nearestPos = {0.0f, 0.0f, 0.0f};
+                float nearestSpd = 0.0f;
+                float nearestStuck = 0.0f;
+                float nearestRev = 0.0f;
+                float nearestTrack = 0.0f;
+                for (const Tank& tank : tanks)
+                {
+                    if (tank.faction == 1 && !tank.wreck)
+                    {
+                        float d = Vector3Distance(tank.position, playerTank.position);
+                        if (d < nearestDist) { nearestDist = d; nearestPos = tank.position; nearestSpd = tank.speed; nearestStuck = tank.stuckTimer; nearestRev = tank.reverseTimer; nearestTrack = tank.trackDamage; }
+                    }
+                }
+                printf("t=%02ds hull=%.1f speed=%.1f score=%d wrecks=%d hostiles=%d enemyHp=%.1f shells=%d playerPos=(%.0f,%.0f) enemyPos=(%.0f,%.0f) dist=%.0f allySpd=%.1f\n",
+                       static_cast<int>(GetTime()), playerTank.hitpoints,
+                       playerTank.speed, score, wrecks, hostiles, nearestEnemyHp, static_cast<int>(tankShells.size()),
+                       playerTank.position.x, playerTank.position.z, nearestPos.x, nearestPos.z, nearestDist,
+                       tanks.size() > 1 ? tanks[1].speed : 0.0f);
+                printf("   enemy spd=%.1f stuck=%.1f rev=%.1f track=%.1f\n", nearestSpd, nearestStuck, nearestRev, nearestTrack);
+                float enemyPool = 0.0f;
+                float allyPool = 0.0f;
+                for (const Tank& tank : tanks)
+                {
+                    if (tank.wreck) continue;
+                    if (tank.faction == 1) enemyPool += tank.hitpoints;
+                    else if (!tank.player) allyPool += tank.hitpoints;
+                }
+                printf("   dbg shots=%d (a%d/e%d) hits(a%d/e%d) pen(a%d/e%d) rico(a%d/e%d) enemyPool=%.0f allyPool=%.0f\n",
+                       g_dbgTankShotsFired, g_dbgAllyShots, g_dbgEnemyShots, g_dbgAllyHits, g_dbgEnemyHits,
+                       g_dbgAllyPens, g_dbgEnemyPens, g_dbgAllyRicos, g_dbgEnemyRicos, enemyPool, allyPool);
+                fflush(stdout);
+            }
+
+            EndDrawing();
+
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
+            continue;
+        }
+
+        Aircraft& player = aircraft[0];
+        const bool aircraftMultiplayer = lan.active && !lan.tankMode;
+
+        if (IsKeyPressed(KEY_ESCAPE)) break;
+
+        if (IsKeyPressed(KEY_T))
+        {
+            screen = GameScreen::TechTree;
+            SetSoundVolume(engineSound, 0.0f);
+            continue;
+        }
+
+        if (IsKeyPressed(KEY_C)) cockpitView = !cockpitView;
+
+        if (!aircraftMultiplayer && IsKeyPressed(KEY_R))
+        {
+            ResetScenario(aircraft, selectedSpecIndex, !anyTestMode);
+            bullets.clear();
+            missiles.clear();
+            flares.clear();
+            effects.particles.clear();
+            effects.debris.clear();
+            score = 0;
+            waveResetTimer = 0.0f;
+            hitMarkerTimer = 0.0f;
+            playerHitTimer = 0.0f;
+            lossTimer = 0.0f;
+            virtualMouse = {screenWidth*0.5f, screenHeight*0.5f};
+        }
+
+        Vector2 mouseDelta = GetMouseDelta();
+        virtualMouse.x = std::clamp(virtualMouse.x + mouseDelta.x, 0.0f, static_cast<float>(screenWidth));
+        virtualMouse.y = std::clamp(virtualMouse.y + mouseDelta.y, 0.0f, static_cast<float>(screenHeight));
+
+        if (!screenshotMode && player.active && !player.wreck)
+        {
+            Vector2 mouse = virtualMouse;
+            float xInput = (mouse.x - screenWidth*0.5f)/(screenWidth*0.24f);
+            float yInput = (mouse.y - screenHeight*0.5f)/(screenHeight*0.24f);
+            player.controls.roll = ClampUnit(xInput);
+            player.controls.pitch = ClampUnit(-yInput);
+            player.controls.yaw = player.controls.roll*0.22f;
+
+            if (IsKeyDown(KEY_A)) player.controls.yaw -= 0.75f;
+            if (IsKeyDown(KEY_D)) player.controls.yaw += 0.75f;
+            player.controls.yaw = ClampUnit(player.controls.yaw);
+
+            if (IsKeyDown(KEY_W)) player.controls.throttle += 0.52f*dt;
+            if (IsKeyDown(KEY_S)) player.controls.throttle -= 0.52f*dt;
+            player.controls.throttle += GetMouseWheelMove()*0.08f;
+            player.controls.throttle = std::clamp(player.controls.throttle, 0.0f, 1.0f);
+            player.controls.firing = IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsKeyDown(KEY_SPACE);
+            player.controls.missileLaunch = IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsKeyDown(KEY_M);
+            player.controls.missileLaunchLong = IsKeyDown(KEY_N);
+            if (IsKeyPressed(KEY_F))
+            {
+                FireFlares(player, flares, effects);
+                if (lan.active && player.flaresRemaining >= 0)
+                {
+                    LanFlarePacket flareBurst;
+                    flareBurst.netId = lan.localNetId;
+                    flareBurst.px = player.position.x; flareBurst.py = player.position.y; flareBurst.pz = player.position.z;
+                    if (lan.isHost) LanBroadcastToClients(lan, &flareBurst, sizeof(flareBurst));
+                    else if (!lan.peers.empty()) LanSendPacket(lan, &flareBurst, sizeof(flareBurst), lan.peers[0].address);
+                }
+            }
+            if (IsKeyPressed(KEY_ONE)) player.shellType = ShellType::HE;
+            if (IsKeyPressed(KEY_TWO)) player.shellType = ShellType::AP;
+        }
+        else if (player.active)
+        {
+            if (screenshotMode)
+            {
+                player.controls.pitch = 0.0f;
+                player.controls.yaw = 0.0f;
+                player.controls.roll = 0.0f;
+                if (combatTestMode) player.controls.throttle = 1.0f;
+                if (maneuverTestMode)
+                {
+                    double elapsed = GetTime();
+                    if (elapsed < 1.5) player.controls.pitch = 0.65f;
+                    else if (elapsed < 4.5) player.controls.roll = 0.7f;
+                }
+                if (rollTestMode && GetTime() < 1.2) player.controls.roll = 0.7f;
+                if (stallTestMode && GetTime() < 4.5) player.controls.pitch = 1.0f;
+                if (takeoffTestMode)
+                {
+                    player.controls.throttle = 1.0f;
+                    float groundSpeedNow = Vector3Length(player.velocity);
+                    player.controls.pitch = groundSpeedNow > 24.0f ? 0.85f : 0.0f;
+                    if (player.position.y > 60.0f) player.controls.pitch = 0.0f;
+                }
+                if (dogfightTestMode)
+                {
+                    const Aircraft* dfTarget = nullptr;
+                    float dfBestDist = 1e9f;
+                    for (const Aircraft& candidate : aircraft)
+                    {
+                        if (candidate.player || candidate.faction == player.faction || !candidate.active || candidate.wreck) continue;
+                        float d = Vector3Distance(candidate.position, player.position);
+                        if (d < dfBestDist) { dfBestDist = d; dfTarget = &candidate; }
+                    }
+                    player.controls.throttle = 1.0f;
+                    if (dfTarget != nullptr)
+                    {
+                        Basis pb = GetBasis(player);
+                        Vector3 aimPoint = dfTarget->position + dfTarget->velocity*(dfBestDist/380.0f);
+                        Vector3 dir = SafeNormalize(aimPoint - player.position);
+                        float rightErr = Vector3DotProduct(pb.right, dir);
+                        float upErr = Vector3DotProduct(pb.up, dir);
+                        player.controls.roll = std::clamp(-rightErr*2.0f, -1.0f, 1.0f);
+                        player.controls.yaw = std::clamp(-rightErr*1.6f, -1.0f, 1.0f);
+                        player.controls.pitch = std::clamp(upErr*2.2f, -1.0f, 1.0f);
+                        float align = Vector3DotProduct(pb.forward, dir);
+                        if (align > 0.988f && dfBestDist < 480.0f) player.controls.firing = true;
+                        if (align > 0.9f && dfBestDist < 1400.0f) player.controls.missileLaunch = true;
+                    }
+                }
+            }
+            if (combatTestMode) player.controls.firing = true;
+            if (missileTestMode && !lrmTestMode) player.controls.missileLaunch = true;
+            if (lrmTestMode) player.controls.missileLaunchLong = true;
+        }
+
+        if (lan.active)
+        {
+            processLanPackets();
+
+            if (!lan.isHost && !lan.joined && !lan.peers.empty())
+            {
+                lanJoinResendTimer -= dt;
+                if (lanJoinResendTimer <= 0.0)
+                {
+                    lanJoinResendTimer = 0.6;
+                    LanJoinPacket join;
+                    join.netId = lan.localNetId;
+                    join.specIndex = selectedSpecIndex;
+                    LanSendPacket(lan, &join, sizeof(join), lan.peers[0].address);
+                }
+            }
+
+            // Broadcast our own aircraft at 20 Hz; the host also streams every
+            // AI aircraft it owns, then relays client states between clients.
+            lanStateSendTimer -= dt;
+            if (lanStateSendTimer <= 0.0)
+            {
+                lanStateSendTimer = 0.05;
+                LanStatePacket statePacket;
+                FillStatePacket(statePacket, player, lan.localNetId);
+                if (lan.isHost) LanBroadcastToClients(lan, &statePacket, sizeof(statePacket));
+                else if (!lan.peers.empty()) LanSendPacket(lan, &statePacket, sizeof(statePacket), lan.peers[0].address);
+
+                if (lan.isHost && lan.aiEnabled)
+                {
+                    for (Aircraft& craft : aircraft)
+                    {
+                        if (craft.remoteControlled || craft.player || craft.netId < 100) continue;
+                        LanStatePacket aiPacket;
+                        FillStatePacket(aiPacket, craft, craft.netId);
+                        LanBroadcastToClients(lan, &aiPacket, sizeof(aiPacket));
+                    }
+                }
+            }
+        }
+
+        for (Aircraft& enemy : aircraft)
+        {
+            if (!enemy.player && !enemy.remoteControlled && !gunneryTestMode && !collisionTestMode)
+            {
+                enemy.currentTargetList = &aircraft;
+                UpdateEnemyAI(enemy, PickAITarget(enemy, aircraft, dt), dt);
+            }
+            if (!enemy.player && missileTestMode)
+            {
+                enemy.controls.firing = false;
+                enemy.controls.missileLaunch = false;
+        enemy.controls.missileLaunchLong = false;
+            }
+        }
+
+        for (Aircraft& craft : aircraft)
+        {
+            craft.machineGunCooldown = std::max(0.0f, craft.machineGunCooldown - dt);
+            craft.cannonCooldown = std::max(0.0f, craft.cannonCooldown - dt);
+            craft.missileCooldown = std::max(0.0f, craft.missileCooldown - dt);
+            craft.collisionCooldown = std::max(0.0f, craft.collisionCooldown - dt);
+
+            if (craft.remoteControlled)
+            {
+                // Network-owned aircraft: dead-reckon along velocity and pull
+                // toward the latest broadcast position. No local physics.
+                craft.netTargetPosition += craft.velocity*dt;
+                float correction = 1.0f - expf(-9.0f*dt);
+                craft.position += (craft.netTargetPosition - craft.position)*correction;
+                if (craft.controls.firing)
+                {
+                    size_t before = bullets.size();
+                    FireWeapon(craft, bullets, effects, false, gunSound);
+                    for (size_t i = before; i < bullets.size(); ++i) bullets[i].visualOnly = true;
+                }
+                UpdateAircraftEffects(craft, effects, dt);
+                continue;
+            }
+
+            FireWeapon(craft, bullets, effects, craft.player, gunSound);
+            TryFireMissile(craft, aircraft, missiles, effects);
+            UpdateAircraftFlight(craft, dt);
+            UpdateDamageAndFire(craft, dt);
+            UpdateAircraftEffects(craft, effects, dt);
+            HandleGroundCollision(craft, effects, explosionSound);
+        }
+
+        // AI aircraft pop flares when a missile is closing on them.
+        for (Aircraft& bot : aircraft)
+        {
+            if (bot.player || !bot.active || bot.wreck) continue;
+            bot.flareCooldown = std::max(0.0f, bot.flareCooldown - dt);
+            if (bot.flaresRemaining > 0 && bot.flareCooldown <= 0.0f)
+            {
+                for (const Missile& missile : missiles)
+                {
+                    if (!missile.active || missile.targetId != bot.id) continue;
+                    // Rare, late, panicked flare use - countermeasures should
+                    // sometimes save the AI, not invalidate every missile.
+                    if (Vector3Distance(missile.position, bot.position) < 170.0f && GetRandomValue(0, 1000) < 25)
+                    {
+                        FireFlares(bot, flares, effects);
+                        bot.flareCooldown = 3.0f;
+                        break;
+                    }
+                }
+            }
+        }
+        player.flareCooldown = std::max(0.0f, player.flareCooldown - dt);
+
+        UpdateFlares(flares, effects, dt);
+        UpdateBullets(bullets, aircraft, effects, dt, hitMarkerTimer, playerHitTimer, playerHitCount);
+        UpdateMissiles(missiles, aircraft, flares, effects, dt, explosionSound, hitMarkerTimer, playerHitTimer, playerHitCount);
+        HandleAircraftCollisions(aircraft, effects, explosionSound, dt);
+        effects.Update(dt);
+        hitMarkerTimer = std::max(0.0f, hitMarkerTimer - dt);
+        playerHitTimer = std::max(0.0f, playerHitTimer - dt);
+
+        // Airfield service: parked on or near the runway, the ground crew repairs
+        // damage, refuels the tank and reloads missiles and flares.
+        bool nearAirfield = std::fabs(player.position.x) < 130.0f && player.position.z > -340.0f && player.position.z < 840.0f;
+        float groundSpeed = Vector3Length(player.velocity);
+        if (player.grounded && nearAirfield && groundSpeed < 8.0f && player.active && !player.wreck)
+        {
+            float repairRate = 7.0f*dt;
+            for (int part = 0; part < 5; ++part)
+            {
+                DamagePart* damagePart = GetDamagePart(player.damage, part);
+                if (!damagePart->detached) damagePart->integrity = std::min(100.0f, damagePart->integrity + repairRate);
+            }
+            // Detached components are structurally rebuilt, but slowly.
+            for (int part = 0; part < 5; ++part)
+            {
+                DamagePart* damagePart = GetDamagePart(player.damage, part);
+                if (damagePart->detached)
+                {
+                    damagePart->integrity += 2.5f*dt;
+                    if (damagePart->integrity >= 35.0f) damagePart->detached = false;
+                }
+            }
+            player.damage.fireIntensity = std::max(0.0f, player.damage.fireIntensity - dt*0.8f);
+            player.damage.fuelLeak = false;
+            player.fuel = std::min(3600.0f, player.fuel + 150.0f*dt);
+            const AircraftSpec& playerSpec = GetAircraftSpec(player.specIndex);
+            int shortMax = 0;
+            int longMax = 0;
+            GetMissileLoadout(playerSpec, shortMax, longMax);
+            if ((static_cast<int>(GetTime()*2.0f) % 3) == 0 && player.missilesShort < shortMax) ++player.missilesShort;
+            if ((static_cast<int>(GetTime()*2.0f) % 2) == 0 && player.missilesLong < longMax) ++player.missilesLong;
+            int flareMax = playerSpec.propulsion == PropulsionType::Jet ? 24 : 0;
+            if ((static_cast<int>(GetTime()*2.0f) % 2) == 0 && player.flaresRemaining < flareMax) ++player.flaresRemaining;
+        }
+
+        // Every bullet or missile hit landed by the player is worth one Thunder Metal.
+        if (playerHitCount > 0)
+        {
+            thunderMetal += playerHitCount*100;
+            sortieMetal += playerHitCount*100;
+            playerHitCount = 0;
+            progressDirty = true;
+        }
+
+        int oldScore = score;
+        for (Aircraft& enemy : aircraft)
+        {
+            if (!enemy.player && enemy.faction != player.faction && !enemy.scoreCounted && (!enemy.active || enemy.wreck))
+            {
+                enemy.scoreCounted = true;
+                if (enemy.criticallyDamagedByPlayer)
+                {
+                    // Kill: the player inflicted the decisive damage - torn wing or
+                    // tail, dead engine, serious fire. Whether the enemy came apart
+                    // in the air or rode the damage into the ground, the kill is
+                    // yours either way. One Thunder Metal.
+                    ++score;
+                    thunderMetal += 100;
+                    sortieMetal += 100;
+                    progressDirty = true;
+                }
+                else if (enemy.damagedByPlayer)
+                {
+                    // Assist: the player hit the aircraft before or after, but the
+                    // critical damage was someone else's work. One Thunder Metal,
+                    // no kill credit.
+                    thunderMetal += 100;
+                    sortieMetal += 100;
+                    progressDirty = true;
+                }
+                else if (enemy.wreck)
+                {
+                    // Someone else (a wingman) scored this one: count it toward
+                    // clearing the wave but not toward the player's wallet.
+                    ++score;
+                }
+            }
+        }
+        if (score != oldScore) shake = std::max(shake, 0.12f);
+
+        // Persist Thunder Metal at most once per second so a sudden quit keeps progress.
+        if (progressDirty)
+        {
+            saveTimer += dt;
+            if (saveTimer > 1.0f)
+            {
+                SaveProgress(thunderMetal, unlockedMask, tankMask);
+                progressDirty = false;
+                saveTimer = 0.0f;
+            }
+        }
+
+        bool anyEnemyFlying = false;
+        for (const Aircraft& enemy : aircraft)
+        {
+            if (!enemy.player && enemy.faction != player.faction && enemy.active && !enemy.wreck) anyEnemyFlying = true;
+        }
+
+        if (!anyEnemyFlying)
+        {
+            waveResetTimer += dt;
+            if (waveResetTimer > 5.0f)
+            {
+                if (!lan.active || (lan.isHost && lan.aiEnabled))
+                {
+                    int enemySlot = 0;
+                    for (Aircraft& enemy : aircraft)
+                    {
+                        if (enemy.player || enemy.remoteControlled || enemy.faction == 0) continue;
+                        float x = -400.0f + static_cast<float>(enemySlot)*200.0f;
+                        int enemySpecIndex = PickOpponentSpec(selectedSpecIndex, enemySlot);
+                        uint8_t keepNetId = enemy.netId;
+                        ResetAircraft(enemy, {player.position.x + x, player.position.y + RandomFloat(-30.0f, 80.0f), player.position.z - 900.0f - enemySlot*90.0f}, PI, false, 20 + enemySlot, 1, enemySpecIndex);
+                        enemy.netId = keepNetId;
+                        ++enemySlot;
+                    }
+                }
+                waveResetTimer = 0.0f;
+            }
+        }
+        else
+        {
+            waveResetTimer = 0.0f;
+        }
+
+        if (debriefTestMode && GetTime() > 1.4) player.wreck = true;
+
+        if ((player.wreck || !player.active) && (!screenshotMode || debriefTestMode)) lossTimer += dt;
+        else lossTimer = 0.0f;
+
+        if (lossTimer > 1.7f)
+        {
+            if (progressDirty)
+            {
+                SaveProgress(thunderMetal, unlockedMask, tankMask);
+                progressDirty = false;
+                saveTimer = 0.0f;
+            }
+            screen = GameScreen::Debrief;
+            SetSoundVolume(engineSound, 0.0f);
+            continue;
+        }
+
+        if (playerHitTimer > 0.0f) shake = std::max(shake, 0.05f);
+        if (player.damage.fireIntensity > 0.0f) shake = std::max(shake, 0.025f*player.damage.fireIntensity);
+        if (player.controls.firing) shake = std::max(shake, 0.018f);
+        shake = std::max(0.0f, shake - dt*0.18f);
+
+        if (!IsSoundPlaying(engineSound)) PlaySound(engineSound);
+        SetSoundVolume(engineSound, player.active ? 0.12f + player.throttle*0.13f : 0.0f);
+        SetSoundPitch(engineSound, 0.72f + player.throttle*0.42f + std::min(Vector3Length(player.velocity), 100.0f)*0.0015f);
+
+        Camera3D camera = cockpitView ? MakeCockpitCamera(player, shake) : MakeChaseCamera(player);
+
+        BeginDrawing();
+        ClearBackground({112, 169, 214, 255});
+        // Gradient sky: zenith blue melting into hazy horizon — the flat painted
+        // sky is gone, and the haze tone matches the distance fog.
+        DrawRectangleGradientV(0, 0, screenWidth, screenHeight, {88, 145, 205, 255}, {168, 190, 214, 255});
+
+        float airFogDensity = 0.00016f;
+        SetShaderValue(worldShader, locFogDensity, &airFogDensity, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
+        BeginShaderMode(worldShader);
+        g_cameraPosition = camera.position;
+        BeginMode3D(camera);
+        DrawTerrain(trees, terrain);
+        DrawClouds(clouds, camera, particleTexture);
+
+        for (const Aircraft& craft : aircraft)
+        {
+            if (cockpitView && craft.player) continue;
+            DrawAircraft(craft);
+        }
+
+        DrawBullets(bullets);
+        DrawMissiles(missiles);
+        DrawEffects(effects, camera, particleTexture);
+        EndMode3D();
+        EndShaderMode();
+        DrawVignette(screenWidth, screenHeight, 0.8f);
+
+        DrawTargetMarkers(camera, aircraft, screenWidth, screenHeight);
+        if (cockpitView) DrawCockpitOverlay(screenWidth, screenHeight, player, virtualMouse);
+        else
+        {
+            // Chase view: project the guns' convergence point far down the nose
+            // line so the crosshair sits where bullets actually go, plus the
+            // small steering circle at the mouse position.
+            Basis aimBasis = GetBasis(player);
+            Vector3 aimPoint = player.position + aimBasis.forward*700.0f;
+            Vector2 aimScreen = GetWorldToScreen(aimPoint, camera);
+            int ax = static_cast<int>(aimScreen.x);
+            int ay = static_cast<int>(aimScreen.y);
+            Color crossColor = {230, 240, 235, 200};
+            DrawCircleLines(ax, ay, 10, crossColor);
+            DrawLine(ax - 16, ay, ax - 5, ay, crossColor);
+            DrawLine(ax + 5, ay, ax + 16, ay, crossColor);
+            DrawLine(ax, ay - 16, ax, ay - 5, crossColor);
+            DrawLine(ax, ay + 5, ax, ay + 16, crossColor);
+            DrawCircle(ax, ay, 1.6f, crossColor);
+            DrawCircleLines(static_cast<int>(virtualMouse.x), static_cast<int>(virtualMouse.y), 8, Color{255, 255, 255, 130});
+        }
+        DrawRadarScope(screenWidth, screenHeight, player, aircraft);
+        DrawHelpText(screenHeight, cockpitView);
+
+        if (hitMarkerTimer > 0.0f)
+        {
+            int centerX = screenWidth/2;
+            int centerY = screenHeight/2;
+            Color hitColor = {255, 215, 70, 240};
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                DrawLine(centerX - 24 - offset, centerY - 24 - offset, centerX - 8, centerY - 8, hitColor);
+                DrawLine(centerX + 24 + offset, centerY - 24 - offset, centerX + 8, centerY - 8, hitColor);
+                DrawLine(centerX - 24 - offset, centerY + 24 + offset, centerX - 8, centerY + 8, hitColor);
+                DrawLine(centerX + 24 + offset, centerY + 24 + offset, centerX + 8, centerY + 8, hitColor);
+            }
+        }
+
+        if (playerHitTimer > 0.0f)
+        {
+            unsigned char alpha = static_cast<unsigned char>(120.0f*playerHitTimer/0.28f);
+            DrawRectangle(0, 0, screenWidth, 18, Color{180, 0, 0, alpha});
+            DrawRectangle(0, screenHeight - 18, screenWidth, 18, Color{180, 0, 0, alpha});
+            DrawRectangle(0, 0, 18, screenHeight, Color{180, 0, 0, alpha});
+            DrawRectangle(screenWidth - 18, 0, 18, screenHeight, Color{180, 0, 0, alpha});
+        }
+
+        int enemiesDown = 0;
+        int totalEnemies = 0;
+        for (const Aircraft& enemy : aircraft)
+        {
+            if (!enemy.player && enemy.faction != player.faction)
+            {
+                ++totalEnemies;
+                if (!enemy.active || enemy.wreck) ++enemiesDown;
+            }
+        }
+        DrawText(TextFormat("BANDITS DOWN %d/%d", enemiesDown, totalEnemies), screenWidth - 210, 15, 17, RAYWHITE);
+        DrawText(TextFormat("SCORE %d", score), screenWidth - 210, 37, 17, GOLD);
+
+        if (player.grounded)
+        {
+            bool nearAirfieldHud = std::fabs(player.position.x) < 130.0f && player.position.z > -340.0f && player.position.z < 840.0f;
+            if (nearAirfieldHud && Vector3Length(player.velocity) < 8.0f)
+            {
+                const char* serviceText = "GROUND CREW: REPAIRING - REFUELING - REARMING";
+                DrawText(serviceText, screenWidth/2 - MeasureText(serviceText, 20)/2, 80, 20, Color{120, 230, 140, 255});
+            }
+            else
+            {
+                const char* groundText = "W throttle up to taxi - pull back at speed to rotate";
+                DrawText(groundText, screenWidth/2 - MeasureText(groundText, 17)/2, 80, 17, Color{210, 220, 200, 220});
+            }
+        }
+
+        const char* restartText = aircraftMultiplayer ? "Multiplayer loss - local restart disabled" : "Press R to restart or T for tech tree";
+        if (!player.active)
+        {
+            DrawRectangle(0, screenHeight/2 - 70, screenWidth, 130, Color{0, 0, 0, 145});
+            DrawText("AIRCRAFT DESTROYED", screenWidth/2 - MeasureText("AIRCRAFT DESTROYED", 38)/2, screenHeight/2 - 40, 38, RED);
+            DrawText(restartText, screenWidth/2 - MeasureText(restartText, 22)/2, screenHeight/2 + 15, 22, RAYWHITE);
+        }
+        else if (player.wreck)
+        {
+            DrawRectangle(0, screenHeight/2 - 55, screenWidth, 100, Color{0, 0, 0, 125});
+            DrawText("AIRCRAFT CRITICAL - LOSS OF CONTROL", screenWidth/2 - MeasureText("AIRCRAFT CRITICAL - LOSS OF CONTROL", 30)/2, screenHeight/2 - 30, 30, ORANGE);
+            DrawText(restartText, screenWidth/2 - MeasureText(restartText, 20)/2, screenHeight/2 + 12, 20, RAYWHITE);
+        }
+
+        EndDrawing();
+
+        if (screenshotMode)
+        {
+            if (screenshotFrame % 60 == 0)
+            {
+                Basis debugBasis = GetBasis(player);
+                int wreckedEnemies = 0;
+                for (const Aircraft& enemy : aircraft)
+                {
+                    if (!enemy.player && (!enemy.active || enemy.wreck)) ++wreckedEnemies;
+                }
+                float enemyTail = aircraft.size() > 1 ? aircraft[1].damage.tail.integrity : -1.0f;
+                float enemyHull = aircraft.size() > 1 ? aircraft[1].damage.fuselage.integrity : -1.0f;
+                float enemyFire = aircraft.size() > 1 ? aircraft[1].damage.fireIntensity : -1.0f;
+                float enemy2Hull = aircraft.size() > 2 ? aircraft[2].damage.fuselage.integrity : -1.0f;
+                float enemy3Hull = aircraft.size() > 3 ? aircraft[3].damage.fuselage.integrity : -1.0f;
+                printf("t=%02ds alt=%.1f speed=%.1f vy=%.2f pitch=%.2f fx=%.2f fz=%.2f throttle=%.2f score=%d hits=%d wrecks=%d playerHull=%.1f enemyHull=%.1f enemyTail=%.1f enemyFire=%.1f msl=%d h2=%.1f h3=%.1f activeMsl=%d\n",
+                       screenshotFrame/60, player.position.y, Vector3Length(player.velocity),
+                       player.velocity.y, debugBasis.forward.y, debugBasis.forward.x, debugBasis.forward.z, player.throttle, score, playerHitCount, wreckedEnemies,
+                       player.damage.fuselage.integrity, enemyHull, enemyTail, enemyFire, player.missilesShort + player.missilesLong, enemy2Hull, enemy3Hull,
+                       static_cast<int>(missiles.size()));
+                for (const Aircraft& dbg : aircraft)
+                {
+                    if (!dbg.player && dbg.id >= 20)
+                    {
+                        printf("e%d alt=%.0f spd=%.0f grnd=%d\n", dbg.id, dbg.position.y, Vector3Length(dbg.velocity), dbg.grounded ? 1 : 0);
+                        break;
+                    }
+                }
+                int remoteCount = 0;
+                for (const Aircraft& craft : aircraft)
+                {
+                    if (craft.remoteControlled) ++remoteCount;
+                }
+                printf("remote=%d\n", remoteCount);
+            }
+            ++screenshotFrame;
+            if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+            if (screenshotFrame > screenshotCaptureFrame + 4) break;
+        }
+    }
+
+    if (progressDirty) SaveProgress(thunderMetal, unlockedMask, tankMask);
+    EnableCursor();
+    UnloadTexture(logoTexture);
+    UnloadShader(worldShader);
+    UnloadSound(gunSound);
+    UnloadSound(cannonSound);
+    UnloadSound(machineGunSound);
+    UnloadSound(explosionSound);
+    UnloadSound(engineSound);
+    UnloadAudioStream(musicStream);
+    UnloadRenderTexture(previewTarget);
+    UnloadTexture(particleTexture);
+    UnloadTerrainVisuals(terrain);
+    CloseAudioDevice();
+    CloseWindow();
+    return 0;
+}
