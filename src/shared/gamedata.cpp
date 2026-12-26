@@ -109,8 +109,6 @@ std::string gCloudStatus;
 std::atomic<bool> gCloudBusy{false};
 bool gCloudLoadDone = false;
 bool gCloudIsDeveloper = false;
-bool gCloudDevPinEntered = false;
-std::string gCloudDevPinInput;
 
 std::string CloudEmailForCallsign(const std::string& callsign)
 {
@@ -151,6 +149,18 @@ static int JsonIntValue(const std::string& json, const std::string& key)
     while (end < json.size() && (json[end] == '-' || (json[end] >= '0' && json[end] <= '9'))) ++end;
     if (end == pos) return 0;
     return std::atoi(json.substr(pos, end - pos).c_str());
+}
+
+static bool JsonBoolValue(const std::string& json, const std::string& key)
+{
+    std::string search = "\"" + key + "\"";
+    size_t pos = json.find(search);
+    if (pos == std::string::npos) return false;
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
+    return json.compare(pos, 4, "true") == 0;
 }
 
 static unsigned long long JsonULLValue(const std::string& json, const std::string& key)
@@ -280,6 +290,7 @@ void CloudRegister(const std::string& callsign, const std::string& password)
 void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask)
 {
     if (!gCloudLoggedIn || gCloudUserId.empty()) return;
+    gCloudIsDeveloper = false;
     std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
     std::string cmd = "curl -s " + ShellQuote(url.c_str()) +
                       " -H \"apikey: " + kSupabaseKey + "\" " +
@@ -295,6 +306,7 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     thunderMetal = JsonIntValue(obj, "thunder_metal");
     unlockedMask = JsonULLValue(obj, "unlocked_aircraft");
     tankMask = JsonULLValue(obj, "unlocked_tanks");
+    gCloudIsDeveloper = JsonBoolValue(obj, "is_dev");
     std::string upgrades = JsonStringValue(obj, "tank_upgrades");
     if (upgrades.size() >= 28 * 4)
     {
@@ -698,15 +710,6 @@ int GetAircraftUnlockCost(const AircraftSpec& spec)
     constexpr int tierCosts[] = {0, 15000, 35000, 65000, 100000, 145000, 200000, 270000, 360000, 480000, 630000, 820000, 1050000, 1320000};
     int tier = std::clamp(spec.tier, 1, 14);
     return tierCosts[tier - 1];
-}
-
-
-
-unsigned long long FullUnlockMask(int count)
-{
-    if (count >= 64) return ~0ULL;
-    if (count <= 0) return 0ULL;
-    return (1ULL << count) - 1ULL;
 }
 
 

@@ -51,7 +51,7 @@
 #include <cctype>
 
 // Supabase cloud save configuration.
-constexpr const char* kSupabaseUrl = "https://dcliqzgkkgrqeixirwkg.supabase.co";
+constexpr const char* kSupabaseUrl = "https://dcllqzgkkgrqeixirwkg.supabase.co";
 constexpr const char* kSupabaseKey = "sb_publishable_Xr0o5pinXAQTOslpxlB2hA_hDXQpFIt";
 
 // Join an application-relative path (e.g. "assets/shaders/warchaos.vs") with
@@ -73,17 +73,11 @@ extern std::string gCloudAccessToken; // JWT access token for authenticated requ
 extern std::string gCloudStatus;     // status message shown on the login screen
 extern std::atomic<bool> gCloudBusy; // true while a cloud request is in flight
 extern bool gCloudLoadDone;          // true once cloud save has been loaded
-extern bool gCloudIsDeveloper;       // true if logged-in account is a developer
-extern bool gCloudDevPinEntered;     // true if developer PIN has been entered this session
-extern std::string gCloudDevPinInput; // current PIN input string
-
-// Developer PIN used once to grant the signed-in account the full vehicle roster.
-// This is a client-side convenience gate, not a server-side security boundary.
-constexpr const char* kDevPin = "40345";
+extern bool gCloudIsDeveloper;       // true when the loaded profiles row has is_dev=true
 
 inline bool DeveloperUnlockAll()
 {
-    return gCloudLoggedIn && gCloudIsDeveloper && gCloudDevPinEntered;
+    return gCloudLoggedIn && gCloudIsDeveloper;
 }
 
 // Convert a callsign to a Supabase Auth email: lowercase + @warchaos.local
@@ -225,7 +219,6 @@ float PenetrationAtRange(float penetration, float hitDistance);
 Color GetTankNationColor(Nation nation);
 void GetTankCamo(Nation nation, Color& base, Color& disruptive);
 int GetAircraftUnlockCost(const AircraftSpec& spec);
-unsigned long long FullUnlockMask(int count);
 bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask);
 bool IsTankUnlocked(int specIndex, unsigned long long tankMask);
 void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
