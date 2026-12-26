@@ -1,0 +1,734 @@
+#include "gamedata.h"
+
+#include <filesystem>
+
+// raylib already provides GetApplicationDirectory() (the directory containing
+// the running executable). Client asset/config paths resolve against it so the
+// packaged client works from any working directory instead of a hardcoded
+// /Users/... location.
+std::string AppRelativePath(const char* relative)
+{
+    return (std::filesystem::path(GetApplicationDirectory()) / relative).string();
+}
+
+// ---- Shell quoting for safe popen/curl command lines ----
+std::string ShellQuote(const char* s)
+{
+    std::string out = "'";
+    for (const char* p = s; *p; ++p)
+    {
+        if (*p == '\'')
+        {
+            out += "'\\''";
+        }
+        else
+        {
+            out += *p;
+        }
+    }
+    out += "'";
+    return out;
+}
+
+// Run a shell command and capture stdout. Returns empty string on failure.
+std::string CurlCapture(const std::string& cmd)
+{
+    std::string out;
+#if defined(_WIN32)
+    FILE* f = _popen(cmd.c_str(), "r");
+#else
+    FILE* f = popen(cmd.c_str(), "r");
+#endif
+    if (!f) return out;
+    char buf[1024];
+    while (fgets(buf, sizeof(buf), f)) out += buf;
+#if defined(_WIN32)
+    _pclose(f);
+#else
+    pclose(f);
+#endif
+    return out;
+}
+
+// ---- Cloud save / auth state (Supabase) ----
+bool gCloudLoggedIn = false;
+std::string gCloudCallsign;
+std::string gCloudUserId;
+std::string gCloudAccessToken;
+std::string gCloudStatus;
+std::atomic<bool> gCloudBusy{false};
+bool gCloudLoadDone = false;
+
+std::string CloudEmailForCallsign(const std::string& callsign)
+{
+    std::string email;
+    for (char c : callsign)
+    {
+        email += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    email += "@warchaos.local";
+    return email;
+}
+
+// ---- Tiny JSON value extraction (no external JSON dependency) ----
+static std::string JsonStringValue(const std::string& json, const std::string& key)
+{
+    std::string search = "\"" + key + "\"";
+    size_t pos = json.find(search);
+    if (pos == std::string::npos) return "";
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return "";
+    pos = json.find('"', pos);          // opening quote of value
+    if (pos == std::string::npos) return "";
+    size_t end = json.find('"', pos + 1); // closing quote
+    if (end == std::string::npos) return "";
+    return json.substr(pos + 1, end - pos - 1);
+}
+
+static int JsonIntValue(const std::string& json, const std::string& key)
+{
+    std::string search = "\"" + key + "\"";
+    size_t pos = json.find(search);
+    if (pos == std::string::npos) return 0;
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return 0;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
+    size_t end = pos;
+    while (end < json.size() && (json[end] == '-' || (json[end] >= '0' && json[end] <= '9'))) ++end;
+    if (end == pos) return 0;
+    return std::atoi(json.substr(pos, end - pos).c_str());
+}
+
+static unsigned long long JsonULLValue(const std::string& json, const std::string& key)
+{
+    std::string search = "\"" + key + "\"";
+    size_t pos = json.find(search);
+    if (pos == std::string::npos) return 0;
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return 0;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
+    size_t end = pos;
+    while (end < json.size() && json[end] >= '0' && json[end] <= '9') ++end;
+    if (end == pos) return 0;
+    return std::strtoull(json.substr(pos, end - pos).c_str(), nullptr, 10);
+}
+
+// Build the Supabase REST URL with the apikey query param.
+static std::string SupabaseUrl(const std::string& path)
+{
+    return std::string(kSupabaseUrl) + path + "?apikey=" + kSupabaseKey;
+}
+
+// ---- Cloud login (background thread friendly; caller must run on std::thread) ----
+static bool CloudDoLogin(const std::string& callsign, const std::string& password)
+{
+    std::string email = CloudEmailForCallsign(callsign);
+    std::string url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=password";
+    std::string json = "{\"email\":" + ShellQuote(email.c_str()) +
+                       ",\"password\":" + ShellQuote(password.c_str()) + "}";
+
+    std::string cmd = "curl -s -X POST " + ShellQuote(url.c_str()) +
+                      " -H \"apikey: " + kSupabaseKey + "\" " +
+                      "-H \"Content-Type: application/json\" " +
+                      "-d " + ShellQuote(json.c_str());
+
+    std::string resp = CurlCapture(cmd);
+    if (resp.empty()) return false;
+
+    gCloudAccessToken = JsonStringValue(resp, "access_token");
+    gCloudUserId = JsonStringValue(resp, "id");
+    return !gCloudAccessToken.empty() && !gCloudUserId.empty();
+}
+
+// ---- Cloud register ----
+static bool CloudDoRegister(const std::string& callsign, const std::string& password)
+{
+    std::string email = CloudEmailForCallsign(callsign);
+    std::string url = std::string(kSupabaseUrl) + "/auth/v1/signup";
+    std::string json = "{\"email\":" + ShellQuote(email.c_str()) +
+                       ",\"password\":" + ShellQuote(password.c_str()) +
+                       ",\"data\":{\"callsign\":" + ShellQuote(callsign.c_str()) + "}}";
+
+    std::string cmd = "curl -s -X POST " + ShellQuote(url.c_str()) +
+                      " -H \"apikey: " + kSupabaseKey + "\" " +
+                      "-H \"Content-Type: application/json\" " +
+                      "-d " + ShellQuote(json.c_str());
+
+    std::string resp = CurlCapture(cmd);
+    if (resp.empty()) return false;
+
+    // On success, Supabase returns the user including access_token and id.
+    gCloudAccessToken = JsonStringValue(resp, "access_token");
+    gCloudUserId = JsonStringValue(resp, "id");
+    return !gCloudAccessToken.empty() && !gCloudUserId.empty();
+}
+
+// ---- Cloud load progress ----
+static bool CloudDoLoadProgress()
+{
+    if (gCloudUserId.empty()) return false;
+    std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
+    std::string cmd = "curl -s " + ShellQuote(url.c_str()) +
+                      " -H \"apikey: " + kSupabaseKey + "\" " +
+                      "-H \"Authorization: Bearer " + gCloudAccessToken + "\"";
+
+    std::string resp = CurlCapture(cmd);
+    if (resp.empty()) return false;
+
+    // Supabase returns a JSON array: [{...}] or []
+    size_t firstBrace = resp.find('{');
+    if (firstBrace == std::string::npos) return false;
+    std::string obj = resp.substr(firstBrace);
+
+    int metal = JsonIntValue(obj, "thunder_metal");
+    unsigned long long aircraft = JsonULLValue(obj, "unlocked_aircraft");
+    unsigned long long tanks = JsonULLValue(obj, "unlocked_tanks");
+    std::string upgrades = JsonStringValue(obj, "tank_upgrades");
+
+    // Apply to globals
+    // (caller passes references; here we set globals that the caller reads)
+    return true;
+}
+
+void CloudLogin(const std::string& callsign, const std::string& password)
+{
+    gCloudStatus = "Authenticating...";
+    if (CloudDoLogin(callsign, password))
+    {
+        gCloudLoggedIn = true;
+        gCloudCallsign = callsign;
+        gCloudStatus = "Logged in as " + callsign;
+    }
+    else
+    {
+        gCloudLoggedIn = false;
+        gCloudStatus = "Invalid login";
+    }
+    gCloudBusy = false;
+}
+
+void CloudRegister(const std::string& callsign, const std::string& password)
+{
+    gCloudStatus = "Creating account...";
+    if (CloudDoRegister(callsign, password))
+    {
+        gCloudLoggedIn = true;
+        gCloudCallsign = callsign;
+        gCloudStatus = "Account created";
+    }
+    else
+    {
+        gCloudLoggedIn = false;
+        gCloudStatus = "Registration failed";
+    }
+    gCloudBusy = false;
+}
+
+void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask)
+{
+    if (!gCloudLoggedIn || gCloudUserId.empty()) return;
+    std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
+    std::string cmd = "curl -s " + ShellQuote(url.c_str()) +
+                      " -H \"apikey: " + kSupabaseKey + "\" " +
+                      "-H \"Authorization: Bearer " + gCloudAccessToken + "\"";
+
+    std::string resp = CurlCapture(cmd);
+    if (resp.empty()) return;
+
+    size_t firstBrace = resp.find('{');
+    if (firstBrace == std::string::npos) return;
+    std::string obj = resp.substr(firstBrace);
+
+    thunderMetal = JsonIntValue(obj, "thunder_metal");
+    unlockedMask = JsonULLValue(obj, "unlocked_aircraft");
+    tankMask = JsonULLValue(obj, "unlocked_tanks");
+    std::string upgrades = JsonStringValue(obj, "tank_upgrades");
+    if (upgrades.size() >= 28 * 4)
+    {
+        for (int i = 0; i < 28 * 4; ++i)
+            g_tankUpgrades[i / 4][i % 4] = static_cast<unsigned char>(std::min(3, upgrades[i] - '0'));
+    }
+    gCloudStatus = "Cloud save loaded";
+}
+
+void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask)
+{
+    if (!gCloudLoggedIn || gCloudUserId.empty()) return;
+    std::string upgrades;
+    upgrades.reserve(112);
+    for (int i = 0; i < 28; ++i)
+        for (int line = 0; line < 4; ++line)
+            upgrades += static_cast<char>('0' + g_tankUpgrades[i][line]);
+
+    std::string url = std::string(kSupabaseUrl) + "/rest/v1/profiles?id=eq." + gCloudUserId;
+    std::string json = "{\"thunder_metal\":" + std::to_string(thunderMetal) +
+                       ",\"unlocked_aircraft\":" + std::to_string(unlockedMask) +
+                       ",\"unlocked_tanks\":" + std::to_string(tankMask) +
+                       ",\"tank_upgrades\":" + ShellQuote(upgrades.c_str()) + "}";
+
+    std::string cmd = "curl -s -X PATCH " + ShellQuote(url.c_str()) +
+                      " -H \"apikey: " + kSupabaseKey + "\" " +
+                      "-H \"Authorization: Bearer " + gCloudAccessToken + "\" " +
+                      "-H \"Content-Type: application/json\" " +
+                      "-d " + ShellQuote(json.c_str());
+
+    // Detached background thread: fire and forget.
+    std::thread([cmd]() {
+        CurlCapture(cmd);
+    }).detach();
+}
+
+Vector3 g_cameraPosition = {0.0f, 0.0f, 0.0f};
+Shader g_worldShader = {};
+int g_tankNetLocalId = 0;
+bool g_tankNetActive = false;
+int g_locDetailAmount = -1;
+int g_locTreadActive = -1;
+int g_locUvOffL = -1;
+int g_locUvOffR = -1;
+
+TankKillAnalysis g_killAnalysis;
+std::vector<TankObstacle>* gTankObstacles = nullptr;
+int g_dbgTankShotsFired = 0;
+int g_dbgTankHits = 0;
+int g_dbgAllyPens = 0;
+int g_dbgEnemyPens = 0;
+int g_dbgAllyRicos = 0;
+int g_dbgEnemyRicos = 0;
+int g_dbgAllyHits = 0;
+int g_dbgEnemyHits = 0;
+int g_dbgAllyShots = 0;
+int g_dbgEnemyShots = 0;
+int g_dbgTankPens = 0;
+int g_dbgTankRicochets = 0;
+int g_dbgTankTracks = 0;
+int g_enemyNationPick = -1;
+int g_ffaMode = 0;
+int g_enemyTierOffset = 0;   // 0 equal, -1 weaker, -2 much weaker
+
+
+const AircraftSpec& GetAircraftSpec(int index)
+{
+    return kAircraftSpecs[std::clamp(index, 0, kAircraftSpecCount - 1)];
+}
+
+
+
+const char* GetNationName(Nation nation)
+{
+    switch (nation)
+    {
+        case Nation::Britain: return "BRITAIN";
+        case Nation::UnitedStates: return "USA";
+        case Nation::SovietUnion: return "USSR";
+        case Nation::Axis: return "AXIS";
+        default: return "UNKNOWN";
+    }
+}
+
+
+
+float RandomFloat(float minimum, float maximum)
+{
+    return minimum + (maximum - minimum)*static_cast<float>(GetRandomValue(0, 10000))/10000.0f;
+}
+
+
+
+float ClampUnit(float value)
+{
+    return std::clamp(value, -1.0f, 1.0f);
+}
+
+
+
+Vector3 SafeNormalize(Vector3 value, Vector3 fallback)
+{
+    float length = Vector3Length(value);
+    if (length < 0.0001f) return fallback;
+    return value/length;
+}
+
+
+
+Vector3 RandomVector(float magnitude)
+{
+    return {
+        RandomFloat(-magnitude, magnitude),
+        RandomFloat(-magnitude, magnitude),
+        RandomFloat(-magnitude, magnitude)
+    };
+}
+
+
+
+Vector3 LocalToWorld(const Aircraft& aircraft, Vector3 local)
+{
+    return aircraft.position + Vector3RotateByQuaternion(local, aircraft.orientation);
+}
+
+
+
+// Missile-era aircraft carry two distinct weapons. Short-range missiles are
+// agile dogfight weapons with the seeker performance written in the spec table.
+// Long-range missiles reach roughly twice as far and hit harder, but turn
+// poorly and need a radar contact to lock. Early missile jets (tier 8) only
+// have the short-range kind; radar missiles appear from tier 9 onward.
+void GetMissileLoadout(const AircraftSpec& spec, int& shortRange, int& longRange)
+{
+    int total = spec.armament.missileCount;
+    if (total <= 0)
+    {
+        shortRange = 0;
+        longRange = 0;
+        return;
+    }
+    if (spec.tier <= 8)
+    {
+        shortRange = total;
+        longRange = 0;
+        return;
+    }
+    longRange = static_cast<int>(total*0.4f + 0.5f);
+    shortRange = total - longRange;
+}
+
+
+
+// Fighter radar appears with the transonic generation and improves every era.
+// WW2 and early jets rely on the Mk 1 eyeball: no radar scope at all.
+float GetRadarRange(const AircraftSpec& spec)
+{
+    constexpr float ranges[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                4000.0f, 6500.0f, 9000.0f, 12000.0f, 16000.0f, 21000.0f, 26000.0f, 32000.0f};
+    return ranges[std::clamp(spec.tier, 1, 14) - 1];
+}
+
+
+
+// Stealth shrinks the detection envelope: fifth-generation aircraft are much
+// harder to see, and the 2040 concepts harder still.
+float GetRadarDetectionRange(float radarRange, const AircraftSpec& targetSpec)
+{
+    if (targetSpec.tier >= 14) return radarRange*0.45f;
+    if (targetSpec.tier >= 12) return radarRange*0.6f;
+    return radarRange;
+}
+
+
+
+void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player, int id, int faction, int specIndex)
+{
+    aircraft = Aircraft{};
+    aircraft.id = id;
+    aircraft.faction = faction;
+    aircraft.specIndex = specIndex;
+    aircraft.player = player;
+    aircraft.bankCommand = player;
+    aircraft.position = position;
+    aircraft.orientation = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, yaw);
+    aircraft.velocity = Vector3RotateByQuaternion({0.0f, 0.0f, -1.0f}, aircraft.orientation)*(95.0f*GetAircraftSpec(specIndex).speedFactor);
+    aircraft.throttle = player ? 0.8f : 0.95f;
+    aircraft.controls.throttle = aircraft.throttle;
+    int shortLoadout = 0;
+    int longLoadout = 0;
+    GetMissileLoadout(GetAircraftSpec(specIndex), shortLoadout, longLoadout);
+    aircraft.missilesShort = shortLoadout;
+    aircraft.missilesLong = longLoadout;
+    // Jets carry flare countermeasures; piston aircraft predate them.
+    aircraft.flaresRemaining = GetAircraftSpec(specIndex).propulsion == PropulsionType::Jet ? 24 : 0;
+    aircraft.missileCooldown = player ? 0.0f : RandomFloat(9.0f, 16.0f);
+    aircraft.aiPhase = RandomFloat(0.0f, 10.0f);
+    aircraft.aiSkill = RandomFloat(0.55f, 0.9f);
+}
+
+
+
+bool SegmentSphere(Vector3 start, Vector3 end, Vector3 center, float radius, float& hitT)
+{
+    Vector3 segment = end - start;
+    Vector3 offset = start - center;
+    float a = Vector3DotProduct(segment, segment);
+    float b = 2.0f*Vector3DotProduct(offset, segment);
+    float c = Vector3DotProduct(offset, offset) - radius*radius;
+    float discriminant = b*b - 4.0f*a*c;
+
+    if (discriminant < 0.0f || a <= 0.00001f) return false;
+
+    float root = sqrtf(discriminant);
+    float t = (-b - root)/(2.0f*a);
+    if (t < 0.0f) t = (-b + root)/(2.0f*a);
+    if (t < 0.0f || t > 1.0f) return false;
+
+    hitT = t;
+    return true;
+}
+
+
+
+const TankSpec& GetTankSpec(int index)
+{
+    return kTankSpecs[std::clamp(index, 0, kTankSpecCount - 1)];
+}
+
+
+
+// Per-nation contiguous blocks, same layout as the aircraft trees.
+int GetTankNationBase(Nation nation)
+{
+    // Count how many tanks belong to nations ordered before this one.
+    int base = 0;
+    int order[4] = {static_cast<int>(Nation::Britain), static_cast<int>(Nation::UnitedStates), static_cast<int>(Nation::SovietUnion), static_cast<int>(Nation::Axis)};
+    for (int o = 0; o < 4; ++o)
+    {
+        if (order[o] == static_cast<int>(nation)) break;
+        for (int i = 0; i < kTankSpecCount; ++i)
+        {
+            if (static_cast<int>(kTankSpecs[i].nation) == order[o]) ++base;
+        }
+    }
+    return base;
+}
+
+
+
+int GetTankNationCount(Nation nation)
+{
+    int count = 0;
+    for (int i = 0; i < kTankSpecCount; ++i)
+    {
+        if (kTankSpecs[i].nation == nation) ++count;
+    }
+    return count;
+}
+
+
+
+int GetTankUnlockCost(const TankSpec& spec)
+{
+    // Armour is cheaper to research than aircraft: the tree is short.
+    constexpr int tierCosts[] = {0, 25000, 60000, 110000, 175000, 260000, 380000};
+    return tierCosts[std::clamp(spec.tier, 1, 7) - 1];
+}
+
+
+
+Vector3 TankHullForward(float yaw)
+{
+    return {sinf(yaw), 0.0f, cosf(yaw)};
+}
+
+
+
+void ResetTank(Tank& tank, Vector3 position, float yaw, bool player, int id, int faction, int specIndex)
+{
+    tank = Tank{};
+    tank.position = position;
+    tank.hullYaw = yaw;
+    tank.turretYaw = yaw;
+    tank.aimYaw = yaw;
+    tank.player = player;
+    tank.id = id;
+    tank.faction = faction;
+    tank.specIndex = specIndex;
+    tank.hitpoints = GetTankSpec(specIndex).hitpoints;
+    tank.aiWobble = RandomFloat(0.0f, 10.0f);
+    tank.aiFireTimer = RandomFloat(2.5f, 5.5f);
+    if (player)
+    {
+        tank.upArmor = g_tankUpgrades[specIndex][0];
+        tank.upShells = g_tankUpgrades[specIndex][1];
+        tank.upCrew = g_tankUpgrades[specIndex][2];
+        tank.upCamo = g_tankUpgrades[specIndex][3];
+        if (tank.upCrew >= 3) tank.crew = 6;   // elite crews field a spare man
+    }
+}
+
+
+
+// Transform a world-space vector into the hull frame: x = right, z = forward.
+void TankWorldToHull(const Tank& tank, Vector3 world, float& outX, float& outZ)
+{
+    float cs = cosf(tank.hullYaw);
+    float sn = sinf(tank.hullYaw);
+    outX = world.x*cs - world.z*sn;
+    outZ = world.x*sn + world.z*cs;
+}
+
+
+
+void GetShellStats(const TankGunSpec& gun, TankShellType type, float& pen, float& damage, float& velocity)
+{
+    switch (type)
+    {
+        case TankShellType::APCR:
+            pen = gun.penetration*1.42f;
+            damage = gun.damage*0.68f;
+            velocity = gun.muzzleVelocity*1.15f;
+            break;
+        case TankShellType::HE:
+            pen = gun.penetration*0.35f;
+            damage = gun.damage*1.9f;
+            velocity = gun.muzzleVelocity*0.85f;
+            break;
+        default:
+            pen = gun.penetration;
+            damage = gun.damage;
+            velocity = gun.muzzleVelocity;
+            break;
+    }
+}
+
+
+
+const char* GetShellTypeName(TankShellType type)
+{
+    switch (type)
+    {
+        case TankShellType::APCR: return "APCR";
+        case TankShellType::HE: return "HE";
+        default: return "AP";
+    }
+}
+
+
+
+// Penetration decay with distance, shared as well.
+float PenetrationAtRange(float penetration, float hitDistance)
+{
+    return penetration*(1.0f - std::clamp(hitDistance/2500.0f, 0.0f, 1.0f)*0.45f);
+}
+
+
+
+
+Color GetTankNationColor(Nation nation)
+{
+    switch (nation)
+    {
+        case Nation::Britain: return {104, 92, 60, 255};    // bronze green khaki
+        case Nation::UnitedStates: return {78, 88, 52, 255}; // olive drab
+        case Nation::SovietUnion: return {66, 86, 54, 255};  // 4BO green
+        case Nation::Axis: return {96, 100, 106, 255};       // panzer grey
+        default: return {90, 90, 90, 255};
+    }
+}
+
+
+
+// Nation camo tones: the base coat plus a disruptive overprint colour.
+void GetTankCamo(Nation nation, Color& base, Color& disruptive)
+{
+    switch (nation)
+    {
+        case Nation::Britain:      base = {74, 84, 48, 255};  disruptive = {46, 52, 38, 255}; break;  // bronze green + dark
+        case Nation::UnitedStates: base = {70, 78, 46, 255};  disruptive = {44, 48, 34, 255}; break;  // olive drab
+        case Nation::SovietUnion:  base = {58, 84, 36, 255};  disruptive = {38, 54, 30, 255}; break;  // 4BO green
+        default:                   base = {122, 100, 62, 255}; disruptive = {64, 74, 44, 255}; break;  // dunkelgelb dark yellow + green
+    }
+}
+
+
+
+// Thunder Metal is the single currency: every hit, kill and assist in combat
+// awards exactly one. Aircraft are researched by spending it, with costs
+// climbing sharply across the eras.
+int GetAircraftUnlockCost(const AircraftSpec& spec)
+{
+    constexpr int tierCosts[] = {0, 15000, 35000, 65000, 100000, 145000, 200000, 270000, 360000, 480000, 630000, 820000, 1050000, 1320000};
+    int tier = std::clamp(spec.tier, 1, 14);
+    return tierCosts[tier - 1];
+}
+
+
+
+bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask)
+{
+    if (kDevUnlockAll) return true;
+    if (GetAircraftSpec(specIndex).tier == 1) return true;
+    return (unlockedMask & (1ULL << specIndex)) != 0;
+}
+
+
+
+unsigned char g_tankUpgrades[28][4] = {};
+
+// Upgrade costs scale with machine tier and level — endgame machines demand
+// endgame earnings. Level 1 is cheap enough to taste, level 3 is an investment.
+int GetTankUpgradeCost(int specIndex, int line)
+{
+    int level = g_tankUpgrades[specIndex][line];
+    if (level >= 3) return 0;   // maxed
+    int tier = GetTankSpec(specIndex).tier;
+    static const int base[4] = {1200, 1600, 900, 700};
+    return base[line]*(level + 1)*tier;
+}
+
+void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask)
+{
+    thunderMetal = 0;
+    unlockedMask = 0;
+    tankMask = 0;
+
+    // If logged into a cloud account, try the cloud save first.
+    if (gCloudLoggedIn && !gCloudUserId.empty())
+    {
+        CloudLoadProgress(thunderMetal, unlockedMask, tankMask);
+    }
+
+    // Fall back to / merge with the local save file.
+    std::ifstream file(GetSaveFilePath());
+    std::string line;
+    while (std::getline(file, line))
+    {
+        if (line.rfind("thunder_metal=", 0) == 0) thunderMetal = std::max(0, std::atoi(line.c_str() + 14));
+        if (line.rfind("unlocked=", 0) == 0) unlockedMask = std::strtoull(line.c_str() + 9, nullptr, 10);
+        if (line.rfind("unlocked_tanks=", 0) == 0) tankMask = std::strtoull(line.c_str() + 15, nullptr, 10);
+        if (line.rfind("tank_upgrades=", 0) == 0)
+        {
+            const char* p = line.c_str() + 14;
+            for (int i = 0; i < 28*4 && p[i] != 0 && p[i] != '\n'; ++i)
+                g_tankUpgrades[i/4][i%4] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
+        }
+    }
+}
+
+
+
+void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask)
+{
+    // Always write the local save file (backup / offline mode).
+    std::ofstream file(GetSaveFilePath(), std::ios::trunc);
+    file << "thunder_metal=" << thunderMetal << "\n";
+    file << "unlocked=" << unlockedMask << "\n";
+    file << "unlocked_tanks=" << tankMask << "\n";
+    file << "tank_upgrades=";
+    for (int i = 0; i < 28; ++i)
+        for (int line = 0; line < 4; ++line)
+            file << static_cast<int>(g_tankUpgrades[i][line]);
+    file << "\n";
+
+    // Also push to Supabase when logged into a cloud account (detached, non-blocking).
+    if (gCloudLoggedIn && !gCloudUserId.empty())
+    {
+        CloudSaveProgress(thunderMetal, unlockedMask, tankMask);
+    }
+}
+
+
+
+Color GetNationInterfaceColor(Nation nation)
+{
+    switch (nation)
+    {
+        case Nation::Britain: return {91, 143, 96, 255};
+        case Nation::UnitedStates: return {79, 123, 177, 255};
+        case Nation::SovietUnion: return {185, 67, 55, 255};
+        case Nation::Axis: return {142, 148, 153, 255};
+        default: return GRAY;
+    }
+}
+
+

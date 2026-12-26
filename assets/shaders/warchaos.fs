@@ -1,0 +1,183 @@
+#version 330
+
+in vec2 fragTexCoord;
+in vec3 fragNormal;
+in vec4 fragColor;
+in vec3 fragWorldPos;
+in vec3 fragObjPos;
+in vec3 fragObjNormal;
+
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 viewPos;
+uniform vec3 sunDir;        // direction TOWARD the sun
+uniform vec3 sunColor;
+uniform vec3 skyAmbient;
+uniform vec3 groundAmbient;
+uniform vec3 fogColor;
+uniform float fogDensity;
+uniform float specStrength;
+uniform float detailAmount;   // 1 on armour — zimmerit grain, cast texture
+uniform float uvOffL;         // tread UV scroll, left track — odometer driven
+uniform float uvOffR;         // tread UV scroll, right track
+uniform float treadActive;    // 1 while drawing a tank — gates the tread branch
+
+out vec4 finalColor;
+
+// Cheap value noise — breaks up flat albedo so nothing looks like plastic.
+float hash(vec3 p)
+{
+    p = fract(p*0.3183099 + vec3(0.1, 0.2, 0.3));
+    p *= 17.0;
+    return fract(p.x*p.y*p.z*(p.x + p.y + p.z));
+}
+
+float hash2(vec2 p)
+{
+    // sin()-based hashes fall apart at large input coordinates — floating
+    // point precision turns them into huge structured mosaic bands. This
+    // fract-only hash (David Hoskins) is precision-stable at any scale.
+    vec3 p3 = fract(vec3(p.xyx)*0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y)*p3.z);
+}
+
+// Smooth interpolated value noise over world XZ — the aperiodic large-scale
+// ground variation. Never tiles, never repeats, because it is a function of
+// world position rather than texture UV.
+float vnoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f*f*(3.0 - 2.0*f);
+    float a = hash2(i);
+    float b = hash2(i + vec2(1.0, 0.0));
+    float c = hash2(i + vec2(0.0, 1.0));
+    float d = hash2(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm2(vec2 p)
+{
+    return vnoise(p)*0.55 + vnoise(p*2.7)*0.30 + vnoise(p*7.1)*0.15;
+}
+
+void main()
+{
+    vec4 texel;
+    bool isTread = treadActive > 0.5 && fragTexCoord.y < 0.5;
+    if (isTread)
+    {
+        // The scan's own built-in track, animated by UV scrolling: odometer
+        // offsets per side, so the tread visibly streams when driving,
+        // reversing or pivot-turning. Colour comes from the tread texture
+        // alone — gunmetal and rust, no camo tint bleeding through.
+        float off = fragObjPos.x < 0.0 ? uvOffL : uvOffR;
+        texel = texture(texture0, vec2(fract(fragTexCoord.x + off), fragTexCoord.y));
+    }
+    else
+    {
+        texel = texture(texture0, fragTexCoord);
+    }
+    vec4 albedo = texel*fragColor*colDiffuse;
+    if (isTread) albedo = texel*colDiffuse;
+
+    // Surface detail noise — subtle brightness variation at two scales.
+    float n = hash(floor(fragWorldPos*14.0));
+    float n2 = hash(floor(fragWorldPos*2.3));
+    albedo.rgb *= 0.94f + 0.09f*n + 0.05f*n2;
+
+    // Armour surface — object-space procedural zimmerit and cast grain.
+    // Computed in object space so the texture is welded to the steel: it
+    // never swims as the machine moves, and being procedural it is crisp at
+    // every magnification — no photo stretching, no UV seams, infinite res.
+    float dist0 = length(viewPos - fragWorldPos);
+    if (detailAmount > 0.01)
+    {
+        float fade = detailAmount*clamp(1.0 - dist0/110.0, 0.0, 1.0);
+        vec3 op = fragObjPos;
+        vec3 an = abs(fragObjNormal);
+        an = an/max(an.x + an.y + an.z, 0.001);
+        // Zimmerit comb ridges: the anti-magnetic paste was towelled into a
+        // waffle — modelled as crossed rectified sine ridges per projection,
+        // triplanar-blended by the object-space normal so corners stay clean.
+        float freq = 75.0;
+        float rx = abs(sin(op.y*freq))*abs(sin(op.z*freq));
+        float ry = abs(sin(op.x*freq))*abs(sin(op.z*freq));
+        float rz = abs(sin(op.x*freq))*abs(sin(op.y*freq));
+        float zim = rx*an.x + ry*an.y + rz*an.z;
+        albedo.rgb *= 1.0 + (zim - 0.62)*0.13*fade;
+        // Cast-armour grain: fine pitted noise at a scale just under the
+        // zimmerit pitch, plus sparse darker flecks — chipped paint wear.
+        float gr = hash(floor(op*vec3(191.0, 193.0, 197.0)));
+        albedo.rgb *= 1.0 + (gr - 0.5)*0.11*fade;
+        float chip = step(0.976, hash(floor(op*vec3(41.0, 43.0, 37.0)) + vec3(0.0, 0.0, 7.0)));
+        albedo.rgb *= 1.0 - chip*0.20*fade;
+    }
+
+    // Large-scale ground patchiness, computed in world space so it can never
+    // tile: dry straw-yellow meadows and bare brown dirt drift across the
+    // battlefield in smooth aperiodic blotches. Upward-facing surfaces only —
+    // armour plates keep their proper paint.
+    float upness = clamp(fragNormal.y, 0.0, 1.0);
+    if (upness > 0.55)
+    {
+        // Rotate the noise domain ~32 degrees and skew it — axis-aligned
+        // value noise otherwise reads as square patches on the ground.
+        float csR = 0.848, snR = 0.530;
+        vec2 rp = vec2(fragWorldPos.x*csR - fragWorldPos.z*snR,
+                       fragWorldPos.x*snR*1.7 + fragWorldPos.z*csR);
+        // Continuous non-saturating modulation: thresholded noise collapses
+        // into binary flat plateaus (half the map uniformly yellow, half
+        // uniformly green). Keep everything proportional instead — smooth
+        // brightness undulation plus a gentle dry-meadow hue drift.
+        // The raw scan is nursery-poster saturated; real pasture is olive.
+        // Partial desaturation plus a slight darken, ground surfaces only.
+        float lum = dot(albedo.rgb, vec3(0.299, 0.587, 0.114));
+        albedo.rgb = mix(albedo.rgb, vec3(lum), 0.22*upness);
+        albedo.rgb *= 1.0 - 0.10*upness;
+        float patch = fbm2(rp*0.023);
+        float patch2 = fbm2(rp*0.061 + vec2(97.0, 43.0));
+        float toneShift = (patch - 0.5)*0.9 + (patch2 - 0.5)*0.5;
+        float dryAmt = clamp(toneShift, 0.0, 1.0)*0.30*upness;
+        albedo.rgb = mix(albedo.rgb, albedo.rgb*vec3(1.10, 1.04, 0.78), dryAmt);
+        albedo.rgb *= 1.0 + toneShift*0.17*upness;
+        // Dirt stays rare and small-scarred rather than dominating regions.
+        float dirtN = fbm2(rp*0.041 + vec2(511.0, 173.0));
+        float dirt = clamp((dirtN - 0.68)*3.5, 0.0, 1.0)*upness;
+        albedo.rgb = mix(albedo.rgb, vec3(0.42, 0.31, 0.20)*(albedo.r + albedo.g + albedo.b)*1.05, dirt*0.35);
+    }
+
+    // Zero-length normals (lines, point sprites, degenerate geometry) would
+    // normalize to NaN and paint everything black — fall back to sky-lit.
+    float nl = length(fragNormal);
+    vec3 N = nl > 0.001 ? fragNormal/nl : vec3(0.0, 1.0, 0.0);
+    vec3 L = normalize(sunDir);
+    float ndl = max(dot(N, L), 0.0);
+
+    // Hemisphere ambient: sky light from above, ground bounce from below.
+    vec3 ambient = mix(groundAmbient, skyAmbient, N.y*0.5 + 0.5);
+
+    // Blinn specular — sun glints on metal plates.
+    vec3 V = normalize(viewPos - fragWorldPos);
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 28.0)*specStrength*ndl;
+
+    vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*1.12) + sunColor*spec;
+
+    // Gentle saturation lift — directional light plus flat ambient washes
+    // colours toward pastel; pulling away from luminance restores the rich
+    // dunkelgelb-and-camo depth of the real machines.
+    {
+        float litLum = dot(lit, vec3(0.299, 0.587, 0.114));
+        float satAmt = mix(1.16, 1.0, clamp(fragNormal.y, 0.0, 1.0));
+        lit = mix(vec3(litLum), lit, satAmt);
+    }
+
+    // Distance fog — aerial perspective melts the horizon.
+    float dist = length(viewPos - fragWorldPos);
+    float fog = 1.0 - exp(-fogDensity*fogDensity*dist*dist);
+    lit = mix(lit, fogColor, clamp(fog, 0.0, 1.0));
+
+    finalColor = vec4(lit, albedo.a);
+}

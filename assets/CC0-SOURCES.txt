@@ -1,0 +1,21 @@
+Ground texture assets
+
+Downloaded from Poly Haven (https://polyhaven.com/). Poly Haven distributes these
+texture assets under Creative Commons Zero (CC0 1.0 Universal):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+- grass_ground_diff_1k.png (converted locally from the downloaded CC0 JPEG)
+  Asset: Grass Ground
+  Author: Charlotte Baglioni
+  Source: https://polyhaven.com/a/grass_ground
+
+- farm_soil_diff_1k.png (converted locally from the downloaded CC0 JPEG)
+  Asset: Farm Soil
+  Source: https://polyhaven.com/a/farm_soil
+
+- asphalt_02_diff_1k.png (converted locally from the downloaded CC0 JPEG)
+  Asset: Asphalt 02
+  Source: https://polyhaven.com/a/asphalt_02
+
+CC0 does not require attribution, but source information is retained here for
+provenance and future maintenance.

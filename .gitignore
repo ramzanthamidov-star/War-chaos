@@ -1,0 +1,15 @@
+# Build directories
+build/
+build-win/
+build-win-cross/
+
+# macOS
+.DS_Store
+
+# Release archives (large binaries)
+*.zip
+*.app/
+
+# IDE
+.vscode/
+*.xcodeproj/

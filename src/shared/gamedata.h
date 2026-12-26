@@ -1,0 +1,1612 @@
+#pragma once
+
+#include "raylib.h"
+#define RAYMATH_STATIC_INLINE
+#include "raymath.h"
+#include "rlgl.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <cstring>
+#ifdef _WIN32
+    // The Win32 API claims names raylib also uses (CloseWindow, ShowCursor,
+    // Rectangle, the PlaySound macro) and pollutes min/max. These guards keep
+    // only the networking portions of windows.h.
+    #define WIN32_LEAN_AND_MEAN
+    #define NOUSER
+    #define NOGDI
+    #define NOSOUND
+    #define NOMINMAX
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    using SocketHandle = SOCKET;
+    constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
+    inline void CloseSocket(SocketHandle fd) { closesocket(fd); }
+    // Winsock needs one process-wide startup before any socket call.
+    struct WsaLifetime
+    {
+        WsaLifetime() { WSADATA data; WSAStartup(MAKEWORD(2, 2), &data); }
+        ~WsaLifetime() { WSACleanup(); }
+    };
+#else
+    #include <sys/socket.h>
+    #include <netinet/in.h>
+    #include <arpa/inet.h>
+    #include <fcntl.h>
+    #include <unistd.h>
+    using SocketHandle = int;
+    constexpr SocketHandle kInvalidSocket = -1;
+    inline void CloseSocket(SocketHandle fd) { close(fd); }
+#endif
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <filesystem>
+#include <thread>
+#include <atomic>
+#include <sstream>
+#include <cctype>
+
+// Supabase cloud save configuration.
+constexpr const char* kSupabaseUrl = "https://dcliqzgkkgrqeixirwkg.supabase.co";
+constexpr const char* kSupabaseKey = "sb_publishable_Xr0o5pinXAQTOslpxlB2hA_hD";
+
+// Join an application-relative path (e.g. "assets/shaders/warchaos.vs") with
+// the executable directory (raylib's GetApplicationDirectory()), so client
+// asset and config paths resolve relative to the executable instead of a
+// hardcoded /Users/... location.
+std::string AppRelativePath(const char* relative);
+
+// Shell-quote a string for safe use inside a popen/curl command line.
+std::string ShellQuote(const char* s);
+// Run a shell command and capture stdout. Returns empty string on failure.
+std::string CurlCapture(const std::string& cmd);
+
+// ---- Cloud save / auth state (Supabase) ----
+extern bool gCloudLoggedIn;          // true after a successful login/register
+extern std::string gCloudCallsign;   // player's callsign (display name)
+extern std::string gCloudUserId;     // Supabase auth user id (uuid)
+extern std::string gCloudAccessToken; // JWT access token for authenticated requests
+extern std::string gCloudStatus;     // status message shown on the login screen
+extern std::atomic<bool> gCloudBusy; // true while a cloud request is in flight
+extern bool gCloudLoadDone;          // true once cloud save has been loaded
+
+// Convert a callsign to a Supabase Auth email: lowercase + @warchaos.local
+std::string CloudEmailForCallsign(const std::string& callsign);
+
+// Asynchronous cloud operations (run on background std::thread).
+void CloudLogin(const std::string& callsign, const std::string& password);
+void CloudRegister(const std::string& callsign, const std::string& password);
+void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
+void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask);
+
+extern Vector3 g_cameraPosition;
+extern Shader g_worldShader;
+extern int g_tankNetLocalId;   // 0 offline; otherwise this machine's netId
+extern bool g_tankNetActive;
+struct LanTankHitPacket;
+void LanQueueTankHit(uint8_t victim, uint8_t shooter, float damage, Vector3 pos);
+extern int g_locDetailAmount;
+extern int g_locTreadActive;
+extern int g_locUvOffL;
+extern int g_locUvOffR;
+
+// ---- Forward declarations ----
+enum class GameScreen;
+enum class LanPacketType : uint8_t;
+enum class Nation;
+enum class PropulsionType;
+enum class ShellType;
+enum class TankPenResult;
+enum class TankShellType;
+enum class WingPlanform;
+struct Aircraft;
+struct AircraftPaint;
+struct AircraftSpec;
+struct AirframeFeatures;
+struct ArmamentSpec;
+struct Basis;
+struct Bullet;
+struct Cloud;
+struct ControlInput;
+struct DamagePart;
+struct DamageState;
+struct DebrisPiece;
+struct EffectSystem;
+struct Flare;
+struct GroundPatch;
+struct HedgeRow;
+struct HitZone;
+struct LanFlarePacket;
+struct LanHitPacket;
+struct LanJoinPacket;
+struct LanLobbyEntry;
+struct LanLobbyPacket;
+struct LanPeer;
+struct LanSession;
+struct LanStartPacket;
+struct LanStatePacket;
+struct Missile;
+struct MusicNote;
+struct Particle;
+struct Tank;
+struct TankArmorProfile;
+struct TankArmorSpec;
+struct TankGunSpec;
+struct TankKillAnalysis;
+struct TankModelAsset;
+struct TankObstacle;
+struct TankShell;
+struct TankSpec;
+struct TankVisuals;
+struct TerrainVisuals;
+struct Tree;
+
+// ---- Global state ----
+extern LanSession* gLanSession;
+extern TankKillAnalysis g_killAnalysis;
+extern std::vector<TankObstacle>* gTankObstacles ;
+extern int g_dbgTankShotsFired ;
+extern int g_dbgTankHits ;
+extern int g_dbgAllyPens ;
+extern int g_dbgEnemyPens ;
+extern int g_dbgAllyRicos ;
+extern int g_dbgEnemyRicos ;
+extern int g_dbgAllyHits ;
+extern int g_dbgEnemyHits ;
+extern int g_dbgAllyShots ;
+extern int g_dbgEnemyShots ;
+extern int g_dbgTankPens ;
+extern int g_dbgTankRicochets ;
+extern int g_dbgTankTracks ;
+extern int g_enemyNationPick ;
+extern int g_ffaMode;
+extern int g_enemyTierOffset ;   // 0 equal, -1 weaker, -2 much weaker
+// Player upgrade investment: [specIndex][line] where line is 0 armor,
+// 1 shells, 2 crew, 3 camo. Persisted in the save file.
+extern unsigned char g_tankUpgrades[28][4];
+int GetTankUpgradeCost(int specIndex, int line);
+
+// ---- Function prototypes ----
+
+// The command architecture: input devices never touch simulation state. Input
+// gathering produces a command; the simulation consumes commands — locally for
+// single player, or on the server once networked. This is the unit the server
+// receives over the wire.
+struct TankCommand
+{
+    float throttle = 0.0f;        // -1 reverse .. +1 forward
+    float steer = 0.0f;           // -1 left .. +1 right
+    float aimYawDelta = 0.0f;     // relative aim change this tick (mouse motion)
+    float aimElevationDelta = 0.0f;
+    bool fireMain = false;
+    bool fireMg = false;
+    int shellType = -1;           // -1 = no change requested
+};
+
+
+const AircraftSpec& GetAircraftSpec(int index);
+const char* GetNationName(Nation nation);
+float RandomFloat(float minimum, float maximum);
+float ClampUnit(float value);
+Vector3 SafeNormalize(Vector3 value, Vector3 fallback = {0.0f, 0.0f, -1.0f});
+Vector3 RandomVector(float magnitude);
+Vector3 LocalToWorld(const Aircraft& aircraft, Vector3 local);
+void GetMissileLoadout(const AircraftSpec& spec, int& shortRange, int& longRange);
+float GetRadarRange(const AircraftSpec& spec);
+float GetRadarDetectionRange(float radarRange, const AircraftSpec& targetSpec);
+void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player, int id, int faction, int specIndex = 0);
+bool SegmentSphere(Vector3 start, Vector3 end, Vector3 center, float radius, float& hitT);
+const TankSpec& GetTankSpec(int index);
+int GetTankNationBase(Nation nation);
+int GetTankNationCount(Nation nation);
+int GetTankUnlockCost(const TankSpec& spec);
+Vector3 TankHullForward(float yaw);
+void ResetTank(Tank& tank, Vector3 position, float yaw, bool player, int id, int faction, int specIndex);
+void TankWorldToHull(const Tank& tank, Vector3 world, float& outX, float& outZ);
+void GetShellStats(const TankGunSpec& gun, TankShellType type, float& pen, float& damage, float& velocity);
+const char* GetShellTypeName(TankShellType type);
+float PenetrationAtRange(float penetration, float hitDistance);
+Color GetTankNationColor(Nation nation);
+void GetTankCamo(Nation nation, Color& base, Color& disruptive);
+int GetAircraftUnlockCost(const AircraftSpec& spec);
+bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask);
+void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
+void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask);
+Color GetNationInterfaceColor(Nation nation);
+Basis GetBasis(const Aircraft& aircraft);
+DamagePart* GetDamagePart(DamageState& damage, int part);
+const DamagePart* GetDamagePart(const DamageState& damage, int part);
+void CheckCriticalDamage(Aircraft& aircraft);
+void DetachPart(Aircraft& aircraft, int part, EffectSystem& effects);
+float eraSpeedScaleGround(const AircraftSpec& spec);
+void UpdateAircraftFlight(Aircraft& aircraft, float dt);
+void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& effects, bool audible, Sound gunSound);
+bool TestAircraftHit(const Aircraft& aircraft, Vector3 start, Vector3 end, int& hitPart, float& bestT);
+void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem& effects, float baseDamage);
+void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vector<Aircraft>& aircraft, int ownerFaction, EffectSystem& effects);
+void UpdateDamageAndFire(Aircraft& aircraft, float dt);
+void UpdateAircraftEffects(Aircraft& aircraft, EffectSystem& effects, float dt);
+bool IsAircraftCriticallyDamaged(const Aircraft& aircraft);
+void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft, EffectSystem& effects, float dt, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount);
+float GetLongMissileRange(const AircraftSpec& spec);
+int FindMissileTarget(const Aircraft& shooter, const std::vector<Aircraft>& aircraft, bool longRange);
+const Aircraft* FindAircraftById(const std::vector<Aircraft>& aircraft, int id);
+void TryFireMissile(Aircraft& shooter, const std::vector<Aircraft>& aircraft, std::vector<Missile>& missiles, EffectSystem& effects);
+void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSystem& effects, Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, Aircraft* directTarget, int hitPart, int& playerHitCount);
+void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects);
+void UpdateFlares(std::vector<Flare>& flares, EffectSystem& effects, float dt);
+void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircraft, std::vector<Flare>& flares, EffectSystem& effects, float dt, Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount);
+void HandleAircraftCollisions(std::vector<Aircraft>& aircraft, EffectSystem& effects, Sound explosionSound, float dt);
+const Aircraft* PickAITarget(Aircraft& bot, std::vector<Aircraft>& aircraft, float dt);
+void UpdateEnemyAI(Aircraft& enemy, const Aircraft* target, float dt);
+void CrashAircraft(Aircraft& aircraft, EffectSystem& effects, Sound explosionSound);
+void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound explosionSound);
+AircraftPaint GetAircraftPaint(Nation nation);
+Image LoadTerrainImage(const char* relativePath);
+TerrainVisuals CreateTerrainVisuals();
+Image CreateLogoImage();
+float RenderMusicSample(long long sampleIndex);
+Camera3D MakeCockpitCamera(const Aircraft& player, float shake);
+Camera3D MakeChaseCamera(const Aircraft& player);
+int PickOpponentSpec(int playerSpecIndex, int slot);
+void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool groundStart = false);
+Aircraft* FindNetworkAircraft(std::vector<Aircraft>& aircraft, uint8_t netId);
+void FillStatePacket(LanStatePacket& packet, const Aircraft& aircraft, uint8_t netId);
+void ApplyStatePacket(Aircraft& aircraft, const LanStatePacket& packet);
+std::string GetSaveFilePath();
+const char* GetNationSubtitle(int nation);
+int ResolveEnemyNation(Nation playerNation);
+int PickEnemySpec(int playerSpecIndex, Nation playerNation, int noise);
+Rectangle GetStartButtonRect(int screenWidth, int screenHeight);
+Rectangle GetResearchButtonRect(int screenWidth, int screenHeight);
+Rectangle GetTechBackButtonRect();
+Rectangle GetHqButtonRect(int screenWidth, int screenHeight);
+Rectangle GetRetryButtonRect(int screenWidth, int screenHeight);
+void DrawDoubleTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color color);
+void DrawQuad3D(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color);
+void DrawWingPanel(float side, float innerX, float outerX, float innerLeadingZ, float innerTrailingZ, float outerLeadingZ, float outerTrailingZ, float thickness, Color color, float dihedral);
+void DrawMainWingHalf(float side, WingPlanform planform, Color color, float dihedral, float integrity = 100.0f);
+void DrawTailplaneHalf(float side, WingPlanform planform, Color color, float dihedral);
+void DrawVerticalTail(bool elliptical, Color color);
+void DrawNationWingMarking(Nation nation, float side);
+void DrawAircraft(const Aircraft& aircraft);
+Texture2D LoadTerrainTexture(const char* relativePath);
+Model CreateTexturedPlane(float width, float length, float repeatX, float repeatZ, Texture2D texture);
+Texture2D CreateFieldTexture(Image sourceImage, Color tint, int seed);
+Model CreateTexturedFieldModel(float width, float length, Texture2D texture, int seed);
+void UnloadTerrainVisuals(TerrainVisuals& terrain);
+void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain);
+void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D particleTexture);
+void DrawBullets(const std::vector<Bullet>& bullets);
+void DrawMissiles(const std::vector<Missile>& missiles);
+void DrawEffects(const EffectSystem& effects, Camera3D camera, Texture2D particleTexture);
+Texture2D CreateParticleTexture();
+void DrawDamageBar(const char* label, float integrity, int x, int y);
+void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& player, Vector2 mousePosition);
+void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, int screenWidth, int screenHeight);
+void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, const std::vector<Aircraft>& aircraft);
+void DrawHelpText(int screenHeight, bool cockpitView);
+void DrawTankObstacles(const std::vector<TankObstacle>& obstacles);
+void DrawMovingTracks(const Tank& tank, float width, float length);
+void DrawVignette(int screenWidth, int screenHeight, float strength);
+void DrawBlobShadow(Vector3 position, float width, float length, float yaw, float alphaScale);
+void DrawTankVehicle(const Tank& tank);
+void DrawTankShells(const std::vector<TankShell>& shells);
+void DrawMenuStatBar(const char* label, float value, int x, int y, int width, float minimum = 0.7f, float maximum = 1.4f);
+float MusicMidiToFreq(int midi);
+float MusicNoise(unsigned long long index);
+Sound CreateGunSound();
+Sound CreateCannonSound();
+Sound CreateMachineGunSound();
+Sound CreateExplosionSound();
+Sound CreateEngineSound();
+TankArmorProfile EvaluateTankArmor(const Tank& target, Vector3 shellDirection, float hitHeight);
+TankPenResult ResolveTankHit(Tank& target, Vector3 shellDirection, Vector3 hitPosition, float penetration, float damage, float hitDistance, EffectSystem& effects, bool& outKilled, TankShellType shellType, int shooterTier = -1);
+void UpdateTankPhysics(Tank& tank, float dt);
+void ApplyTankCommand(Tank& tank, const TankCommand& cmd, std::vector<TankShell>& shells, EffectSystem& effects, float dt, bool audible, Sound fireSound, Sound mgSound);
+void UpdateTankBurning(Tank& tank, EffectSystem& effects, float dt);
+bool TankPointInObstacle(const TankObstacle& obstacle, float x, float y, float z);
+void ResolveTankObstacleCollision(Tank& tank, const std::vector<TankObstacle>& obstacles);
+bool TankLineOfSightBlocked(const std::vector<TankObstacle>& obstacles, Vector3 from, Vector3 to, bool includeGroves = false);
+bool TankCanSpot(const std::vector<TankObstacle>& obstacles, Vector3 observer, Vector3 target, float maxRange);
+std::vector<TankObstacle> BuildTankVillage();
+TankVisuals GetTankVisuals(int specIndex);
+TankModelAsset& GetTankModelAsset(const char* name);
+void DriveTank(Tank& tank, float throttleInput, float steerInput, float dt);
+void FireTankMachineGun(Tank& tank, std::vector<TankShell>& shells, EffectSystem& effects, float dt);
+void FireTankGun(Tank& tank, std::vector<TankShell>& shells, EffectSystem& effects, bool audible, Sound gunSound);
+void UpdateTankShells(std::vector<TankShell>& shells, std::vector<Tank>& tanks, EffectSystem& effects, float dt, Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount, int& score, int& playerScore, int& thunderMetal, int& sortieMetal, float& ricochetTimer);
+void UpdateTankAI(Tank& tank, std::vector<Tank>& tanks, std::vector<TankShell>& shells, EffectSystem& effects, float dt, Sound gunSound);
+void ResetTankScenario(std::vector<Tank>& tanks, int playerSpecIndex, Nation playerNation);
+bool LanOpenSocket(LanSession& lan, bool host);
+void LanClose(LanSession& lan);
+void LanSendPacket(LanSession& lan, const void* packet, size_t size, const sockaddr_in& target);
+void LanBroadcastToClients(LanSession& lan, const void* packet, size_t size);
+sockaddr_in LanMakeAddress(const std::string& ip, int port);
+void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damage, Vector3 hitPosition);
+Rectangle GetLanHostButtonRect(int screenWidth, int screenHeight);
+Rectangle GetLanJoinButtonRect(int screenWidth, int screenHeight);
+Rectangle GetLanStartButtonRect(int screenWidth, int screenHeight);
+Rectangle GetLanAiToggleRect(int screenWidth, int screenHeight);
+void SetupLanBattle(std::vector<Aircraft>& aircraft, LanSession& lan, int playerSpecIndex);
+float GetTechTreeTop(int screenHeight);
+float GetTechTreeViewportBottom(int screenHeight);
+float GetTechTreeWidth(int screenWidth);
+Rectangle GetTechSidebarRect(int screenWidth, int screenHeight);
+float GetTechNodeStep(int screenHeight);
+float GetTechNodeHeight(int screenHeight);
+float GetTechTreeMaxScroll(int screenWidth, int screenHeight);
+Rectangle GetNationCardRect(int nation, int screenWidth, int screenHeight);
+int GetTankNodeLane(int row);
+Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight);
+Rectangle GetClassTabRect(int tab, int screenWidth);
+void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask);
+void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Nation playerNation, int thunderMetal);
+Rectangle GetUpgradeButtonRect(int screenWidth, int screenHeight, int line);
+void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign);
+int GetTechNodeLane(int row);
+Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll);
+Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight);
+void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation);
+void DrawLanLobby(int screenWidth, int screenHeight, const LanSession& lan, int selectedSpecIndex, bool choosingRole);
+void DrawTankDebriefMenu(int screenWidth, int screenHeight, const Tank& playerTank, int sortieKills, int sortieMetal, int thunderMetal, bool multiplayer);
+void DrawDebriefMenu(int screenWidth, int screenHeight, const Aircraft& player, int sortieKills, int sortieMetal, int thunderMetal, bool multiplayer);
+
+// ---- Type and constant definitions ----
+
+constexpr float kGravity = 9.81f;
+
+constexpr float kBulletSpeed = 650.0f;
+
+constexpr float kWorldSize = 12000.0f;
+
+constexpr unsigned char kSmokeAlpha = 82;
+
+
+enum class ShellType { HE, AP };
+
+
+constexpr float kHEExplosionRadius = 3.5f;
+
+
+enum class Nation
+{
+    Britain = 0,
+    UnitedStates = 1,
+    SovietUnion = 2,
+    Axis = 3
+};
+
+
+enum class WingPlanform
+{
+    Elliptical,
+    Angular,
+    Broad,
+    Short,
+    Swept,
+    Delta
+};
+
+
+enum class PropulsionType
+{
+    Piston,
+    Jet
+};
+
+
+struct ArmamentSpec
+{
+    int machineGunCount;
+    float machineGunDamage;
+    float machineGunRpm;
+    float machineGunSpeed;
+    bool machineGunsNoseMounted;
+    int cannonCount;
+    float cannonDamage;
+    float cannonRpm;
+    float cannonSpeed;
+    bool cannonsNoseMounted;
+    const char* description;
+    int missileCount = 0;
+    float missileSpeed = 0.0f;
+    float missileTurnRate = 0.0f;
+    float missileRange = 0.0f;
+    float missileDamage = 0.0f;
+};
+
+
+// Distinctive airframe traits so different aircraft are visually recognizable:
+// a Gladiator really is a biplane, a P-38 really has twin booms, a Me 262
+// really carries its engines under the wings, and so on.
+struct AirframeFeatures
+{
+    bool biplane = false;
+    bool twinBoom = false;
+    bool wingEngines = false;
+    bool twinTail = false;
+    bool noseIntake = false;
+    bool tailplaneAnhedral = false;
+};
+
+
+struct AircraftSpec
+{
+    const char* name;
+    Nation nation;
+    int tier;
+    const char* role;
+    int year;
+    bool fictional;
+    float speedFactor;
+    float agilityFactor;
+    float toughnessFactor;
+    float firepowerFactor;
+    WingPlanform planform;
+    PropulsionType propulsion;
+    ArmamentSpec armament;
+    AirframeFeatures airframe = {};
+};
+
+
+// Contiguous entries per nation, ending at the 2040 row. Britain, the USA, and
+// the USSR follow real service aircraft into the 2020s; the 2040 concepts and
+// everything past the Me 262 in the Axis tree are fictional and marked as such.
+constexpr AircraftSpec kAircraftSpecs[] = {
+    // Britain.
+    {"Gloster Gladiator", Nation::Britain, 1, "Biplane fighter", 1937, false, 0.82f, 1.16f, 0.82f, 0.62f, WingPlanform::Short, PropulsionType::Piston,
+        {4, 3.2f, 1100.0f, 760.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x .303 Browning"}, {1,0,0,0,0,0}},
+    {"Hurricane Mk II", Nation::Britain, 2, "Sturdy fighter", 1941, false, 0.94f, 0.98f, 1.08f, 0.86f, WingPlanform::Angular, PropulsionType::Piston,
+        {8, 3.4f, 1150.0f, 760.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "8x .303 Browning"}},
+    {"Spitfire Mk IX", Nation::Britain, 3, "High fighter", 1942, false, 1.08f, 1.14f, 0.96f, 1.03f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {4, 3.4f, 1150.0f, 760.0f, false, 2, 27.0f, 650.0f, 840.0f, false, "2x 20mm Hispano + 4x .303"}},
+    {"Tempest Mk V", Nation::Britain, 4, "Fast interceptor", 1944, false, 1.17f, 0.94f, 1.08f, 1.22f, WingPlanform::Angular, PropulsionType::Piston,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 27.0f, 600.0f, 840.0f, false, "4x 20mm Hispano"}},
+    {"Meteor F.3", Nation::Britain, 5, "First jet fighter", 1944, false, 1.42f, 0.93f, 0.98f, 1.22f, WingPlanform::Angular, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 27.0f, 600.0f, 840.0f, true, "4x 20mm Hispano"}, {0,0,1,0,0,0}},
+    {"Vampire FB.5", Nation::Britain, 6, "Early jet fighter", 1946, false, 1.38f, 0.96f, 0.92f, 1.2f, WingPlanform::Short, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 27.0f, 600.0f, 840.0f, true, "4x 20mm Hispano"}, {0,1,0,0,0,0}},
+    {"Hunter F.6", Nation::Britain, 7, "Transonic fighter", 1954, false, 1.62f, 1.0f, 0.98f, 1.45f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 38.0f, 1200.0f, 790.0f, true, "4x 30mm ADEN"}},
+    {"Lightning F.6", Nation::Britain, 8, "Supersonic interceptor", 1965, false, 2.2f, 0.94f, 1.0f, 1.55f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 2, 38.0f, 1100.0f, 790.0f, true, "2x 30mm ADEN + Firestreak/Red Top", 2, 430.0f, 1.7f, 3200.0f, 90.0f}, {0,0,0,0,1,0}},
+    {"Phantom FG.1", Nation::Britain, 9, "Fleet interceptor", 1969, false, 2.2f, 0.86f, 1.1f, 1.7f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 24.0f, 6000.0f, 1030.0f, true, "SUU-23 gun pod + Sky Flash/AIM-9", 6, 450.0f, 1.9f, 4200.0f, 88.0f}, {0,0,0,0,0,1}},
+    {"Tornado F.3", Nation::Britain, 10, "1980s interceptor", 1985, false, 2.35f, 0.9f, 1.08f, 1.75f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 32.0f, 1700.0f, 1025.0f, true, "1x 27mm Mauser + Sky Flash/AIM-9", 6, 470.0f, 2.0f, 4600.0f, 90.0f}},
+    {"Typhoon F.2", Nation::Britain, 11, "2000s delta-canard fighter", 2003, false, 2.6f, 1.08f, 1.08f, 1.9f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 1900.0f, 1035.0f, true, "1x 27mm Mauser + advanced AAMs", 8, 510.0f, 2.6f, 6200.0f, 95.0f}, {0,0,0,0,0,0}},
+    {"F-35B Bolt", Nation::Britain, 12, "2010s stealth strike fighter", 2018, false, 2.5f, 1.02f, 1.12f, 2.0f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 30.0f, 2100.0f, 1030.0f, true, "1x 25mm cannon + internal AAMs", 8, 520.0f, 2.7f, 6800.0f, 100.0f}, {0,0,0,0,0,0}},
+    {"Tempest F.1", Nation::Britain, 13, "2020s sixth-generation concept", 2026, false, 2.85f, 1.12f, 1.15f, 2.1f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 32.0f, 2200.0f, 1040.0f, true, "1x cannon + hypersonic AAMs", 10, 540.0f, 2.9f, 7600.0f, 105.0f}, {0,0,0,1,0,0}},
+    {"Estriple-1", Nation::Britain, 14, "2040s air dominance concept", 2040, true, 3.05f, 1.16f, 1.18f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2400.0f, 1050.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 560.0f, 3.1f, 8800.0f, 115.0f}, {0,0,0,1,0,0}},
+
+    // United States.
+    {"P-40C Warhawk", Nation::UnitedStates, 1, "Tough fighter", 1941, false, 0.96f, 0.92f, 1.12f, 0.9f, WingPlanform::Angular, PropulsionType::Piston,
+        {4, 5.4f, 850.0f, 820.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "2x .50 nose + 2x .30 wing"}},
+    {"P-38F Lightning", Nation::UnitedStates, 2, "Twin-engine fighter", 1942, false, 1.08f, 0.95f, 1.08f, 1.05f, WingPlanform::Angular, PropulsionType::Piston,
+        {4, 7.2f, 800.0f, 820.0f, true, 1, 24.0f, 650.0f, 850.0f, true, "1x 20mm AN-M2 + 4x .50"}, {0,1,0,0,0,0}},
+    {"P-47D Thunderbolt", Nation::UnitedStates, 3, "Heavy interceptor", 1943, false, 1.1f, 0.84f, 1.32f, 1.22f, WingPlanform::Broad, PropulsionType::Piston,
+        {8, 7.2f, 800.0f, 820.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "8x .50 AN/M2"}},
+    {"P-51D Mustang", Nation::UnitedStates, 4, "Escort fighter", 1944, false, 1.16f, 1.03f, 0.98f, 1.05f, WingPlanform::Angular, PropulsionType::Piston,
+        {6, 7.2f, 800.0f, 820.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "6x .50 AN/M2"}},
+    {"P-80C Shooting Star", Nation::UnitedStates, 5, "First jet fighter", 1945, false, 1.45f, 0.94f, 0.98f, 1.0f, WingPlanform::Angular, PropulsionType::Jet,
+        {6, 7.2f, 800.0f, 820.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "6x .50 AN/M2"}},
+    {"F-86F Sabre", Nation::UnitedStates, 6, "Korean War fighter", 1952, false, 1.58f, 1.06f, 0.96f, 1.0f, WingPlanform::Swept, PropulsionType::Jet,
+        {6, 7.2f, 800.0f, 820.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "6x .50 AN/M2"}, {0,0,0,0,1,0}},
+    {"F-100D Super Sabre", Nation::UnitedStates, 7, "Supersonic fighter", 1956, false, 1.85f, 0.93f, 1.02f, 1.3f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 24.0f, 1500.0f, 1000.0f, true, "4x 20mm M39"}, {0,0,0,0,1,0}},
+    {"F-4E Phantom II", Nation::UnitedStates, 8, "Missile interceptor", 1967, false, 2.2f, 0.88f, 1.12f, 1.7f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 24.0f, 6000.0f, 1030.0f, true, "1x 20mm M61 + Sparrow/Sidewinder", 6, 450.0f, 1.9f, 4200.0f, 88.0f}, {0,0,0,0,0,1}},
+    {"F-14A Tomcat", Nation::UnitedStates, 9, "Fleet interceptor", 1974, false, 2.3f, 0.95f, 1.1f, 1.75f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 24.0f, 6000.0f, 1030.0f, true, "1x 20mm M61 + Phoenix/Sparrow/Sidewinder", 6, 480.0f, 1.8f, 5000.0f, 92.0f}, {0,0,0,1,0,0}},
+    {"F-16C Fighting Falcon", Nation::UnitedStates, 10, "1980s multirole fighter", 1984, false, 2.25f, 1.12f, 0.95f, 1.65f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 24.0f, 6000.0f, 1030.0f, true, "1x 20mm M61 + AIM-9L/M", 5, 460.0f, 2.2f, 3800.0f, 86.0f}, {0,0,0,0,1,0}},
+    {"F-15E War Eagle", Nation::UnitedStates, 11, "1990s heavy strike fighter", 1989, false, 2.55f, 0.95f, 1.3f, 1.9f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2000.0f, 1035.0f, true, "1x 20mm M61A1 + advanced AAMs", 8, 505.0f, 2.5f, 6100.0f, 95.0f}, {0,0,0,1,0,0}},
+    {"F-22B Raptor", Nation::UnitedStates, 12, "2000s air dominance stealth", 2005, false, 2.75f, 1.15f, 1.1f, 2.0f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2100.0f, 1040.0f, true, "1x 20mm M61A2 + internal AAMs", 8, 525.0f, 2.8f, 7000.0f, 100.0f}, {0,0,0,1,0,0}},
+    {"F-35A Lightning", Nation::UnitedStates, 13, "2020s multirole stealth", 2024, false, 2.5f, 1.05f, 1.12f, 2.05f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 30.0f, 2200.0f, 1035.0f, true, "1x 25mm cannon + internal AAMs", 10, 535.0f, 2.85f, 7500.0f, 105.0f}, {0,0,0,1,0,0}},
+    {"F-46", Nation::UnitedStates, 14, "2040s air dominance fighter", 2040, true, 3.1f, 1.2f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2400.0f, 1050.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 565.0f, 3.15f, 9000.0f, 115.0f}, {0,0,0,1,0,0}},
+
+    // Soviet Union.
+    {"I-16 Type 24", Nation::SovietUnion, 1, "Light turnfighter", 1939, false, 0.86f, 1.18f, 0.84f, 0.72f, WingPlanform::Short, PropulsionType::Piston,
+        {4, 3.8f, 1800.0f, 780.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x 7.62mm ShKAS"}},
+    {"Yak-1B", Nation::SovietUnion, 2, "Frontline fighter", 1942, false, 0.98f, 1.08f, 0.9f, 0.88f, WingPlanform::Angular, PropulsionType::Piston,
+        {1, 8.5f, 1000.0f, 800.0f, true, 1, 24.0f, 800.0f, 790.0f, true, "1x 20mm ShVAK + 1x 12.7mm UBS"}},
+    {"La-5FN", Nation::SovietUnion, 3, "Low-alt fighter", 1943, false, 1.06f, 1.02f, 1.04f, 1.0f, WingPlanform::Broad, PropulsionType::Piston,
+        {0, 0.0f, 0.0f, 0.0f, false, 2, 24.0f, 800.0f, 790.0f, true, "2x 20mm ShVAK"}},
+    {"La-7", Nation::SovietUnion, 4, "Late-war fighter", 1944, false, 1.1f, 1.05f, 1.0f, 1.05f, WingPlanform::Broad, PropulsionType::Piston,
+        {0, 0.0f, 0.0f, 0.0f, false, 2, 24.0f, 800.0f, 790.0f, true, "2x 20mm ShVAK"}},
+    {"MiG-15", Nation::SovietUnion, 5, "First jet fighter", 1949, false, 1.5f, 1.0f, 0.95f, 1.45f, WingPlanform::Swept, PropulsionType::Jet,
+        {2, 15.0f, 850.0f, 690.0f, true, 1, 55.0f, 400.0f, 690.0f, true, "1x 37mm N-37 + 2x 23mm NR-23"}, {0,0,0,0,1,0}},
+    {"MiG-17F", Nation::SovietUnion, 6, "Transonic fighter", 1952, false, 1.55f, 1.05f, 0.95f, 1.45f, WingPlanform::Swept, PropulsionType::Jet,
+        {2, 15.0f, 850.0f, 690.0f, true, 1, 55.0f, 400.0f, 690.0f, true, "1x 37mm N-37 + 2x 23mm NR-23"}, {0,0,0,0,1,0}},
+    {"MiG-19S", Nation::SovietUnion, 7, "Supersonic fighter", 1955, false, 1.85f, 0.95f, 1.0f, 1.5f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 3, 40.0f, 900.0f, 780.0f, true, "3x 30mm NR-30"}, {0,0,0,0,1,0}},
+    {"MiG-21bis", Nation::SovietUnion, 8, "Delta interceptor", 1972, false, 2.1f, 1.0f, 0.92f, 1.55f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 26.0f, 3000.0f, 850.0f, true, "1x 23mm GSh-23 + R-3/R-13/R-60", 4, 440.0f, 1.8f, 3600.0f, 88.0f}, {0,0,0,0,1,0}},
+    {"MiG-23MLD", Nation::SovietUnion, 9, "Swing-wing interceptor", 1976, false, 2.25f, 0.9f, 1.05f, 1.7f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 26.0f, 3000.0f, 850.0f, true, "1x 23mm GSh-23L + R-24/R-60", 5, 460.0f, 1.9f, 4300.0f, 90.0f}},
+    {"MiG-29 9-12", Nation::SovietUnion, 10, "1980s air-superiority fighter", 1983, false, 2.25f, 1.12f, 1.0f, 1.75f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 1500.0f, 860.0f, true, "1x 30mm GSh-30-1 + R-27/R-73", 6, 470.0f, 2.1f, 4700.0f, 92.0f}, {0,0,0,1,0,0}},
+    {"MiG-31BM Foxhound", Nation::SovietUnion, 11, "1990s high-speed interceptor", 1991, false, 2.9f, 0.82f, 1.35f, 1.9f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 1900.0f, 1045.0f, true, "1x 23mm GSh-6-23 + long-range AAMs", 8, 515.0f, 2.4f, 6500.0f, 100.0f}, {0,0,0,1,0,0}},
+    {"Su-35S Super Flanker", Nation::SovietUnion, 12, "2010s super-maneuverable fighter", 2014, false, 2.6f, 1.18f, 1.15f, 2.0f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2100.0f, 1045.0f, true, "1x 30mm GSh-30-1 + advanced AAMs", 10, 525.0f, 2.75f, 7000.0f, 100.0f}, {0,0,0,1,0,0}},
+    {"Su-57A Felon", Nation::SovietUnion, 13, "2020s stealth fighter", 2025, false, 2.8f, 1.12f, 1.1f, 2.1f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2200.0f, 1050.0f, true, "1x 30mm cannon + internal AAMs", 10, 535.0f, 2.85f, 7500.0f, 105.0f}, {0,0,0,1,0,0}},
+    {"Su-109", Nation::SovietUnion, 14, "2040s super-interceptor", 2040, true, 3.2f, 1.1f, 1.2f, 2.25f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2400.0f, 1055.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 560.0f, 3.0f, 9200.0f, 115.0f}, {0,0,0,1,0,0}},
+
+    // Axis: real aircraft first, then clearly-marked alternate-history designs.
+    {"Bf 109 E-4", Nation::Axis, 1, "Energy fighter", 1939, false, 1.0f, 1.02f, 0.92f, 0.92f, WingPlanform::Angular, PropulsionType::Piston,
+        {2, 4.8f, 1200.0f, 760.0f, true, 2, 24.0f, 540.0f, 600.0f, false, "2x 20mm MG FF + 2x MG 17"}},
+    {"A6M3 Zero", Nation::Axis, 2, "Light turnfighter", 1942, false, 0.96f, 1.23f, 0.76f, 0.9f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {2, 4.8f, 900.0f, 750.0f, true, 2, 22.0f, 500.0f, 600.0f, false, "2x 20mm Type 99 + 2x 7.7mm"}},
+    {"Fw 190 A-8", Nation::Axis, 3, "Heavy interceptor", 1944, false, 1.12f, 0.92f, 1.12f, 1.28f, WingPlanform::Broad, PropulsionType::Piston,
+        {2, 8.5f, 900.0f, 710.0f, true, 4, 28.0f, 750.0f, 720.0f, false, "4x 20mm MG 151 + 2x MG 131"}},
+    {"Me 262 A-1a", Nation::Axis, 4, "First jet fighter", 1944, false, 1.55f, 0.85f, 0.95f, 1.5f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 40.0f, 650.0f, 540.0f, true, "4x 30mm MK 108"}, {0,0,1,0,0,0}},
+    {"Ta 283 Eule", Nation::Axis, 5, "Alt-history jet fighter", 1946, true, 1.58f, 0.95f, 0.92f, 1.42f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 2, 38.0f, 900.0f, 760.0f, true, "[ALT] 2x 30mm MK 213 + 2x MG 151", 0, 0.0f, 0.0f, 0.0f, 0.0f}, {0,0,0,0,1,0}},
+    {"Fw 900A Sturmvogel", Nation::Axis, 6, "Alt-history swept fighter", 1952, true, 1.75f, 0.98f, 0.98f, 1.5f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 40.0f, 1000.0f, 820.0f, true, "[ALT] 4x 30mm MK 213"}, {0,0,1,0,0,0}},
+    {"Fw 900B Nachtjäger", Nation::Axis, 7, "Alt-history all-weather fighter", 1958, true, 1.95f, 0.95f, 1.0f, 1.58f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 2, 40.0f, 1100.0f, 840.0f, true, "[ALT] 2x 30mm MK 213 + early AAMs", 2, 420.0f, 1.5f, 2800.0f, 88.0f}, {0,0,0,1,0,0}},
+    {"Me 462 Drache", Nation::Axis, 8, "Alt-history missile interceptor", 1968, true, 2.15f, 0.92f, 1.05f, 1.65f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 1800.0f, 900.0f, true, "[ALT] 1x 30mm cannon + AAMs", 4, 450.0f, 1.8f, 3900.0f, 90.0f}, {0,1,0,0,0,0}},
+    {"Fw 900D Donner", Nation::Axis, 9, "Alt-history air-superiority fighter", 1978, true, 2.25f, 1.02f, 1.0f, 1.7f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 1800.0f, 950.0f, true, "[ALT] 1x 30mm cannon + radar/IR AAMs", 6, 470.0f, 2.0f, 4500.0f, 92.0f}, {0,0,0,0,1,1}},
+    {"Fw 900X Adler", Nation::Axis, 10, "Alt-history 1980s superfighter", 1986, true, 2.4f, 1.1f, 1.05f, 1.85f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2000.0f, 980.0f, true, "[ALT] 1x 30mm cannon + advanced AAMs", 8, 490.0f, 2.3f, 5200.0f, 95.0f}, {0,0,0,1,1,0}},
+    {"Fw 900E Blitzadler", Nation::Axis, 11, "[ALT] 1990s strike fighter", 1994, true, 2.6f, 1.0f, 1.15f, 1.9f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2000.0f, 1040.0f, true, "[ALT] 1x 27mm cannon + advanced AAMs", 8, 510.0f, 2.5f, 6300.0f, 95.0f}, {0,0,0,1,1,0}},
+    {"Me 562 Nachtfalke", Nation::Axis, 12, "[ALT] 2000s stealth hunter", 2008, true, 2.75f, 1.08f, 1.1f, 2.0f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2150.0f, 1045.0f, true, "[ALT] 1x 30mm cannon + internal AAMs", 8, 525.0f, 2.75f, 7100.0f, 100.0f}, {0,0,0,1,1,0}},
+    {"Fw 1000 Wotan", Nation::Axis, 13, "[ALT] 2020s air dominance fighter", 2026, true, 2.9f, 1.14f, 1.12f, 2.15f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 40.0f, 2300.0f, 1050.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 10, 540.0f, 2.9f, 7800.0f, 110.0f}, {0,0,0,1,1,0}},
+    {"FT1 Flying Tiger", Nation::Axis, 14, "[ALT] 2040s air dominance fighter", 2040, true, 3.15f, 1.22f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2450.0f, 1050.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 565.0f, 3.2f, 9000.0f, 118.0f}, {0,0,0,1,1,0}},
+};
+
+
+constexpr int kAircraftsPerNation = 14;
+
+constexpr int kAircraftSpecCount = static_cast<int>(sizeof(kAircraftSpecs)/sizeof(kAircraftSpecs[0]));
+
+
+struct Basis
+{
+    Vector3 right;
+    Vector3 up;
+    Vector3 forward;
+};
+
+
+struct DamagePart
+{
+    float integrity = 100.0f;
+    bool detached = false;
+};
+
+
+struct DamageState
+{
+    DamagePart fuselage;
+    DamagePart leftWing;
+    DamagePart rightWing;
+    DamagePart tail;
+    DamagePart engine;
+    float fireIntensity = 0.0f;
+    bool fuelLeak = false;
+};
+
+
+struct ControlInput
+{
+    float pitch = 0.0f;
+    float yaw = 0.0f;
+    float roll = 0.0f;
+    float throttle = 0.72f;
+    bool firing = false;
+    bool missileLaunch = false;
+    bool missileLaunchLong = false;
+};
+
+
+struct Aircraft
+{
+    int id = 0;
+    int faction = 0;
+    int specIndex = 0;
+    bool player = false;
+    bool bankCommand = false;
+    bool active = true;
+    bool wreck = false;
+    bool crashed = false;
+    bool scoreCounted = false;
+    bool damagedByPlayer = false;
+    bool criticallyDamagedByPlayer = false;
+    float hitFlashTimer = 0.0f;
+
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    Vector3 angularRates = {0.0f, 0.0f, 0.0f};
+    Quaternion orientation = {0.0f, 0.0f, 0.0f, 1.0f};
+
+    ControlInput controls;
+    float throttle = 0.72f;
+    float fuel = 3600.0f;  // seconds of full-throttle burn: one hour endurance
+    bool grounded = false;
+    int flaresRemaining = 0;
+    float flareCooldown = 0.0f;
+    int aiTargetId = -1;
+    float aiRetargetTimer = 0.0f;
+    const std::vector<Aircraft>* currentTargetList = nullptr;
+    bool remoteControlled = false;
+    uint8_t netId = 0;
+    Vector3 netTargetPosition = {0.0f, 0.0f, 0.0f};
+    float propellerAngle = 0.0f;
+    bool fireLeftGun = false;
+    float machineGunCooldown = 0.0f;
+    float cannonCooldown = 0.0f;
+    float missileCooldown = 0.0f;
+    int missilesShort = 0;
+    int missilesLong = 0;
+    float collisionCooldown = 0.0f;
+    float smokeAccumulator = 0.0f;
+    float vaporAccumulator = 0.0f;
+    float fireEffectAccumulator = 0.0f;
+    float exhaustAccumulator = 0.0f;
+    float aiPhase = 0.0f;
+    float aiSkill = 0.65f;
+    ShellType shellType = ShellType::HE;
+
+    DamageState damage;
+};
+
+
+struct Particle
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    Color color = WHITE;
+    float life = 1.0f;
+    float maxLife = 1.0f;
+    float size = 1.0f;
+    float growth = 0.0f;
+    float drag = 0.0f;
+    float gravity = 0.0f;
+    bool additive = false;
+};
+
+
+struct DebrisPiece
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    Vector3 size = {1.0f, 1.0f, 1.0f};
+    Vector3 axis = {0.0f, 1.0f, 0.0f};
+    Color color = DARKGRAY;
+    float angle = 0.0f;
+    float spin = 0.0f;
+    float life = 8.0f;
+    bool smoking = true;
+};
+
+
+struct EffectSystem
+{
+    std::vector<Particle> particles;
+    std::vector<DebrisPiece> debris;
+
+    void SpawnParticle(Vector3 position, Vector3 velocity, Color color, float life, float size,
+                       float growth, float drag, float gravity, bool additive)
+    {
+        if (particles.size() > 1400) particles.erase(particles.begin());
+        particles.push_back({position, velocity, color, life, life, size, growth, drag, gravity, additive});
+    }
+
+    void SpawnSmoke(Vector3 position, Vector3 velocity, float size, float life, Color color)
+    {
+        SpawnParticle(position, velocity + RandomVector(2.0f), color, life, size, size*0.75f,
+                      0.55f, 0.7f, false);
+    }
+
+    void SpawnFire(Vector3 position, Vector3 velocity, float size, float life)
+    {
+        SpawnParticle(position, velocity + RandomVector(4.0f), ORANGE, life, size, -size*0.35f,
+                      1.0f, 0.0f, true);
+    }
+
+    void SpawnSpark(Vector3 position, Vector3 velocity)
+    {
+        SpawnParticle(position, velocity + RandomVector(18.0f), YELLOW, RandomFloat(0.15f, 0.4f),
+                      RandomFloat(0.18f, 0.36f), -0.1f, 0.2f, -kGravity*0.7f, true);
+    }
+
+    void SpawnDebris(Vector3 position, Vector3 velocity, Vector3 size, Color color, bool smoking)
+    {
+        debris.push_back({
+            position,
+            velocity + RandomVector(9.0f),
+            size,
+            SafeNormalize(RandomVector(1.0f), {0.0f, 1.0f, 0.0f}),
+            color,
+            RandomFloat(0.0f, 360.0f),
+            RandomFloat(-420.0f, 420.0f),
+            RandomFloat(5.0f, 9.0f),
+            smoking
+        });
+    }
+
+    void SpawnExplosion(Vector3 position, Vector3 inheritedVelocity, float intensity)
+    {
+        for (int i = 0; i < static_cast<int>(22.0f*intensity); ++i)
+        {
+            SpawnFire(position + RandomVector(2.0f), inheritedVelocity*0.25f + RandomVector(30.0f*intensity),
+                      RandomFloat(2.0f, 4.5f)*intensity, RandomFloat(0.35f, 0.8f));
+        }
+
+        for (int i = 0; i < static_cast<int>(18.0f*intensity); ++i)
+        {
+            Color smokeColor = {35, 35, 35, kSmokeAlpha};
+            SpawnSmoke(position + RandomVector(3.0f), inheritedVelocity*0.2f + RandomVector(15.0f),
+                       RandomFloat(3.0f, 6.0f)*intensity, RandomFloat(2.0f, 4.8f), smokeColor);
+        }
+
+        for (int i = 0; i < static_cast<int>(28.0f*intensity); ++i)
+        {
+            SpawnSpark(position, RandomVector(65.0f*intensity));
+        }
+
+        for (int i = 0; i < static_cast<int>(6.0f*intensity); ++i)
+        {
+            SpawnDebris(position, inheritedVelocity*0.55f + RandomVector(22.0f),
+                        {RandomFloat(0.3f, 1.5f), RandomFloat(0.08f, 0.3f), RandomFloat(0.4f, 1.8f)},
+                        DARKGRAY, true);
+        }
+    }
+
+    void Update(float dt)
+    {
+        for (Particle& particle : particles)
+        {
+            particle.life -= dt;
+            particle.velocity.y += particle.gravity*dt;
+            particle.velocity = particle.velocity*std::max(0.0f, 1.0f - particle.drag*dt);
+            particle.position += particle.velocity*dt;
+            particle.size = std::max(0.05f, particle.size + particle.growth*dt);
+        }
+
+        particles.erase(std::remove_if(particles.begin(), particles.end(), [](const Particle& particle) {
+            return particle.life <= 0.0f;
+        }), particles.end());
+
+        for (DebrisPiece& piece : debris)
+        {
+            piece.life -= dt;
+            piece.velocity.y -= kGravity*0.75f*dt;
+            piece.velocity = piece.velocity*(1.0f - 0.08f*dt);
+            piece.position += piece.velocity*dt;
+            piece.angle += piece.spin*dt;
+
+            if (piece.smoking && piece.life > 1.0f && GetRandomValue(0, 100) < 20)
+            {
+                Color smokeColor = {30, 30, 30, 65};
+                SpawnSmoke(piece.position, piece.velocity*0.2f, 1.2f, 1.5f, smokeColor);
+            }
+
+            if (piece.position.y < 0.2f)
+            {
+                piece.position.y = 0.2f;
+                piece.velocity.y = std::fabs(piece.velocity.y)*0.25f;
+                piece.velocity.x *= 0.5f;
+                piece.velocity.z *= 0.5f;
+                piece.spin *= 0.45f;
+            }
+        }
+
+        debris.erase(std::remove_if(debris.begin(), debris.end(), [](const DebrisPiece& piece) {
+            return piece.life <= 0.0f;
+        }), debris.end());
+    }
+};
+
+
+struct LanSession;
+
+
+struct Bullet
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 previous = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    float life = 2.0f;
+    int ownerId = -1;
+    int faction = 0;
+    bool active = true;
+    ShellType shellType = ShellType::HE;
+    bool isHeavy = false;
+    float damage = 12.0f;
+    bool tracer = true;
+    bool explosive = false;
+    float explosionRadius = 0.0f;
+    int pierceRemaining = 0;
+    // Network replicas of a remote player's fire: drawn so tracers are visible,
+    // but they never apply damage here - the shooter's machine owns hit detection.
+    bool visualOnly = false;
+};
+
+
+struct Flare
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    float life = 0.0f;
+    int faction = 0;
+    bool active = false;
+};
+
+
+struct Missile
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 previous = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    float maxSpeed = 450.0f;
+    float turnRate = 1.8f;
+    float damage = 90.0f;
+    float life = 10.0f;
+    float smokeAccumulator = 0.0f;
+    int ownerId = -1;
+    int faction = 0;
+    int targetId = -1;
+    // 1.0 for the player: crisp seeker. Lower for the AI: sluggish, easily
+    // out-turned, with a smaller proximity fuse and worse lead prediction.
+    float guidance = 1.0f;
+    // Rolled once at launch. Seekers with vulnerability >= 0.55 reject flares
+    // entirely; the rest can be seduced. Countermeasures therefore sometimes
+    // save the target instead of invalidating every missile.
+    float flareVulnerability = 1.0f;
+    bool longRange = false;
+    bool active = true;
+};
+
+
+struct HitZone
+{
+    int part;
+    Vector3 localCenter;
+    float radius;
+};
+
+
+constexpr HitZone kHitZones[] = {
+    {4, {0.0f, 0.0f, -2.8f}, 1.35f},
+    {0, {0.0f, 0.0f, 0.4f}, 2.0f},
+    {1, {-2.55f, 0.0f, 0.0f}, 2.0f},
+    {2, {2.55f, 0.0f, 0.0f}, 2.0f},
+    {3, {0.0f, 0.35f, 3.45f}, 1.55f}
+};
+
+
+struct AircraftPaint
+{
+    Color main;
+    Color wing;
+    Color underside;
+    Color spinner;
+};
+
+
+struct Tree
+{
+    Vector3 position;
+    float height;
+};
+
+
+struct Cloud
+{
+    Vector3 position;
+    float size;
+};
+
+
+struct GroundPatch
+{
+    Model model = {};
+    Texture2D texture = {};
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    float rotation = 0.0f;
+    Color tint = WHITE;
+};
+
+
+struct HedgeRow
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    float rotation = 0.0f;
+    float length = 1.0f;
+};
+
+
+struct TerrainVisuals
+{
+    Texture2D grassTexture = {};
+    Texture2D soilTexture = {};
+    Texture2D runwayTexture = {};
+    Model grassModel = {};
+    Model runwayModel = {};
+    Model hedgeModel = {};
+    std::vector<GroundPatch> patches;
+    std::vector<HedgeRow> hedgerows;
+    // Ground-detail geometry: several randomised chunk variations full of
+    // grass blades, pebbles and dirt clods as REAL triangles. Tiled around
+    // the camera at short range — granularity no mip chain can blur away,
+    // because it is geometry rather than texture.
+    std::vector<Model> clutterChunks;
+    float clutterChunkSize = 40.0f;
+    bool loaded = false;
+};
+
+
+// ---------------------------------------------------------------------------
+// War Chaos logo: polished pixel art based on the player's reference image -
+// a tracer-blue beam rising from a symmetric explosion. Authored as a 32x48
+// character map so it stays crisp when scaled with point filtering.
+// ---------------------------------------------------------------------------
+constexpr int kLogoWidth = 32;
+
+constexpr int kLogoHeight = 48;
+
+inline const char* kLogoPixelRows[kLogoHeight] = {
+    "................................",
+    "...............bb...............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB..............",
+    "..............BLLB....O.........",
+    "..............BLLBo.............",
+    ".............boLLBb.............",
+    "..........O..bBLLBb.............",
+    ".............bBLLBb.o...........",
+    "............obBLLBb.............",
+    ".............bBLLBb.............",
+    ".............bBLLBb.............",
+    ".............bBLLBb....o........",
+    ".........o...bBLLBb.............",
+    ".............bORROb.............",
+    ".............oORROo.............",
+    "..........o..oORROo..o.....o....",
+    "..........O.oORRRROo.O..........",
+    ".....o..o..oOORRRROOo..o........",
+    "........O.oOORRRRRROOo.O........",
+    "........OoOOORRRRRROOOoO........",
+    ".....o..ooOORRRRRRRROOoo..o.....",
+    ".....O.ooOOORRRRRRRROOOoo.O.....",
+    ".....OooOOORRRRRRRRRROOOooO.....",
+    "...o.ooOOORRRRRRRRRRRROOOoo.o...",
+    "...OooOOORRRRRRRRRRRRRROOOooO...",
+    "...OooOOORRRYYYYYYYYRRROOOooO...",
+    "...oooOOORRRYYYYYYYYRRROOOooo...",
+    "..oooOOORRRRYYYYYYYYRRRROOOooo..",
+    "..oooOOORRRRYYYYYYYYRRRROOOooo..",
+    ".oooOOOORRRYYYYYYYYYYRRROOOOooo.",
+    ".oooOOOORRRYYYYYYYYYYRRROOOOooo.",
+    ".oooOOOORRRYYYYYYYYYYRRROOOOooo.",
+};
+
+
+// ---------------------------------------------------------------------------
+// Procedural background music. A looping minor-key march sequenced entirely in
+// code and streamed as raw PCM so the prototype needs no audio assets.
+// ---------------------------------------------------------------------------
+constexpr float kMusicSampleRate = 22050.0f;
+
+constexpr float kMusicBeatLength = 0.54f;   // ~111 BPM
+
+constexpr int kMusicBarCount = 8;
+
+
+struct MusicNote
+{
+    int bar;
+    float beat;
+    float length;
+    int midi;
+};
+
+
+// A simple heroic minor-key phrase over Am Am F G Am Am E Am.
+constexpr MusicNote kMusicMelody[] = {
+    {0, 0.0f, 1.0f, 69}, {0, 1.0f, 1.0f, 72}, {0, 2.0f, 2.0f, 76},
+    {1, 0.0f, 1.0f, 74}, {1, 1.0f, 1.0f, 72}, {1, 2.0f, 2.0f, 69},
+    {2, 0.0f, 1.0f, 65}, {2, 1.0f, 1.0f, 69}, {2, 2.0f, 2.0f, 72},
+    {3, 0.0f, 1.0f, 67}, {3, 1.0f, 1.0f, 71}, {3, 2.0f, 2.0f, 74},
+    {4, 0.0f, 1.0f, 76}, {4, 1.0f, 1.0f, 72}, {4, 2.0f, 2.0f, 69},
+    {5, 0.0f, 1.0f, 74}, {5, 1.0f, 1.0f, 72}, {5, 2.0f, 2.0f, 69},
+    {6, 0.0f, 1.0f, 64}, {6, 1.0f, 1.0f, 68}, {6, 2.0f, 2.0f, 71},
+    {7, 0.0f, 3.5f, 69},
+};
+
+
+// Chord tones per bar: root (bass), then the triad used for the pad.
+constexpr int kMusicChords[8][4] = {
+    {33, 57, 60, 64},   // Am
+    {33, 57, 60, 64},   // Am
+    {29, 53, 57, 60},   // F
+    {31, 55, 59, 62},   // G
+    {33, 57, 60, 64},   // Am
+    {33, 57, 60, 64},   // Am
+    {28, 52, 56, 59},   // E
+    {33, 57, 60, 64},   // Am
+};
+
+
+constexpr int kEnemyCount = 5;
+
+constexpr int kAllyCount = 2;
+
+
+// ---------------------------------------------------------------------------
+// LAN multiplayer. Star topology over UDP: clients talk only to the host, and
+// the host relays state, hit and event packets so every peer converges on the
+// same battle. Each aircraft is authoritative on the machine that controls it:
+// players own their own fighter, the host owns the AI. Everything here is plain
+// LAN-scale - no encryption, no NAT traversal, no endianness handling.
+// ---------------------------------------------------------------------------
+constexpr int kLanPort = 43134;
+
+constexpr int kMaxLanPlayers = 6;
+
+constexpr int kMaxLanAircraft = 20;
+
+
+enum class LanPacketType : uint8_t
+{
+    Join = 1,
+    Lobby = 2,
+    Start = 3,
+    State = 4,
+    Hit = 5,
+    Quit = 6,
+    FlareBurst = 7,
+    TankState = 8,
+    TankHit = 9,
+    TankFire = 10
+};
+
+
+// The full dynamic state of one tank, broadcast by its owner at ~15 Hz. On a
+// LAN everything goes to the broadcast address so no relay topology is needed.
+struct LanTankStatePacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::TankState);
+    uint8_t netId = 0;
+    int specIndex = 0;
+    int faction = 0;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    float hullYaw = 0.0f;
+    float turretYaw = 0.0f;
+    float speed = 0.0f;
+    float hitpoints = 100.0f;
+    uint8_t wreck = 0;
+    uint8_t activeFlag = 1;
+    int lives = 3;
+    int kills = 0;
+};
+
+
+// A shell-impact report: everyone hears it, only the victim's owner applies
+// the damage — owner-authoritative consistency without a server.
+struct LanTankHitPacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::TankHit);
+    uint8_t victimNetId = 0;
+    uint8_t shooterNetId = 0;
+    float damage = 0.0f;
+    float hx = 0.0f, hy = 0.0f, hz = 0.0f;
+};
+
+
+// Muzzle blast event so remote machines show fire and noise from other tanks.
+struct LanTankFirePacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::TankFire);
+    uint8_t netId = 0;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    float dx = 0.0f, dy = 0.0f, dz = 1.0f;
+};
+
+// One-button tank multiplayer: broadcast-socket autodiscovery and the wire
+// functions for lobby beacons, tank state, fire and hit traffic.
+bool LanOpenBroadcastSocket(LanSession& lan);
+sockaddr_in LanBroadcastAddress();
+void LanSendBroadcast(LanSession& lan, const void* packet, int size);
+void LanSendLobbyBeacon(LanSession& lan);
+void LanBroadcastTankState(LanSession& lan, const LanTankStatePacket& packet);
+void LanBroadcastTankFire(LanSession& lan, const LanTankFirePacket& packet);
+void LanBroadcastTankHit(LanSession& lan, const LanTankHitPacket& packet);
+void LanFlushTankHits(LanSession& lan);
+
+
+struct LanJoinPacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::Join);
+    uint8_t netId = 0;
+    int specIndex = 0;
+};
+
+
+struct LanLobbyEntry
+{
+    uint8_t netId = 0;
+    int specIndex = 0;
+};
+
+
+struct LanLobbyPacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::Lobby);
+    int playerCount = 0;
+    LanLobbyEntry players[kMaxLanPlayers] = {};
+    uint8_t aiEnabled = 1;
+    uint8_t hostNetId = 1;
+    uint8_t ffaMode = 1;
+};
+
+
+struct LanStartPacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::Start);
+    uint8_t aiEnabled = 1;
+    uint8_t yourNetId = 0;
+    uint8_t ffaMode = 1;
+};
+
+
+// The full dynamic state of one aircraft. Players send their own at 20 Hz and
+// the host additionally streams every AI aircraft it owns.
+struct LanStatePacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::State);
+    uint8_t netId = 0;
+    int specIndex = 0;
+    int faction = 0;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 1.0f;
+    float vx = 0.0f, vy = 0.0f, vz = 0.0f;
+    float throttle = 0.0f;
+    float fuel = 0.0f;
+    float hull[5] = {};
+    uint8_t detached = 0;
+    uint8_t wreck = 0;
+    uint8_t activeFlag = 1;
+    uint8_t firing = 0;
+    uint8_t firingCannon = 0;
+    uint8_t grounded = 0;
+    float propellerAngle = 0.0f;
+};
+
+
+struct LanHitPacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::Hit);
+    uint8_t victimNetId = 0;
+    int part = 0;
+    float damage = 0.0f;
+    float hx = 0.0f, hy = 0.0f, hz = 0.0f;
+};
+
+
+struct LanFlarePacket
+{
+    uint8_t type = static_cast<uint8_t>(LanPacketType::FlareBurst);
+    uint8_t netId = 0;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+};
+
+
+
+// ============================= ARMOUR =============================
+// Tank combat. Armour values are historically accurate effective thicknesses
+// in mm (slope already factored where significant), and gun penetration is the
+// mm of flat plate defeated at 500m - both from published references. The
+// armour layout matters: a Panther's glacis is nearly impervious while its
+// side is thin, a Churchill is the reverse of a glass cannon, and hitting the
+// rear of anything is exactly as healthy for it as it was in 1944.
+struct TankArmorSpec
+{
+    float hullFront;
+    float hullSide;
+    float hullRear;
+    float turretFront;
+    float turretSide;
+    float turretRear;
+};
+
+
+struct TankGunSpec
+{
+    float penetration;    // mm of flat armour defeated at 500m
+    float damage;         // hitpoints of damage on a penetrating hit
+    float reloadTime;     // seconds between shots
+    float muzzleVelocity; // m/s
+};
+
+
+struct TankSpec
+{
+    const char* name;
+    Nation nation;
+    int tier;
+    int year;
+    float hitpoints;
+    float maxSpeed;      // forward m/s
+    float reverseSpeed;  // reverse m/s
+    float hullTraverse;  // hull turn rate rad/s
+    float turretTraverse;// turret turn rate rad/s (AI; the player aims freely)
+    TankArmorSpec armor;
+    TankGunSpec gun;
+    float length;        // hull length in metres, for rendering and hit tests
+    float width;
+    int rrw;             // rounds that wreck: penetrating hits a crew survives
+    float weakGlacis;    // lower-glacis armour multiplier — the classic weak strip
+    float weakMantlet;   // lower-mantlet multiplier — shot traps and thin rings
+};
+
+
+constexpr TankSpec kTankSpecs[] = {
+    // Britain.
+    {"Cruiser Mk IV", Nation::Britain, 1, 1940, 95.0f, 13.0f, 4.5f, 1.1f, 2.6f,
+        {30.0f, 20.0f, 20.0f, 30.0f, 20.0f, 20.0f}, {52.0f, 26.0f, 3.4f, 780.0f}, 6.0f, 2.9f, 1, 0.65f, 1.0f},
+    {"Matilda II", Nation::Britain, 2, 1940, 175.0f, 5.8f, 2.4f, 0.8f, 2.0f,
+        {78.0f, 55.0f, 55.0f, 75.0f, 55.0f, 55.0f}, {55.0f, 26.0f, 3.8f, 760.0f}, 6.0f, 2.8f, 2, 0.6f, 1.0f},
+    {"Valentine Mk III", Nation::Britain, 3, 1941, 125.0f, 6.5f, 2.5f, 0.9f, 2.4f,
+        {60.0f, 55.0f, 55.0f, 65.0f, 60.0f, 55.0f}, {52.0f, 26.0f, 3.6f, 780.0f}, 5.9f, 2.8f, 2, 0.65f, 1.0f},
+    {"Churchill Mk VII", Nation::Britain, 4, 1943, 290.0f, 5.5f, 2.2f, 0.85f, 2.2f,
+        {152.0f, 95.0f, 50.0f, 95.0f, 95.0f, 95.0f}, {68.0f, 32.0f, 4.4f, 760.0f}, 7.4f, 3.3f, 3, 0.55f, 1.0f},
+    {"Cromwell Mk IV", Nation::Britain, 5, 1944, 135.0f, 15.0f, 5.5f, 1.2f, 2.8f,
+        {76.0f, 43.0f, 32.0f, 76.0f, 55.0f, 43.0f}, {68.0f, 32.0f, 4.2f, 760.0f}, 6.4f, 2.9f, 2, 0.65f, 1.0f},
+    {"Sherman Firefly", Nation::Britain, 6, 1944, 150.0f, 11.5f, 4.2f, 1.1f, 2.4f,
+        {90.0f, 38.0f, 38.0f, 76.0f, 51.0f, 51.0f}, {130.0f, 46.0f, 5.6f, 880.0f}, 6.5f, 3.0f, 2, 0.7f, 1.0f},
+    {"Comet Mk I", Nation::Britain, 7, 1944, 165.0f, 14.0f, 5.0f, 1.2f, 2.8f,
+        {102.0f, 55.0f, 43.0f, 102.0f, 64.0f, 55.0f}, {110.0f, 40.0f, 4.6f, 800.0f}, 6.6f, 3.0f, 3, 0.7f, 1.0f},
+
+    // United States.
+    {"M3 Stuart", Nation::UnitedStates, 1, 1941, 85.0f, 14.0f, 5.5f, 1.25f, 2.8f,
+        {44.0f, 25.0f, 25.0f, 38.0f, 25.0f, 25.0f}, {45.0f, 22.0f, 3.2f, 790.0f}, 5.0f, 2.5f, 1, 0.65f, 1.0f},
+    {"M24 Chaffee", Nation::UnitedStates, 2, 1944, 95.0f, 15.5f, 6.0f, 1.3f, 2.9f,
+        {38.0f, 25.0f, 19.0f, 38.0f, 25.0f, 19.0f}, {72.0f, 30.0f, 3.6f, 800.0f}, 5.6f, 2.8f, 1, 0.65f, 1.0f},
+    {"M3 Lee", Nation::UnitedStates, 3, 1941, 130.0f, 10.5f, 4.0f, 1.05f, 2.5f,
+        {51.0f, 38.0f, 38.0f, 51.0f, 38.0f, 38.0f}, {60.0f, 30.0f, 4.0f, 700.0f}, 6.0f, 2.7f, 2, 0.65f, 1.0f},
+    {"M4 Sherman", Nation::UnitedStates, 4, 1942, 150.0f, 11.5f, 4.5f, 1.1f, 2.6f,
+        {90.0f, 38.0f, 38.0f, 76.0f, 51.0f, 51.0f}, {62.0f, 30.0f, 4.2f, 750.0f}, 6.2f, 2.9f, 2, 0.7f, 1.0f},
+    {"M4A3E8 Sherman", Nation::UnitedStates, 5, 1944, 160.0f, 12.5f, 4.8f, 1.15f, 2.8f,
+        {110.0f, 38.0f, 38.0f, 89.0f, 51.0f, 51.0f}, {93.0f, 36.0f, 4.4f, 790.0f}, 6.3f, 2.9f, 2, 0.7f, 1.0f},
+    {"M18 Hellcat", Nation::UnitedStates, 6, 1944, 105.0f, 20.0f, 7.0f, 1.5f, 3.2f,
+        {25.0f, 19.0f, 13.0f, 25.0f, 19.0f, 13.0f}, {110.0f, 42.0f, 4.6f, 860.0f}, 6.6f, 2.9f, 1, 0.6f, 1.0f},
+    {"M26 Pershing", Nation::UnitedStates, 7, 1945, 270.0f, 11.0f, 4.2f, 1.0f, 2.5f,
+        {140.0f, 76.0f, 51.0f, 114.0f, 76.0f, 64.0f}, {125.0f, 56.0f, 5.4f, 820.0f}, 6.8f, 3.3f, 3, 0.7f, 1.0f},
+
+    // Soviet Union.
+    {"BT-7", Nation::SovietUnion, 1, 1939, 75.0f, 17.5f, 6.5f, 1.35f, 2.9f,
+        {22.0f, 15.0f, 15.0f, 20.0f, 15.0f, 15.0f}, {50.0f, 24.0f, 3.0f, 760.0f}, 5.7f, 2.6f, 1, 0.55f, 0.7f},
+    {"T-70", Nation::SovietUnion, 2, 1942, 90.0f, 12.0f, 5.0f, 1.2f, 2.7f,
+        {45.0f, 35.0f, 25.0f, 50.0f, 35.0f, 25.0f}, {52.0f, 26.0f, 3.2f, 760.0f}, 4.7f, 2.5f, 1, 0.6f, 0.55f},
+    {"T-34/76", Nation::SovietUnion, 3, 1941, 140.0f, 13.5f, 5.5f, 1.2f, 2.7f,
+        {90.0f, 60.0f, 45.0f, 75.0f, 52.0f, 45.0f}, {70.0f, 32.0f, 4.0f, 680.0f}, 6.1f, 3.0f, 2, 0.8f, 0.75f},
+    {"KV-1", Nation::SovietUnion, 4, 1941, 255.0f, 8.0f, 3.2f, 0.9f, 2.2f,
+        {90.0f, 75.0f, 70.0f, 95.0f, 75.0f, 70.0f}, {70.0f, 32.0f, 4.2f, 680.0f}, 6.8f, 3.3f, 3, 0.85f, 0.6f},
+    {"T-34/85", Nation::SovietUnion, 5, 1944, 155.0f, 13.5f, 5.5f, 1.2f, 2.9f,
+        {90.0f, 60.0f, 45.0f, 90.0f, 75.0f, 52.0f}, {100.0f, 40.0f, 4.8f, 800.0f}, 6.6f, 3.0f, 2, 0.8f, 0.5f},
+    {"KV-2", Nation::SovietUnion, 6, 1941, 265.0f, 7.5f, 3.0f, 0.8f, 1.6f,
+        {75.0f, 75.0f, 70.0f, 75.0f, 75.0f, 70.0f}, {95.0f, 110.0f, 16.0f, 560.0f}, 7.0f, 3.3f, 3, 0.9f, 0.45f},
+    {"IS-2", Nation::SovietUnion, 7, 1944, 330.0f, 9.5f, 3.6f, 0.95f, 2.2f,
+        {160.0f, 90.0f, 60.0f, 115.0f, 90.0f, 60.0f}, {145.0f, 84.0f, 10.5f, 780.0f}, 7.8f, 3.7f, 4, 0.9f, 0.55f},
+
+    // Germany / Axis.
+    {"Panzer I", Nation::Axis, 1, 1939, 60.0f, 10.0f, 4.5f, 1.2f, 2.6f,
+        {13.0f, 13.0f, 8.0f, 13.0f, 13.0f, 8.0f}, {28.0f, 12.0f, 2.2f, 700.0f}, 4.0f, 2.1f, 1, 0.5f, 0.8f},
+    {"Panzer II F", Nation::Axis, 2, 1941, 80.0f, 11.5f, 5.0f, 1.2f, 2.7f,
+        {30.0f, 15.0f, 15.0f, 30.0f, 15.0f, 15.0f}, {38.0f, 16.0f, 2.4f, 760.0f}, 4.8f, 2.3f, 1, 0.6f, 0.7f},
+    {"Panzer III J", Nation::Axis, 3, 1941, 105.0f, 11.0f, 4.5f, 1.1f, 2.6f,
+        {50.0f, 30.0f, 30.0f, 50.0f, 30.0f, 30.0f}, {60.0f, 28.0f, 3.4f, 740.0f}, 5.6f, 2.9f, 2, 0.7f, 0.65f},
+    {"Panzer IV H", Nation::Axis, 4, 1942, 135.0f, 10.5f, 4.2f, 1.05f, 2.5f,
+        {80.0f, 30.0f, 30.0f, 80.0f, 30.0f, 30.0f}, {85.0f, 34.0f, 4.2f, 750.0f}, 6.0f, 3.0f, 2, 0.75f, 0.7f},
+    {"Tiger I", Nation::Axis, 5, 1942, 315.0f, 9.5f, 3.4f, 0.9f, 2.1f,
+        {100.0f, 80.0f, 80.0f, 110.0f, 82.0f, 82.0f}, {105.0f, 58.0f, 5.4f, 770.0f}, 7.1f, 3.6f, 4, 0.75f, 0.75f},
+    {"Panther G", Nation::Axis, 6, 1943, 240.0f, 12.5f, 4.6f, 1.05f, 2.4f,
+        {150.0f, 45.0f, 40.0f, 110.0f, 45.0f, 45.0f}, {130.0f, 52.0f, 5.2f, 935.0f}, 6.9f, 3.3f, 3, 0.55f, 0.5f},
+    {"Tiger II", Nation::Axis, 7, 1944, 380.0f, 8.5f, 3.0f, 0.85f, 1.9f,
+        {185.0f, 80.0f, 80.0f, 180.0f, 80.0f, 80.0f}, {165.0f, 72.0f, 7.2f, 1000.0f}, 8.3f, 4.0f, 4, 0.9f, 0.95f},
+};
+
+constexpr int kTankSpecCount = static_cast<int>(sizeof(kTankSpecs)/sizeof(kTankSpecs[0]));
+
+
+struct Tank
+{
+    uint8_t netId = 0;          // 0 = offline/AI — positive identifies a human owner
+    bool remoteControlled = false;  // state arrives over the wire; don't locally simulate damage
+    bool wreckCounted = false;
+    int lives = 3;
+    int mpKills = 0;
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    float hullYaw = 0.0f;
+    float turretYaw = 0.0f;   // world-frame turret facing
+    float gunElevation = 0.0f;
+    float speed = 0.0f;       // signed: negative is reverse
+    float trackScroll = 0.0f; // odometer for animated track pads
+    float trackScrollL = 0.0f; // left belt odometer — UV scroll driver
+    float trackScrollR = 0.0f; // right belt odometer
+    float prevHullYaw = 0.0f;  // for the per-side steering differential
+    float aimYaw = 0.0f;      // where the player wants the gun — the turret chases it
+    float aimElevation = 0.0f;
+    float mgTimer = 0.0f;     // machine-gun cyclic rate timer
+    int breachMask = 0;       // bit per face already holed: 1 front, 2 side, 4 rear, 8 turret
+    float hitpoints = 100.0f;
+    float reloadTimer = 0.0f;
+    float burning = 0.0f;     // engine/ammo fire intensity, damage over time
+    float trackDamage = 0.0f; // >0: immobilised while the crew repairs
+    bool wreck = false;
+    bool player = false;
+    bool active = true;
+    int id = 0;
+    int faction = 0;
+    int specIndex = 0;
+    int shellType = 0;   // TankShellType
+    int lastHitByPlayer = 0;  // frames since the player hit this tank (assist logic reuse)
+    int criticallyDamagedBy = -1;
+    bool criticalDamage = false;
+    float aiFireTimer = 0.0f;
+    float aiWobble = 0.0f;
+    float smokeAccumulator = 0.0f;
+    float stuckTimer = 0.0f;    // time spent wanting to move but not moving
+    float reverseTimer = 0.0f;  // >0: backing out of whatever wedged us
+    float avoidHold = 0.0f;     // >0: keep steering the committed avoidance side
+    float avoidDir = 1.0f;
+    int flankSide = 0;          // 0: direct pursuit, ±1: swinging around the village
+    float gunDamage = 0.0f;     // 0: gun fine, 1: gun knocked out entirely
+    float spottedTimer = 0.0f;  // >0: visible to the player's faction right now
+    int penHits = 0;            // penetrating hits taken — RRW counts these
+    int acquireTargetId = -1;   // AI: which target it is laying onto
+    float acquireTime = 0.0f;   // AI: how long that target has been tracked
+    float acquireNeed = 1.8f;   // AI: how long tracking takes before the shot
+    int crew = 5;               // crewmen still fighting — below 3 the machine is useless
+    // Thunder-metal upgrades, 0-3 per line. Only the player invests; enemy
+    // machines roll stock — which is exactly why a maxed machine crushes them.
+    unsigned char upArmor = 0;
+    unsigned char upShells = 0;
+    unsigned char upCrew = 0;
+    unsigned char upCamo = 0;
+};
+
+
+struct TankShell
+{
+    uint8_t ownerNetId = 0;
+    int shellType = 0;
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 origin = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    float penetration = 0.0f;
+    float damage = 0.0f;
+    int ownerId = -1;
+    int faction = 0;
+    float life = 6.0f;
+    bool active = true;
+    float debugClosest = 1e9f;
+};
+
+
+
+// --- Shell types ---
+// Every gun carries three natures of shell, selectable in battle:
+//   AP   — the standard armour-piercing shot, balanced.
+//   APCR — a hard-core subcalibre shot: much higher penetration but less
+//          post-penetration damage, and it flies faster and flatter.
+//   HE   — a thin-skinned explosive shell: poor penetration but heavy damage
+//          when it does get in, with a strong chance of starting fires.
+enum class TankShellType
+{
+    AP = 0,
+    APCR = 1,
+    HE = 2
+};
+
+
+
+// Result of one armour-penetration roll, for feedback and hit effects.
+enum class TankPenResult
+{
+    Ricochet,
+    Penetration,
+    TrackHit,
+    AmmoRack
+};
+
+
+// Resolve a shell strike against a tank's historically accurate armour layout.
+// The face is chosen from the impact direction in the hull/turret frame, slope
+// is already baked into the spec values, and obliquity of the actual impact
+// increases effective protection. Weak spots are modelled honestly: lower
+// glacis hits defeat frontal armour more easily, rear penetrations set engine
+// fires, side penetrations can reach the ammunition, and very low side hits
+// break tracks instead of hurting the hull.
+// The armour a shell actually faces at a given impact, shared by live hits and
+// by the player's penetration indicator so the colour it shows is honest.
+struct TankArmorProfile
+{
+    float effectiveArmor = 0.0f;
+    bool turretHit = false;
+    bool sideHit = false;
+    bool rearHit = false;
+    bool frontHit = false;
+    bool trackZone = false;
+};
+
+
+// Post-mortem shot analysis for the kill banner: what face the shell struck,
+// what it faced, and what finished the machine.
+struct TankKillAnalysis
+{
+    float timer = 0.0f;
+    int shellType = 0;
+    float penetration = 0.0f;
+    float armor = 0.0f;
+    int faceBit = 0;
+    const char* cause = "";
+    char targetName[48] = "";
+    Vector3 muzzle = {0.0f, 0.0f, 0.0f};
+    Vector3 impact = {0.0f, 0.0f, 0.0f};
+};
+
+
+// --- Tank battlefield obstacles ---
+// The armour battle is fought in a village: buildings form a loose labyrinth
+// of lanes, low walls give hull-down cover, and tree clusters break up the
+// fields. Buildings block shells fully; walls block low shots.
+struct TankObstacle
+{
+    float x = 0.0f;
+    float z = 0.0f;
+    float w = 0.0f;   // x extent
+    float d = 0.0f;   // z extent
+    float h = 0.0f;   // height
+    int kind = 0;     // 0 house, 1 wall, 2 tree cluster, 3 ruin
+};
+
+
+// Visual identity per model: what makes a Tiger a Tiger and a T-34 a T-34.
+struct TankVisuals
+{
+    float barrelLength;   // as a fraction of hull length
+    float barrelRadius;   // metres — the long 88 and the 122 are fat tubes
+    bool muzzleBrake;
+    bool sideSkirts;      // Schurzen plates
+    bool slopedGlacis;    // T-34/Panther/IS family wedge nose
+    bool bigTurret;       // Tiger/KV/Churchill box turret
+    float turretForward;  // turret offset along the hull, negative is rearwards
+    float camoAmount;     // 0 plain, 1 heavy disruptive blotches
+};
+
+
+// Real-vehicle models: hull/turret OBJ pairs processed offline from the CC-BY
+// scan pack. Each spec maps to the closest available silhouette; missing
+// machines reuse their faction's models, exactly like shared hull production.
+struct TankModelAsset
+{
+    Model hull{};
+    Model turret{};
+    Vector3 pivot{};       // turret ring centre in hull model space
+    float hullWidth = 0.0f;
+    float modelLength = 1.0f;
+    float groundClearance = 0.0f;
+    // Track geometry measured from the hull mesh itself at load time, in model
+    // units: the animated running gear aligns itself to the scan's own tracks
+    // exactly instead of guessing proportions from the spec sheet.
+    float trackCenterX = 0.0f;   // lateral centre of the track run (half-width side)
+    float trackOuterX = 0.0f;    // outer face of the track — pads must cover past this
+    float trackZHalf = 0.0f;     // half-length of the track run
+    float trackYBottom = 0.0f;   // bottom of the track loop (ground contact)
+    float trackYTop = 0.0f;      // top of the track loop
+    bool trackMeasured = false;
+    float padPitch = 0.28f;  // scan-meters of track per tread texture repeat
+    bool loaded = false;
+    bool attempted = false;
+};
+
+
+// Parallel to kTankSpecs — which scan asset each machine wears.
+constexpr const char* kTankModelNames[] = {
+    "cruiser", "cruiser", "cruiser", "cruiser", "cruiser", "cruiser", "cruiser",   // Britain
+    "sherman", "sherman", "sherman", "sherman", "sherman", "sherman", "sherman",   // USA
+    "kv1", "kv1", "kv1", "kv1", "kv1", "kv2", "kv1",                              // USSR
+    "panzer", "panzer", "panzer", "panzer", "tiger", "tiger", "tiger",             // Axis
+};
+
+
+struct LanPeer
+{
+    sockaddr_in address = {};
+    uint8_t netId = 0;
+    int specIndex = 0;
+    double lastHeard = 0.0;
+    bool connected = false;
+};
+
+
+struct LanSession
+{
+    SocketHandle socketFd = kInvalidSocket;
+    bool active = false;
+    bool isHost = false;
+    uint8_t localNetId = 1;
+    int localSpecIndex = 0;
+    bool aiEnabled = true;
+    bool startRequested = false;
+    bool inLobby = true;
+    std::string joinAddress;
+    std::vector<LanPeer> peers;  // host: every client; client: index 0 is the host
+    LanLobbyPacket lastLobby;
+    bool joined = false;
+    bool battleStarted = false;
+    char statusLine[96] = "";
+    char joinBuffer[40] = "";
+    int joinLength = 0;
+    // Into-multiplayer-battle autodiscovery state.
+    bool tankMode = false;        // this session is a tank battle, not aircraft
+    bool ffaMode = true;          // free-for-all vs team battle
+    float discoveryTimer = 0.0f;  // listening window before deciding to host
+    float beaconTimer = 0.0f;     // host lobby-beacon heartbeat
+    float stateTimer = 0.0f;      // tank-state broadcast throttle
+    bool discoveryDone = false;
+    sockaddr_in hostAddress = {};
+    double lastHeard = 0.0;
+};
+
+
+enum class GameScreen
+{
+    Login,
+    NationSelect,
+    TechTree,
+    TankSelect,
+    TankLobby,
+    Debrief,
+    Combat,
+    LanLobby
+};
+
+
+// Developer build: the whole tech tree is flown instantly, no research needed.
+// Flip to false to restore the Thunder Metal progression grind.
+constexpr bool kDevUnlockAll = true;
+

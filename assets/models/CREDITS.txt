@@ -1,0 +1,12 @@
+Tank models used in this project, derived from CC-BY licensed scans.
+Only models matching vehicles in the game were used; all other assets in the
+source pack were excluded. Models were decimated and split into hull/turret
+pairs for gameplay use. Original authors:
+
+KV-2 heavy tank 1940 | Author: Comrade1280 | License: CC Attribution | https://sketchfab.com/3d-models/none-ba8b84d78c0a42038cf2eaa4210ef296
+KV1-E WW2 Tank | Author: Artieee | License: CC Attribution | https://sketchfab.com/3d-models/none-a23d2ed121da474cb01dda6512c2fa9f
+Cruiser, Mk II (A10) British WW2 Tank | Author: jpo1703 | License: CC Attribution | https://sketchfab.com/3d-models/none-86106c1effe945ddbafc6f9c43006b74
+German-panzer tank | Author: WillTheArtist | License: CC Attribution | https://sketchfab.com/3d-models/none-468e585df1b04c859eb6972614a7d8a4
+M4A3E8 Sherman Tank (Raw Scan) | Author: Renafox | License: CC Attribution | https://sketchfab.com/3d-models/none-a3763aefecda48fc9b4084dc2d625f5e
+IS2 Heavy Tank | Author: adrielcz | License: CC Attribution | https://sketchfab.com/3d-models/none-4ecb3d27eb5d491ba76a4c3ceeeb5895
+WW2 German Tiger | Author: gabriel.pronovost09 | License: CC Attribution | https://sketchfab.com/3d-models/none-4e40edbadeba4f2f87d70a70a214a2ac

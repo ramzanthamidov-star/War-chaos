@@ -1,0 +1,663 @@
+// War Chaos Launcher — front door: epic CC0 background music, auto-updater,
+// and the PLAY button that spawns the game client beside itself.
+//
+// The launcher is deliberately free of any game simulation / rendering /
+// physics code — it only downloads, extracts and launches the client.
+// Music and updater are portable; process launch is guarded per platform.
+#include <raylib.h>
+#include <raymath.h>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#if !defined(_WIN32)
+    #include <unistd.h>
+    #include <sys/types.h>
+    #include <sys/wait.h>
+    #include <sys/stat.h>
+    #if defined(__APPLE__)
+        #include <mach-o/dyld.h>
+    #endif
+#endif
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <fstream>
+#include <filesystem>
+#include <system_error>
+#include <thread>
+#include <atomic>
+
+#if defined(_WIN32)
+    #define WIN32_LEAN_AND_MEAN
+    #define NOUSER
+    #define NOGDI
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+    #include <process.h>
+    #include <io.h>
+    #include <fcntl.h>
+#endif
+
+struct Ember
+{
+    float x, y, speed, wobble, size, life, maxLife;
+    unsigned char heat;
+};
+
+struct Mote { float x, y, r, drift, phase; };
+
+// Directory containing the running launcher executable.
+static std::string BinDir()
+{
+#if defined(_WIN32)
+    char path[4096];
+    DWORD n = GetModuleFileNameA(nullptr, path, static_cast<DWORD>(sizeof(path)));
+    if (n == 0 || n == sizeof(path)) return ".";
+    path[n] = '\0';
+    std::string full = path;
+    size_t slash = full.find_last_of("\\/");
+    return slash == std::string::npos ? std::string(".") : full.substr(0, slash);
+#else
+    char path[4096];
+    uint32_t size = static_cast<uint32_t>(sizeof(path));
+    if (_NSGetExecutablePath(path, &size) != 0) return ".";
+    std::string full = path;
+    size_t slash = full.find_last_of('/');
+    return slash == std::string::npos ? std::string(".") : full.substr(0, slash);
+#endif
+}
+
+// Run a shell command, capture stdout.
+static std::string CurlCapture(const std::string& cmd)
+{
+    std::string out;
+#if defined(_WIN32)
+    FILE* f = _popen(cmd.c_str(), "r");
+#else
+    FILE* f = popen(cmd.c_str(), "r");
+#endif
+    if (!f) return out;
+    char buf[1024];
+    while (fgets(buf, sizeof(buf), f)) out += buf;
+#if defined(_WIN32)
+    _pclose(f);
+#else
+    pclose(f);
+#endif
+    return out;
+}
+
+// Quote one shell argument. Windows filenames cannot contain double quotes;
+// POSIX paths are single-quoted with the standard '\'' escape.
+static std::string ShellQuote(const std::string& value)
+{
+#if defined(_WIN32)
+    return "\"" + value + "\"";
+#else
+    std::string quoted = "'";
+    for (char c : value)
+    {
+        if (c == '\'') quoted += "'\\''";
+        else quoted += c;
+    }
+    quoted += "'";
+    return quoted;
+#endif
+}
+
+// Update URLs come back over the network, so keep them to plain HTTPS URL
+// characters before embedding them in shell commands.
+static bool IsSafeHttpUrl(const std::string& url)
+{
+    if (url.rfind("https://", 0) != 0 || url.size() <= 8 || url.size() > 2048) return false;
+    const std::string extra = "-._~:/?#[]@!%&=+,";
+    for (unsigned char c : url)
+    {
+        if (!std::isalnum(c) && extra.find(static_cast<char>(c)) == std::string::npos) return false;
+    }
+    return true;
+}
+
+// Content-Length of a URL via curl HEAD (follows redirects). -1 if unknown.
+static long long ContentLength(const std::string& url)
+{
+    std::string cmd = "curl -sIL " + ShellQuote(url);
+#if defined(_WIN32)
+    cmd += " 2>NUL";
+#else
+    cmd += " 2>/dev/null";
+#endif
+    std::string head = CurlCapture(cmd);
+    long long length = -1;
+    size_t at = 0;
+    while (true)
+    {
+        size_t nl = head.find('\n', at);
+        std::string line = (nl == std::string::npos) ? head.substr(at) : head.substr(at, nl - at);
+        // case-insensitive "content-length:"
+        std::string lower = line;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower.rfind("http/", 0) == 0) length = -1;
+        size_t key = lower.find("content-length:");
+        if (key != std::string::npos)
+        {
+            std::string val = line.substr(key + 15);
+            // trim
+            size_t s = val.find_first_not_of(" \t\r\n");
+            size_t e = val.find_last_not_of(" \t\r\n");
+            if (s != std::string::npos && e != std::string::npos)
+                length = std::strtoll(val.substr(s, e - s + 1).c_str(), nullptr, 10);
+        }
+        if (nl == std::string::npos) break;
+        at = nl + 1;
+    }
+    return length;
+}
+
+// Extract a zip into dest using the system unzip.
+static bool ExtractZip(const std::string& zip, const std::string& dest)
+{
+#if defined(_WIN32)
+    std::string tarCmd = "tar -xf " + ShellQuote(zip) + " -C " + ShellQuote(dest);
+    if (system(tarCmd.c_str()) == 0) return true;
+    auto psQuote = [](const std::string& value)
+    {
+        std::string quoted = "'";
+        for (char c : value)
+        {
+            if (c == '\'') quoted += "''";
+            else quoted += c;
+        }
+        quoted += "'";
+        return quoted;
+    };
+    std::string cmd = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath "
+        + psQuote(zip) + " -DestinationPath " + psQuote(dest) + " -Force\"";
+    return system(cmd.c_str()) == 0;
+#else
+    std::string cmd = "unzip -o -q " + ShellQuote(zip) + " -d " + ShellQuote(dest) + " 2>/dev/null";
+    return system(cmd.c_str()) == 0;
+#endif
+}
+
+static void RemoveFile(const std::string& path)
+{
+#if defined(_WIN32)
+    DeleteFileA(path.c_str());
+#else
+    remove(path.c_str());
+#endif
+}
+
+static bool FileExists(const std::string& path)
+{
+#if defined(_WIN32)
+    return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+#else
+    struct stat st{};
+    return stat(path.c_str(), &st) == 0;
+#endif
+}
+static std::string JsonString(const std::string& json, const std::string& key)
+{
+    std::string search = "\"" + key + "\"";
+    size_t pos = json.find(search);
+    if (pos == std::string::npos) return "";
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return "";
+    pos = json.find('"', pos);          // opening quote of the value
+    if (pos == std::string::npos) return "";
+    size_t end = json.find('"', pos + 1); // closing quote
+    if (end == std::string::npos) return "";
+    return json.substr(pos + 1, end - pos - 1);
+}
+
+int main()
+{
+    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
+    InitWindow(1024, 640, "War Chaos Launcher");
+    SetTargetFPS(60);
+    InitAudioDevice();
+
+    const std::string binDir = BinDir();
+#if defined(_WIN32)
+    const std::string clientKey = "windows";
+    const std::string gameExe = binDir + "/WarChaos.exe";
+#else
+    const std::string clientKey = "mac";
+    const std::string gameExe = binDir + "/ww2_dogfight";
+#endif
+    const std::string musicPath = binDir + "/audio/war-theme.ogg";
+
+    // ---------- background music (CC0 orchestral score) ----------
+    Music music = {};
+    bool musicLoaded = false;
+    float musicVolume = 0.6f;
+    bool musicMuted = false;
+    if (FileExists(musicPath))
+    {
+        music = LoadMusicStream(musicPath.c_str());
+        SetMusicVolume(music, musicVolume);
+        PlayMusicStream(music);
+        musicLoaded = true;
+    }
+
+    // ---------- ember / smoke background (existing visual identity) ----------
+    std::vector<Ember> embers;
+    for (int i = 0; i < 130; ++i)
+    {
+        Ember e;
+        e.x = static_cast<float>(GetRandomValue(0, 1024));
+        e.y = static_cast<float>(GetRandomValue(0, 640));
+        e.speed = static_cast<float>(GetRandomValue(8, 42));
+        e.wobble = static_cast<float>(GetRandomValue(0, 628)) / 100.0f;
+        e.size = static_cast<float>(GetRandomValue(10, 30)) / 10.0f;
+        e.life = e.maxLife = static_cast<float>(GetRandomValue(40, 140)) / 10.0f;
+        e.heat = static_cast<unsigned char>(GetRandomValue(120, 255));
+        embers.push_back(e);
+    }
+    std::vector<Mote> motes;
+    for (int i = 0; i < 22; ++i)
+        motes.push_back({static_cast<float>(GetRandomValue(0, 1024)),
+                         static_cast<float>(GetRandomValue(0, 640)),
+                         static_cast<float>(GetRandomValue(60, 180)),
+                         static_cast<float>(GetRandomValue(2, 9)),
+                         static_cast<float>(GetRandomValue(0, 628)) / 100.0f});
+
+    // ---------- auto-updater state ----------
+    enum class AppState { Checking, Downloading, Extracting, Ready, Failed };
+    AppState state = AppState::Checking;
+    std::string updateStatus = "checking for updates…";
+    float downloadProgress = 0.0f;   // smoothed 0..1
+    float targetProgress = 0.0f;     // instantaneous 0..1
+    float animTime = 0.0f;
+
+    std::string versionJson;
+    std::string clientUrl;
+    std::string versionStr = "1.0.0";
+    std::thread dlThread;
+    std::atomic<bool> dlComplete{false};
+    std::atomic<bool> dlSuccess{false};
+    std::thread extractThread;
+    std::atomic<bool> extractComplete{false};
+    std::atomic<bool> extractSuccess{false};
+    bool extractStarted = false;
+    std::string dlOut = binDir + "/.wc-client-download.zip";
+    long long dlTotal = -1;
+    bool dlStarted = false;
+    bool updateFailed = false;
+    std::string updateError;
+
+    auto beginCheck = [&]()
+    {
+        state = AppState::Checking;
+        updateStatus = "contacting update server…";
+        // Read version.json from the GitHub Pages (github.io) release mirror.
+        std::string versionUrl = "https://ramzanthamidov-star.github.io/War-chaos/version.json";
+        std::string versionCmd = "curl -sL " + ShellQuote(versionUrl);
+#if defined(_WIN32)
+        versionCmd += " 2>NUL";
+#else
+        versionCmd += " 2>/dev/null";
+#endif
+        versionJson = CurlCapture(versionCmd);
+        if (versionJson.empty())
+        {
+            updateFailed = true;
+            updateError = "could not reach version server";
+            state = AppState::Failed;
+            return;
+        }
+        versionStr = JsonString(versionJson, "version");
+        if (versionStr.empty()) versionStr = "1.0.0";
+        clientUrl = JsonString(versionJson, clientKey);
+        // Decide whether we need the client: missing binary, or version changed.
+        bool needClient = !FileExists(gameExe);
+        if (!needClient)
+        {
+            std::string versionFile = binDir + "/.launcher-version";
+            std::string installed;
+            {
+                std::ifstream vf(versionFile);
+                if (vf) std::getline(vf, installed);
+            }
+            if (installed != versionStr) needClient = true;
+        }
+        if (needClient && !IsSafeHttpUrl(clientUrl))
+        {
+            updateFailed = true;
+            updateError = "update server returned an invalid client URL";
+            state = AppState::Failed;
+            return;
+        }
+        if (needClient)
+        {
+            state = AppState::Downloading;
+            updateStatus = "downloading game client…";
+            dlStarted = false;
+            dlComplete = false;
+            dlSuccess = false;
+            extractStarted = false;
+            extractComplete = false;
+            extractSuccess = false;
+            dlTotal = -1;
+            downloadProgress = 0.0f;
+            targetProgress = 0.0f;
+        }
+        else
+        {
+            state = AppState::Ready;
+            updateStatus = "ready";
+        }
+    };
+
+    beginCheck();
+
+    float time = 0.0f;
+    while (!WindowShouldClose())
+    {
+        float dt = std::min(GetFrameTime(), 0.05f);
+        time += dt;
+        animTime += dt;
+        int w = GetScreenWidth(), h = GetScreenHeight();
+
+        // Keep background music pumped regardless of update state.
+        if (musicLoaded) UpdateMusicStream(music);
+
+        // ---------- auto-updater drive ----------
+        // Start the background download once total size is known.
+        if (state == AppState::Downloading && !dlStarted)
+        {
+            dlTotal = ContentLength(clientUrl);
+            dlStarted = true;
+            dlComplete = false;
+            dlSuccess = false;
+            RemoveFile(dlOut);
+            std::string curlCmd = "curl -sL -o " + ShellQuote(dlOut) + " " + ShellQuote(clientUrl);
+            dlThread = std::thread([curlCmd, &dlComplete, &dlSuccess]()
+            {
+                int rc = std::system(curlCmd.c_str());
+                dlSuccess = (rc == 0);
+                dlComplete = true;
+            });
+        }
+
+        // Poll the on-disk download size every frame and smooth it toward the target.
+        if (state == AppState::Downloading && dlStarted)
+        {
+            long long have = 0;
+            if (!dlComplete.load())
+            {
+                std::error_code ec;
+                uintmax_t bytes = std::filesystem::file_size(dlOut, ec);
+                if (!ec) have = static_cast<long long>(bytes);
+            }
+            if (dlTotal > 0)
+            {
+                targetProgress = static_cast<float>(have) / static_cast<float>(dlTotal);
+            }
+            else if (!dlComplete.load())
+            {
+                // No content-length: gentle pulse, never full until the thread finishes.
+                targetProgress = 0.30f + 0.40f * std::fabs(std::sinf(animTime * 2.0f));
+            }
+            if (dlComplete.load() && dlSuccess.load() && FileExists(dlOut)) targetProgress = 1.0f;
+            targetProgress = std::clamp(targetProgress, 0.0f, 1.0f);
+            const float speed = 8.0f;
+            downloadProgress = Lerp(downloadProgress, targetProgress, std::min(dt * speed, 1.0f));
+            downloadProgress = std::clamp(downloadProgress, 0.0f, 1.0f);
+            if (dlComplete.load() && dlSuccess.load() && downloadProgress > 0.995f) downloadProgress = 1.0f;
+            updateStatus = TextFormat("downloading game client... %.0f%%", downloadProgress * 100.0f);
+        }
+
+        // Download thread finished: transition to extraction.
+        if (state == AppState::Downloading && dlComplete.load())
+        {
+            bool downloadFileReady = dlSuccess.load() && FileExists(dlOut);
+            if (!downloadFileReady || downloadProgress >= 1.0f)
+            {
+                if (dlThread.joinable()) dlThread.join();
+                if (downloadFileReady)
+                {
+                    state = AppState::Extracting;
+                    updateStatus = "Extracting files...";
+                }
+                else
+                {
+                    updateFailed = true;
+                    updateError = "download failed";
+                    state = AppState::Failed;
+                }
+            }
+        }
+
+        // Extracting: unzip runs here, then switch to the green PLAY button.
+        if (state == AppState::Extracting && !extractStarted)
+        {
+            extractStarted = true;
+            extractComplete = false;
+            extractSuccess = false;
+            extractThread = std::thread([dlOut, binDir, &extractComplete, &extractSuccess]()
+            {
+                extractSuccess = ExtractZip(dlOut, binDir);
+                extractComplete = true;
+            });
+        }
+        if (state == AppState::Extracting && extractComplete.load())
+        {
+            if (extractThread.joinable()) extractThread.join();
+            if (extractSuccess.load())
+            {
+                std::ofstream vf(binDir + "/.launcher-version");
+                if (vf) vf << versionStr << "\n";
+                RemoveFile(dlOut);
+                state = AppState::Ready;
+                updateStatus = "ready";
+            }
+            else
+            {
+                updateFailed = true;
+                updateError = "extraction failed";
+                state = AppState::Failed;
+            }
+        }
+
+        // ---------- embers ----------
+        for (Ember& e : embers)
+        {
+            e.y -= e.speed * dt;
+            e.x += sinf(time * 1.7f + e.wobble * 6.0f) * 12.0f * dt;
+            e.life -= dt;
+            if (e.y < -10.0f || e.life <= 0.0f)
+            {
+                e.x = static_cast<float>(GetRandomValue(0, w));
+                e.y = static_cast<float>(h) + 8.0f;
+                e.life = e.maxLife;
+                e.heat = static_cast<unsigned char>(GetRandomValue(120, 255));
+            }
+        }
+
+        // ---------- input ----------
+        Vector2 mouse = GetMousePosition();
+        bool launching = false;
+        if (state == AppState::Ready)
+        {
+            Rectangle playBtn = {w * 0.5f - 200.0f, h * 0.62f, 400.0f, 84.0f};
+            bool hover = CheckCollisionPointRec(mouse, playBtn);
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) launching = true;
+            if (IsKeyPressed(KEY_ENTER)) launching = true;
+
+            // Music controls.
+            Rectangle muteBtn = {w * 0.5f - 210.0f, h * 0.78f, 110.0f, 40.0f};
+            if (CheckCollisionPointRec(mouse, muteBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                musicMuted = !musicMuted;
+                if (musicLoaded)
+                {
+                    if (musicMuted) PauseMusicStream(music);
+                    else ResumeMusicStream(music);
+                }
+            }
+            Rectangle volTrack = {w * 0.5f + 90.0f, h * 0.78f + 8.0f, 120.0f, 10.0f};
+            if (CheckCollisionPointRec(mouse, volTrack) && IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+            {
+                float t = (mouse.x - volTrack.x) / volTrack.width;
+                musicVolume = std::clamp(t, 0.0f, 1.0f);
+                if (musicLoaded) SetMusicVolume(music, musicVolume);
+            }
+            if (IsKeyPressed(KEY_M) && musicLoaded)
+            {
+                musicMuted = !musicMuted;
+                if (musicMuted) PauseMusicStream(music);
+                else ResumeMusicStream(music);
+            }
+            if (IsKeyPressed(KEY_UP) && musicLoaded) { musicVolume = std::min(1.0f, musicVolume + 0.1f); SetMusicVolume(music, musicVolume); }
+            if (IsKeyPressed(KEY_DOWN) && musicLoaded) { musicVolume = std::max(0.0f, musicVolume - 0.1f); SetMusicVolume(music, musicVolume); }
+
+            if (launching)
+            {
+#if defined(_WIN32)
+                // Windows: spawn the game detached and non-blocking.
+                char* argv[] = {(char*)gameExe.c_str(), nullptr};
+                _spawnvp(_P_NOWAIT, gameExe.c_str(), argv);
+#else
+                pid_t pid = fork();
+                if (pid == 0)
+                {
+                    chdir(binDir.c_str());
+                    execl(gameExe.c_str(), gameExe.c_str(), static_cast<char*>(nullptr));
+                    _exit(1);
+                }
+#endif
+                if (musicLoaded) UnloadMusicStream(music);
+                CloseAudioDevice();
+                CloseWindow();
+                return 0;
+            }
+        }
+
+        // ---------- draw ----------
+        BeginDrawing();
+        ClearBackground({10, 10, 12, 255});
+        DrawRectangleGradientV(0, 0, w, h, {6, 7, 9, 255}, {26, 16, 10, 255});
+
+        // Smoke motes.
+        for (Mote& m : motes)
+        {
+            float mx = m.x + sinf(time * 0.11f * m.drift + m.phase) * 90.0f;
+            float my = m.y + cosf(time * 0.07f * m.drift + m.phase * 1.7f) * 40.0f;
+            DrawCircle(static_cast<int>(mx), static_cast<int>(my), m.r, {28, 24, 20, 22});
+        }
+
+        // Ember glow horizon.
+        DrawRectangleGradientV(0, static_cast<int>(h * 0.72f), w, static_cast<int>(h * 0.28f),
+                               {0, 0, 0, 0}, {90, 38, 8, 60});
+
+        // Embers.
+        for (const Ember& e : embers)
+        {
+            float lifeT = e.life / e.maxLife;
+            unsigned char a = static_cast<unsigned char>(200 * lifeT);
+            DrawCircle(static_cast<int>(e.x), static_cast<int>(e.y), e.size * 2.6f,
+                       {160, 60, 10, static_cast<unsigned char>(a / 5)});
+            DrawCircle(static_cast<int>(e.x), static_cast<int>(e.y), e.size,
+                       {255, static_cast<unsigned char>(e.heat / 2 + 60), 20, a});
+        }
+
+        // Title.
+        const char* title = "WAR CHAOS";
+        int titleSize = 92;
+        int tw = MeasureText(title, titleSize);
+        float pulse = 1.0f + sinf(time * 1.3f) * 0.012f;
+        DrawText(title, w / 2 - tw / 2 + 4, static_cast<int>(h * 0.16f) + 5, titleSize, {0, 0, 0, 160});
+        DrawText(title, w / 2 - tw / 2, static_cast<int>(h * 0.16f), static_cast<int>(titleSize * pulse), {216, 198, 160, 255});
+        const char* sub = "STEEL  ACROSS  NORMANDY";
+        DrawText(sub, w / 2 - MeasureText(sub, 20) / 2, static_cast<int>(h * 0.16f) + 108, 20,
+                 {150, 120, 88, 220});
+        DrawRectangle(w / 2 - 260, static_cast<int>(h * 0.16f) + 146, 520, 2, {140, 90, 40, 170});
+
+        // Version / update status.
+        DrawText(TextFormat("v%s  %s", versionStr.c_str(), updateStatus.c_str()),
+                 20, h - 30, 13, {110, 100, 88, 200});
+
+        // Update progress overlay (downloading + extracting).
+        if (state == AppState::Downloading || state == AppState::Extracting)
+        {
+            int pbW = 400, pbH = 14;
+            Rectangle pb = {w * 0.5f - pbW * 0.5f, h * 0.5f - 20, static_cast<float>(pbW), static_cast<float>(pbH)};
+            DrawRectangleRec(pb, {30, 30, 32, 255});
+            DrawRectangleLinesEx(pb, 2.0f, {217, 119, 6, 255});
+            float fill = (state == AppState::Extracting) ? 1.0f : downloadProgress;
+            DrawRectangle(pb.x + 2, pb.y + 2, (pb.width - 4) * fill, pbH - 4, {217, 119, 6, 230});
+            DrawText(updateStatus.c_str(), w / 2 - MeasureText(updateStatus.c_str(), 14) / 2,
+                     pb.y + pbH + 8, 14, {217, 119, 6, 255});
+        }
+        else if (state == AppState::Failed)
+        {
+            DrawText(TextFormat("update failed: %s", updateError.c_str()),
+                     w / 2 - MeasureText(TextFormat("update failed: %s", updateError.c_str()), 16) / 2,
+                     h * 0.5f - 8, 16, {217, 80, 40, 255});
+            DrawText("check your connection and restart the launcher", w / 2 - MeasureText("check your connection and restart the launcher", 13) / 2,
+                     h * 0.5f + 24, 13, {180, 140, 120, 230});
+        }
+
+        if (state == AppState::Ready)
+        {
+            // PLAY button.
+            Rectangle playBtn = {w * 0.5f - 200.0f, h * 0.62f, 400.0f, 84.0f};
+            Vector2 mm = GetMousePosition();
+            bool hover = CheckCollisionPointRec(mm, playBtn);
+            Color plate = hover ? Color{58, 48, 34, 255} : Color{34, 30, 26, 255};
+            Color edge = hover ? Color{255, 150, 50, 255} : Color{120, 92, 56, 255};
+            DrawRectangleRec(playBtn, plate);
+            DrawRectangleLinesEx(playBtn, 2.5f, edge);
+            if (hover)
+            {
+                float shimmer = 0.5f + sinf(time * 6.0f) * 0.5f;
+                DrawRectangleLinesEx({playBtn.x - 3, playBtn.y - 3, playBtn.width + 6, playBtn.height + 6}, 1.5f,
+                                     {255, 170, 60, static_cast<unsigned char>(60 + shimmer * 60)});
+            }
+            const char* playText = "P L A Y";
+            int pts = 40;
+            DrawText(playText, static_cast<int>(playBtn.x + playBtn.width / 2 - MeasureText(playText, pts) / 2),
+                     static_cast<int>(playBtn.y + playBtn.height / 2 - pts / 2), pts, {232, 214, 178, 255});
+
+            // Music controls row.
+            Rectangle muteBtn = {w * 0.5f - 210.0f, h * 0.78f, 110.0f, 40.0f};
+            bool mHover = CheckCollisionPointRec(mm, muteBtn);
+            Color mPlate = mHover ? Color{58, 48, 34, 255} : Color{34, 30, 26, 255};
+            Color mEdge = mHover ? Color{255, 150, 50, 255} : Color{120, 92, 56, 255};
+            if (musicLoaded && !musicMuted) { mPlate = {217, 119, 6, 255}; mEdge = {255, 170, 60, 255}; }
+            DrawRectangleRec(muteBtn, mPlate);
+            DrawRectangleLinesEx(muteBtn, 2.0f, mEdge);
+            const char* muteText = (musicLoaded && !musicMuted) ? "MUTE (M)" : "UNMUTE (M)";
+            DrawText(muteText, static_cast<int>(muteBtn.x + muteBtn.width / 2 - MeasureText(muteText, 14) / 2),
+                     static_cast<int>(muteBtn.y + muteBtn.height / 2 - 7), 14, {232, 214, 178, 255});
+
+            Rectangle volTrack = {w * 0.5f + 90.0f, h * 0.78f + 8.0f, 120.0f, 10.0f};
+            DrawRectangleRec(volTrack, {30, 30, 32, 200});
+            DrawRectangleLinesEx(volTrack, 1.0f, {217, 119, 6, 200});
+            float vt = musicVolume;
+            DrawRectangle(volTrack.x + 2, volTrack.y + 2, (volTrack.width - 4) * vt, volTrack.height - 4, {217, 119, 6, 230});
+            DrawText(TextFormat("VOL %d%%", static_cast<int>(musicVolume * 100)),
+                     static_cast<int>(volTrack.x + volTrack.width + 8), static_cast<int>(volTrack.y - 1), 12, {180, 160, 130, 230});
+            DrawText("music:  ↑↓ volume   M mute", w / 2 - MeasureText("music:  ↑↓ volume   M mute", 12) / 2,
+                     h * 0.78f + 48, 12, {110, 100, 88, 200});
+        }
+
+        const char* foot = "War Chaos Launcher  —  click PLAY  or press ENTER";
+        DrawText(foot, w / 2 - MeasureText(foot, 15) / 2, h - 56, 15, {110, 100, 88, 200});
+        EndDrawing();
+    }
+
+    if (dlThread.joinable()) dlThread.join();
+    if (extractThread.joinable()) extractThread.join();
+    if (musicLoaded) UnloadMusicStream(music);
+    CloseAudioDevice();
+    CloseWindow();
+    return 0;
+}

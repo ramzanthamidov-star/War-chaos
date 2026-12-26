@@ -1,0 +1,2213 @@
+#include "../shared/gamedata.h"
+
+
+Basis GetBasis(const Aircraft& aircraft)
+{
+    return {
+        Vector3RotateByQuaternion({1.0f, 0.0f, 0.0f}, aircraft.orientation),
+        Vector3RotateByQuaternion({0.0f, 1.0f, 0.0f}, aircraft.orientation),
+        Vector3RotateByQuaternion({0.0f, 0.0f, -1.0f}, aircraft.orientation)
+    };
+}
+
+
+
+DamagePart* GetDamagePart(DamageState& damage, int part)
+{
+    switch (part)
+    {
+        case 0: return &damage.fuselage;
+        case 1: return &damage.leftWing;
+        case 2: return &damage.rightWing;
+        case 3: return &damage.tail;
+        case 4: return &damage.engine;
+        default: return &damage.fuselage;
+    }
+}
+
+
+
+const DamagePart* GetDamagePart(const DamageState& damage, int part)
+{
+    switch (part)
+    {
+        case 0: return &damage.fuselage;
+        case 1: return &damage.leftWing;
+        case 2: return &damage.rightWing;
+        case 3: return &damage.tail;
+        case 4: return &damage.engine;
+        default: return &damage.fuselage;
+    }
+}
+
+
+
+void CheckCriticalDamage(Aircraft& aircraft)
+{
+    bool eitherWingGone = aircraft.damage.leftWing.detached || aircraft.damage.rightWing.detached;
+    bool tailGone = aircraft.damage.tail.detached;
+    if (aircraft.damage.fuselage.integrity <= 0.0f || eitherWingGone || tailGone)
+    {
+        aircraft.wreck = true;
+    }
+}
+
+
+
+void DetachPart(Aircraft& aircraft, int part, EffectSystem& effects)
+{
+    DamagePart* damagePart = GetDamagePart(aircraft.damage, part);
+    if (damagePart->detached) return;
+
+    damagePart->integrity = 0.0f;
+    damagePart->detached = true;
+
+    Vector3 local = {0.0f, 0.0f, 0.0f};
+    Vector3 size = {1.0f, 0.15f, 1.0f};
+    if (part == 1) local = {-2.5f, 0.0f, 0.0f};
+    if (part == 2) local = {2.5f, 0.0f, 0.0f};
+    if (part == 3)
+    {
+        local = {0.0f, 0.35f, 3.5f};
+        size = {2.4f, 0.8f, 1.1f};
+    }
+    if (part == 4)
+    {
+        local = {0.0f, 0.0f, -3.0f};
+        size = {1.0f, 0.8f, 1.4f};
+    }
+
+    Vector3 world = LocalToWorld(aircraft, local);
+    effects.SpawnDebris(world, aircraft.velocity, size, aircraft.player ? DARKGREEN : DARKGRAY, true);
+    effects.SpawnExplosion(world, aircraft.velocity*0.4f, 0.35f);
+
+    CheckCriticalDamage(aircraft);
+}
+
+
+
+float eraSpeedScaleGround(const AircraftSpec& spec)
+{
+    return std::clamp(spec.speedFactor, 1.0f, 1.8f);
+}
+
+
+
+void UpdateAircraftFlight(Aircraft& aircraft, float dt)
+{
+    if (!aircraft.active) return;
+
+    const AircraftSpec& spec = GetAircraftSpec(aircraft.specIndex);
+    Basis basis = GetBasis(aircraft);
+    float speed = Vector3Length(aircraft.velocity);
+    float forwardSpeed = Vector3DotProduct(aircraft.velocity, basis.forward);
+
+    if (aircraft.wreck)
+    {
+        aircraft.controls.pitch = 0.0f;
+        aircraft.controls.yaw = 0.0f;
+        aircraft.controls.roll = 0.0f;
+        aircraft.controls.throttle = 0.0f;
+        aircraft.controls.firing = false;
+    }
+
+    float throttleBlend = 1.0f - expf(-2.6f*dt);
+    aircraft.throttle += (aircraft.controls.throttle - aircraft.throttle)*throttleBlend;
+    aircraft.throttle = std::clamp(aircraft.throttle, 0.0f, 1.0f);
+
+    // Fuel burns with throttle setting; an empty tank means a dead engine.
+    if (!aircraft.wreck && aircraft.fuel > 0.0f)
+    {
+        aircraft.fuel = std::max(0.0f, aircraft.fuel - dt*(0.2f + 0.8f*aircraft.throttle));
+    }
+
+    if (aircraft.grounded)
+    {
+        // Ground roll: the aircraft trundles along the runway, steers with the
+        // rudder, and rotates into the air once fast enough. Orientation is
+        // rebuilt level every frame so ground handling stays docile.
+        float groundSpeed = Vector3Length(aircraft.velocity);
+        Vector3 flatForward = SafeNormalize({GetBasis(aircraft).forward.x, 0.0f, GetBasis(aircraft).forward.z}, {0.0f, 0.0f, -1.0f});
+        if (groundSpeed < 0.5f) flatForward = SafeNormalize({-sinf(0.0f), 0.0f, -cosf(0.0f)}, {0.0f, 0.0f, -1.0f});
+
+        float steerAuthority = std::clamp(groundSpeed/25.0f, 0.0f, 1.0f);
+        float yawRate = (aircraft.controls.yaw*0.55f + aircraft.controls.roll*0.3f)*steerAuthority;
+        float yawStep = yawRate*dt;
+        if (std::fabs(yawStep) > 0.00001f)
+        {
+            Quaternion groundYaw = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, yawStep);
+            aircraft.orientation = QuaternionNormalize(QuaternionMultiply(groundYaw, aircraft.orientation));
+            aircraft.velocity = Vector3RotateByQuaternion(aircraft.velocity, groundYaw);
+        }
+
+        // Level the aircraft onto its gear, keeping only the heading.
+        Vector3 fwd = GetBasis(aircraft).forward;
+        Vector3 levelForward = SafeNormalize({fwd.x, 0.0f, fwd.z}, {0.0f, 0.0f, -1.0f});
+        float heading = atan2f(-levelForward.x, -levelForward.z);
+        float rotationSpeed = 22.0f*eraSpeedScaleGround(spec);
+        float pitchAngle = 0.0f;
+        if (groundSpeed > rotationSpeed && aircraft.controls.pitch > 0.25f)
+        {
+            pitchAngle = 0.2f*std::clamp((aircraft.controls.pitch - 0.25f)/0.5f, 0.0f, 1.0f);
+        }
+        aircraft.orientation = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, heading);
+        if (pitchAngle > 0.001f)
+        {
+            aircraft.orientation = QuaternionNormalize(QuaternionMultiply(
+                aircraft.orientation, QuaternionFromAxisAngle({1.0f, 0.0f, 0.0f}, pitchAngle)));
+        }
+
+        float engineOut = aircraft.damage.engine.detached || aircraft.damage.engine.integrity <= 0.0f || aircraft.fuel <= 0.0f ? 0.0f : 1.0f;
+        float thrust = 11.5f*spec.speedFactor*spec.speedFactor*aircraft.throttle*engineOut;
+        float rollingDrag = 1.3f + 0.0009f*groundSpeed*groundSpeed;
+        float acceleration = (thrust - rollingDrag)*dt;
+        Vector3 velocityForward = SafeNormalize(aircraft.velocity, levelForward);
+        float signedSpeed = Vector3DotProduct(aircraft.velocity, levelForward);
+        signedSpeed = std::max(0.0f, signedSpeed + acceleration);
+        aircraft.velocity = levelForward*signedSpeed;
+        aircraft.position += aircraft.velocity*dt;
+        aircraft.position.y = 1.15f;
+
+        // Rotation: once past rotation speed with the nose up, lift takes over.
+        if (pitchAngle > 0.06f && signedSpeed > rotationSpeed*1.05f)
+        {
+            aircraft.grounded = false;
+            aircraft.position.y = 1.6f;
+            aircraft.velocity += Vector3{0.0f, 4.5f, 0.0f};
+        }
+        aircraft.angularRates = {0.0f, 0.0f, 0.0f};
+        aircraft.propellerAngle += (5.0f + aircraft.throttle*engineOut*78.0f)*dt;
+        return;
+    }
+
+    float leftWingFactor = std::clamp(aircraft.damage.leftWing.integrity/100.0f, 0.0f, 1.0f);
+    float rightWingFactor = std::clamp(aircraft.damage.rightWing.integrity/100.0f, 0.0f, 1.0f);
+    float tailFactor = std::clamp(aircraft.damage.tail.integrity/100.0f, 0.0f, 1.0f);
+    float engineFactor = std::clamp(aircraft.damage.engine.integrity/100.0f, 0.0f, 1.0f);
+    float wingLiftFactor = std::clamp((leftWingFactor + rightWingFactor)*0.5f, 0.02f, 1.0f);
+
+    if (aircraft.damage.leftWing.detached) leftWingFactor = 0.0f;
+    if (aircraft.damage.rightWing.detached) rightWingFactor = 0.0f;
+    if (aircraft.damage.tail.detached) tailFactor = 0.0f;
+    if (aircraft.damage.engine.detached || aircraft.damage.engine.integrity <= 0.0f) engineFactor = 0.0f;
+
+    float eraSpeedScale = std::clamp(spec.speedFactor, 1.0f, 1.8f);
+    float stallFactor = std::clamp((forwardSpeed - 5.0f)/(22.0f*eraSpeedScale), 0.55f, 1.0f);
+    float controlSpeedFactor = std::clamp(speed/45.0f, 0.42f, 1.15f);
+    float pitchAuthority = controlSpeedFactor*(0.25f + 0.75f*tailFactor);
+    float yawAuthority = controlSpeedFactor*(0.2f + 0.8f*tailFactor);
+    float rollAuthority = controlSpeedFactor*(0.35f + 0.65f*wingLiftFactor);
+
+    float targetPitchRate = aircraft.controls.pitch*0.95f*pitchAuthority*spec.agilityFactor;
+    float targetYawRate = aircraft.controls.yaw*0.58f*yawAuthority*spec.agilityFactor;
+    float targetRollRate = aircraft.controls.roll*2.35f*rollAuthority*spec.agilityFactor;
+
+    float currentBank = -asinf(std::clamp(basis.right.y, -1.0f, 1.0f));
+    if (aircraft.bankCommand)
+    {
+        float desiredBank = aircraft.controls.roll*0.95f;
+        float bankRateCommand = std::clamp((desiredBank - currentBank)*3.0f - aircraft.angularRates.z*0.32f, -2.2f, 2.2f);
+        targetRollRate = bankRateCommand*rollAuthority*spec.agilityFactor;
+    }
+
+    float bankAmount = std::clamp(std::fabs(basis.right.y), 0.0f, 0.9f);
+    targetPitchRate += bankAmount*0.42f*pitchAuthority;
+    if (aircraft.bankCommand) targetPitchRate -= basis.forward.y*0.38f*pitchAuthority;
+    targetPitchRate -= (1.0f - stallFactor)*0.28f;
+
+    // Forgiving low-speed stall recovery: if speed drops to about 100 km/h or less
+    // and the nose is below the horizon, automatically pitch up so the aircraft
+    // doesn't just fall out of the sky and hit the ground.
+    const float kLowSpeedFloor = 27.5f*eraSpeedScale; // ~100 km/h for WW2 fighters, higher for jets
+    if (speed < kLowSpeedFloor && basis.forward.y < 0.0f)
+    {
+        float recover = std::clamp((kLowSpeedFloor - speed)/kLowSpeedFloor, 0.0f, 1.0f);
+        targetPitchRate += recover*1.5f;
+    }
+
+    float wingImbalance = (aircraft.damage.leftWing.integrity - aircraft.damage.rightWing.integrity)/100.0f;
+    targetRollRate += wingImbalance*0.9f;
+
+    // A torn-off wing is a death sentence: the aircraft snaps into a spiral
+    // no amount of opposite stick will save.
+    bool oneWingGone = aircraft.damage.leftWing.detached != aircraft.damage.rightWing.detached;
+    if (oneWingGone)
+    {
+        float deadSide = aircraft.damage.leftWing.detached ? 1.0f : -1.0f;
+        targetRollRate += deadSide*2.6f;
+        targetPitchRate -= 0.35f;
+    }
+
+    if (aircraft.damage.tail.detached)
+    {
+        targetYawRate += sinf(static_cast<float>(GetTime())*4.0f + static_cast<float>(aircraft.id))*0.45f;
+        targetRollRate += wingImbalance*0.55f;
+    }
+
+    if (aircraft.wreck)
+    {
+        targetPitchRate += 0.18f;
+        targetYawRate += 0.5f;
+        targetRollRate += aircraft.player ? -1.0f : 1.25f;
+    }
+
+    float rateBlend = 1.0f - expf(-6.0f*dt);
+    aircraft.angularRates.x += (targetPitchRate - aircraft.angularRates.x)*rateBlend;
+    aircraft.angularRates.y += (targetYawRate - aircraft.angularRates.y)*rateBlend;
+    aircraft.angularRates.z += (targetRollRate - aircraft.angularRates.z)*rateBlend;
+
+    Quaternion localRotation = QuaternionFromEuler(
+        aircraft.angularRates.x*dt,
+        -aircraft.angularRates.y*dt,
+        -aircraft.angularRates.z*dt
+    );
+    aircraft.orientation = QuaternionNormalize(QuaternionMultiply(aircraft.orientation, localRotation));
+
+    basis = GetBasis(aircraft);
+    speed = Vector3Length(aircraft.velocity);
+    Vector3 velocityDirection = SafeNormalize(aircraft.velocity, basis.forward);
+
+    float lowSpeedAssist = std::clamp((31.0f*eraSpeedScale - forwardSpeed)/(13.0f*eraSpeedScale), 0.0f, 1.0f);
+    float assistedThrottle = aircraft.throttle;
+    if (aircraft.bankCommand) assistedThrottle = std::max(assistedThrottle, lowSpeedAssist*0.9f);
+
+    float thrustAcceleration = 11.5f*spec.speedFactor*spec.speedFactor*assistedThrottle*engineFactor;
+    if (aircraft.wreck || aircraft.fuel <= 0.0f) thrustAcceleration = 0.0f;
+
+    float dragCoefficient = 0.00068f + (1.0f - wingLiftFactor)*0.00035f;
+    if (aircraft.damage.tail.detached) dragCoefficient += 0.0001f;
+    if (aircraft.wreck) dragCoefficient += 0.00038f;
+
+    float gravityAcceleration = kGravity*(1.0f - lowSpeedAssist*0.5f);
+    Vector3 acceleration = {0.0f, -gravityAcceleration, 0.0f};
+    acceleration += basis.forward*thrustAcceleration;
+    acceleration -= velocityDirection*(dragCoefficient*speed*speed);
+
+    forwardSpeed = Vector3DotProduct(aircraft.velocity, basis.forward);
+    float upwardFlowComponent = Vector3DotProduct(aircraft.velocity, basis.up);
+    float angleOfAttack = atan2f(-upwardFlowComponent, std::max(8.0f, forwardSpeed));
+    float limitedAngleOfAttack = std::clamp(angleOfAttack, -0.32f, 0.32f);
+    float stallDropoff = 1.0f;
+    float excessAngle = std::fabs(angleOfAttack) - 0.23f;
+    if (excessAngle > 0.0f) stallDropoff = std::clamp(1.0f - excessAngle/0.20f, 0.3f, 1.0f);
+
+    float liftSlope = 0.027f*wingLiftFactor*stallFactor;
+    float trimLiftCoefficient = 0.001f*wingLiftFactor*stallFactor/(spec.speedFactor*spec.speedFactor);
+    if (aircraft.wreck)
+    {
+        liftSlope *= 0.32f;
+        trimLiftCoefficient *= 0.32f;
+    }
+    float positiveForwardSpeed = std::max(0.0f, forwardSpeed);
+    float lift = positiveForwardSpeed*positiveForwardSpeed*
+                 (limitedAngleOfAttack*liftSlope*stallDropoff + trimLiftCoefficient);
+    acceleration += basis.up*lift;
+
+    aircraft.velocity += acceleration*dt;
+
+    float forwardComponent = Vector3DotProduct(aircraft.velocity, basis.forward);
+    float rightComponent = Vector3DotProduct(aircraft.velocity, basis.right);
+    float upComponent = Vector3DotProduct(aircraft.velocity, basis.up);
+
+    float lateralDamping = expf(-(2.4f + speed*0.018f)*dt);
+    float verticalDamping = expf(-(0.25f + speed*0.002f)*dt);
+    rightComponent *= lateralDamping;
+    upComponent *= verticalDamping;
+
+    aircraft.velocity = basis.forward*forwardComponent + basis.right*rightComponent + basis.up*upComponent;
+    aircraft.position += aircraft.velocity*dt;
+    float propellerDrive = aircraft.throttle*engineFactor;
+    float windmilling = std::clamp(speed/240.0f, 0.0f, 0.28f);
+    aircraft.propellerAngle += (5.0f + std::max(propellerDrive, windmilling)*78.0f)*dt;
+}
+
+
+
+void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& effects, bool audible, Sound gunSound)
+{
+    if (!aircraft.active || aircraft.wreck || !aircraft.controls.firing) return;
+
+    const AircraftSpec& spec = GetAircraftSpec(aircraft.specIndex);
+    const ArmamentSpec& armament = spec.armament;
+    Basis basis = GetBasis(aircraft);
+    ShellType shell = aircraft.shellType;
+    bool fired = false;
+    bool firedCannon = false;
+
+    auto gunLocalPosition = [](int index, int count, bool noseMounted, bool cannon)
+    {
+        if (noseMounted)
+        {
+            if (count == 1) return Vector3{0.0f, 0.08f, cannon ? -3.25f : -2.95f};
+            float side = (index%2 == 0) ? -1.0f : 1.0f;
+            float row = static_cast<float>(index/2);
+            return Vector3{side*(0.26f + row*0.18f), 0.12f + row*0.04f, cannon ? -3.05f : -2.8f};
+        }
+
+        float side = (index%2 == 0) ? -1.0f : 1.0f;
+        float pair = static_cast<float>(index/2);
+        float x = side*(1.28f + pair*(cannon ? 0.82f : 0.62f));
+        return Vector3{x, -0.02f, cannon ? -1.18f : -0.82f};
+    };
+
+    auto fireVolley = [&](int count, bool noseMounted, bool cannon, float baseDamage, float rpm, float muzzleSpeed)
+    {
+        if (count <= 0 || rpm <= 0.0f) return;
+        float& cooldown = cannon ? aircraft.cannonCooldown : aircraft.machineGunCooldown;
+        if (cooldown > 0.0f) return;
+        cooldown = 60.0f/rpm;
+        fired = true;
+        firedCannon = firedCannon || cannon;
+
+        for (int gun = 0; gun < count; ++gun)
+        {
+            Vector3 muzzle = LocalToWorld(aircraft, gunLocalPosition(gun, count, noseMounted, cannon));
+            float spread = cannon ? 0.0045f : 0.0035f;
+            Vector3 direction = SafeNormalize(
+                basis.forward + basis.right*RandomFloat(-spread, spread) + basis.up*RandomFloat(-spread*0.7f, spread*0.7f),
+                basis.forward
+            );
+
+            Bullet bullet;
+            bullet.position = muzzle;
+            bullet.previous = muzzle;
+            bullet.velocity = direction*muzzleSpeed + aircraft.velocity;
+            bullet.ownerId = aircraft.id;
+            bullet.faction = aircraft.faction;
+            bullet.shellType = shell;
+            bullet.isHeavy = cannon;
+            bullet.life = cannon ? 2.0f : 1.45f;
+            bullet.damage = baseDamage*(shell == ShellType::AP ? 1.18f : 1.0f);
+            bullet.tracer = cannon || GetRandomValue(0, 2) == 0;
+            bullet.explosive = (shell == ShellType::HE);
+            bullet.explosionRadius = cannon ? kHEExplosionRadius : 0.65f;
+            bullet.pierceRemaining = (shell == ShellType::AP) ? (cannon ? 2 : 1) : 0;
+            bullets.push_back(bullet);
+
+            int flashCount = cannon ? 2 : 1;
+            float flashSize = cannon ? 1.05f : 0.52f;
+            for (int i = 0; i < flashCount; ++i)
+            {
+                effects.SpawnFire(muzzle, aircraft.velocity*0.3f + direction*(cannon ? 15.0f : 11.0f), flashSize, 0.075f);
+            }
+        }
+    };
+
+    // Machine guns hit weakly but fast; cannons are the real punch. The
+    // contrast is deliberate: rifle-calibre guns pepper, cannons cripple.
+    fireVolley(armament.machineGunCount, armament.machineGunsNoseMounted, false,
+               armament.machineGunDamage*0.82f, armament.machineGunRpm, armament.machineGunSpeed);
+    fireVolley(armament.cannonCount, armament.cannonsNoseMounted, true,
+               armament.cannonDamage*1.4f, armament.cannonRpm, armament.cannonSpeed);
+
+    if (fired && audible)
+    {
+        SetSoundPitch(gunSound, firedCannon ? RandomFloat(0.72f, 0.92f) : RandomFloat(0.98f, 1.22f));
+        PlaySound(gunSound);
+    }
+}
+
+
+
+bool TestAircraftHit(const Aircraft& aircraft, Vector3 start, Vector3 end, int& hitPart, float& bestT)
+{
+    bool hit = false;
+    bestT = 2.0f;
+
+    for (const HitZone& zone : kHitZones)
+    {
+        const DamagePart* part = GetDamagePart(aircraft.damage, zone.part);
+        if (part->detached) continue;
+
+        Vector3 center = LocalToWorld(aircraft, zone.localCenter);
+        float t = 0.0f;
+        if (SegmentSphere(start, end, center, zone.radius, t) && t < bestT)
+        {
+            bestT = t;
+            hitPart = zone.part;
+            hit = true;
+        }
+    }
+
+    return hit;
+}
+
+
+
+void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem& effects, float baseDamage)
+{
+    const AircraftSpec& spec = GetAircraftSpec(aircraft.specIndex);
+    DamagePart* damagePart = GetDamagePart(aircraft.damage, part);
+    float amount = baseDamage*RandomFloat(0.8f, 1.2f)/spec.toughnessFactor;
+    damagePart->integrity = std::max(0.0f, damagePart->integrity - amount);
+
+    for (int i = 0; i < 5; ++i) effects.SpawnSpark(hitPosition, aircraft.velocity*0.25f);
+
+    if ((part == 1 || part == 2) && GetRandomValue(0, 100) < 15) aircraft.damage.fuelLeak = true;
+    if (part == 4 && GetRandomValue(0, 100) < 24) aircraft.damage.fireIntensity = std::max(aircraft.damage.fireIntensity, 0.7f);
+    if (part == 0 && GetRandomValue(0, 100) < 10) aircraft.damage.fireIntensity = std::max(aircraft.damage.fireIntensity, 0.45f);
+
+    if (damagePart->integrity <= 0.0f && !damagePart->detached &&
+        (part == 1 || part == 2 || part == 3))
+    {
+        DetachPart(aircraft, part, effects);
+    }
+
+    if (part == 0 && damagePart->integrity <= 0.0f) aircraft.wreck = true;
+    CheckCriticalDamage(aircraft);
+}
+
+
+
+// HE blast: damages everything near the impact point, falloff with distance.
+void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vector<Aircraft>& aircraft, int ownerFaction, EffectSystem& effects)
+{
+    for (Aircraft& target : aircraft)
+    {
+        if (!target.active || target.faction == ownerFaction) continue;
+        float dist = Vector3Distance(target.position, center);
+        if (dist > radius) continue;
+        float factor = 1.0f - dist/radius;
+        float damage = maxDamage*factor*0.55f/GetAircraftSpec(target.specIndex).toughnessFactor;
+        int part = GetRandomValue(0, 4);
+        DamagePart* dp = GetDamagePart(target.damage, part);
+        dp->integrity = std::max(0.0f, dp->integrity - damage);
+        effects.SpawnSpark(center, target.velocity*0.25f);
+        if ((part == 1 || part == 2 || part == 3) && dp->integrity <= 0.0f && !dp->detached)
+        {
+            DetachPart(target, part, effects);
+        }
+        if (part == 0 && dp->integrity <= 0.0f) target.wreck = true;
+        CheckCriticalDamage(target);
+    }
+}
+
+
+
+void UpdateDamageAndFire(Aircraft& aircraft, float dt)
+{
+    aircraft.hitFlashTimer = std::max(0.0f, aircraft.hitFlashTimer - dt);
+    if (!aircraft.active) return;
+
+    if (aircraft.damage.fireIntensity > 0.0f)
+    {
+        aircraft.damage.fireIntensity = std::min(3.0f, aircraft.damage.fireIntensity + dt*(aircraft.damage.fuelLeak ? 0.09f : 0.035f));
+        aircraft.damage.engine.integrity = std::max(0.0f, aircraft.damage.engine.integrity - aircraft.damage.fireIntensity*1.4f*dt);
+        aircraft.damage.fuselage.integrity = std::max(0.0f, aircraft.damage.fuselage.integrity - aircraft.damage.fireIntensity*0.75f*dt);
+
+        if (aircraft.damage.fuselage.integrity <= 0.0f) aircraft.wreck = true;
+    }
+
+    CheckCriticalDamage(aircraft);
+}
+
+
+
+void UpdateAircraftEffects(Aircraft& aircraft, EffectSystem& effects, float dt)
+{
+    if (!aircraft.active) return;
+
+    Basis basis = GetBasis(aircraft);
+    float speed = Vector3Length(aircraft.velocity);
+    float damageSmoke = 0.0f;
+
+    if (aircraft.damage.engine.integrity < 72.0f) damageSmoke += (72.0f - aircraft.damage.engine.integrity)/72.0f;
+    if (aircraft.damage.fuselage.integrity < 60.0f) damageSmoke += 0.35f;
+    if (aircraft.wreck) damageSmoke += 0.8f;
+
+    if (damageSmoke > 0.0f)
+    {
+        aircraft.smokeAccumulator += dt*(7.0f + 18.0f*damageSmoke);
+        while (aircraft.smokeAccumulator >= 1.0f)
+        {
+            aircraft.smokeAccumulator -= 1.0f;
+            Vector3 emitter = LocalToWorld(aircraft, {0.0f, 0.0f, -2.3f});
+            Color smokeColor = aircraft.damage.fireIntensity > 0.1f ? Color{18, 18, 18, 105} : Color{60, 60, 60, 75};
+            effects.SpawnSmoke(emitter, aircraft.velocity*0.45f, RandomFloat(1.0f, 2.1f), RandomFloat(1.8f, 3.4f), smokeColor);
+        }
+    }
+
+    // Damaged wings stream smoke and burn at the wing itself, not the cowling.
+    for (int wingSide = -1; wingSide <= 1; wingSide += 2)
+    {
+        const DamagePart& wing = wingSide < 0 ? aircraft.damage.leftWing : aircraft.damage.rightWing;
+        if (wing.detached || wing.integrity >= 62.0f) continue;
+        float severity = (62.0f - wing.integrity)/62.0f;
+        if (GetRandomValue(0, 100) < static_cast<int>(severity*42.0f))
+        {
+            Vector3 emitter = LocalToWorld(aircraft, {wingSide*RandomFloat(1.4f, 2.6f), 0.05f, RandomFloat(-0.5f, 0.3f)});
+            Color wingSmoke = wing.integrity < 30.0f ? Color{20, 20, 20, 100} : Color{70, 70, 70, 65};
+            effects.SpawnSmoke(emitter, aircraft.velocity*0.45f, RandomFloat(0.7f, 1.4f), RandomFloat(1.1f, 2.4f), wingSmoke);
+        }
+        if (wing.integrity < 30.0f && GetRandomValue(0, 100) < 38)
+        {
+            Vector3 emitter = LocalToWorld(aircraft, {wingSide*RandomFloat(1.3f, 2.3f), 0.06f, RandomFloat(-0.55f, 0.15f)});
+            effects.SpawnFire(emitter, aircraft.velocity*0.35f - basis.forward*4.0f,
+                              RandomFloat(0.5f, 1.2f), RandomFloat(0.18f, 0.42f));
+        }
+    }
+
+    if (aircraft.damage.fireIntensity > 0.0f)
+    {
+        aircraft.fireEffectAccumulator += dt*(16.0f + aircraft.damage.fireIntensity*9.0f);
+        while (aircraft.fireEffectAccumulator >= 1.0f)
+        {
+            aircraft.fireEffectAccumulator -= 1.0f;
+            Vector3 emitter = LocalToWorld(aircraft, {RandomFloat(-0.35f, 0.35f), 0.0f, RandomFloat(-3.0f, -1.2f)});
+            effects.SpawnFire(emitter, aircraft.velocity*0.35f - basis.forward*5.0f,
+                              RandomFloat(0.7f, 1.7f), RandomFloat(0.22f, 0.55f));
+        }
+    }
+
+    if (aircraft.damage.fuelLeak)
+    {
+        aircraft.vaporAccumulator += dt*16.0f;
+        while (aircraft.vaporAccumulator >= 1.0f)
+        {
+            aircraft.vaporAccumulator -= 1.0f;
+            float side = aircraft.damage.leftWing.integrity < aircraft.damage.rightWing.integrity ? -1.0f : 1.0f;
+            Vector3 emitter = LocalToWorld(aircraft, {side*2.4f, 0.0f, 0.2f});
+            Color vaporColor = {210, 220, 225, 42};
+            effects.SpawnSmoke(emitter, aircraft.velocity*0.35f, RandomFloat(0.35f, 0.8f), 1.0f, vaporColor);
+        }
+    }
+
+    const AircraftSpec& effectSpec = GetAircraftSpec(aircraft.specIndex);
+    if (effectSpec.propulsion == PropulsionType::Jet && !aircraft.wreck && aircraft.throttle > 0.45f)
+    {
+        aircraft.exhaustAccumulator += dt*(aircraft.throttle > 0.82f ? 24.0f : 8.0f);
+        while (aircraft.exhaustAccumulator >= 1.0f)
+        {
+            aircraft.exhaustAccumulator -= 1.0f;
+            Vector3 emitter = LocalToWorld(aircraft, {RandomFloat(-0.08f, 0.08f), RandomFloat(-0.08f, 0.08f), 3.7f});
+            effects.SpawnFire(emitter, aircraft.velocity - basis.forward*24.0f,
+                              aircraft.throttle > 0.82f ? RandomFloat(0.45f, 0.85f) : RandomFloat(0.24f, 0.42f),
+                              RandomFloat(0.08f, 0.16f));
+        }
+    }
+
+    float maneuvering = std::fabs(aircraft.angularRates.x) + std::fabs(aircraft.angularRates.z)*0.45f;
+    if (!aircraft.wreck && speed > 52.0f && maneuvering > 0.9f && GetRandomValue(0, 100) < 34)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            Vector3 tip = LocalToWorld(aircraft, {side*4.35f, 0.0f, 0.0f});
+            Color vaporColor = {235, 240, 245, 34};
+            effects.SpawnSmoke(tip, aircraft.velocity*0.15f, 0.5f, 0.8f, vaporColor);
+        }
+    }
+}
+
+
+
+// Critical damage is what actually decides the fight: a torn-off wing or tail,
+// a dead engine, or a serious fire. Used for kill-vs-assist credit.
+bool IsAircraftCriticallyDamaged(const Aircraft& aircraft)
+{
+    // Direct destruction obviously counts, and so does dooming damage: any part
+    // beaten down to the edge of failure, anything torn off, a dead engine or
+    // a serious fire. A missile up the tailpipe is decisive even when the wing
+    // does not literally come off in the explosion.
+    if (aircraft.wreck || aircraft.damage.fuselage.integrity <= 0.0f) return true;
+    if (aircraft.damage.leftWing.detached || aircraft.damage.rightWing.detached || aircraft.damage.tail.detached) return true;
+    if (aircraft.damage.leftWing.integrity <= 20.0f || aircraft.damage.rightWing.integrity <= 20.0f) return true;
+    if (aircraft.damage.tail.integrity <= 20.0f || aircraft.damage.fuselage.integrity <= 20.0f) return true;
+    if (aircraft.damage.engine.detached || aircraft.damage.engine.integrity <= 0.0f) return true;
+    if (aircraft.damage.fireIntensity >= 0.5f) return true;
+    return false;
+}
+
+
+
+void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft, EffectSystem& effects, float dt, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount)
+{
+    for (Bullet& bullet : bullets)
+    {
+        if (!bullet.active) continue;
+
+        bullet.previous = bullet.position;
+        bullet.position += bullet.velocity*dt;
+        bullet.velocity.y -= kGravity*0.18f*dt;
+        bullet.life -= dt;
+
+        if (bullet.life <= 0.0f || bullet.position.y < 0.0f)
+        {
+            bullet.active = false;
+            if (bullet.position.y < 0.0f)
+            {
+                Color dirtColor = {90, 68, 45, 70};
+                effects.SpawnSmoke(bullet.position, {0.0f, 4.0f, 0.0f}, 0.8f, 0.9f, dirtColor);
+            }
+            continue;
+        }
+
+        for (Aircraft& target : aircraft)
+        {
+            if (bullet.visualOnly) break;
+            if (!target.active || target.faction == bullet.faction || target.id == bullet.ownerId) continue;
+
+            int hitPart = 0;
+            float hitT = 0.0f;
+            if (TestAircraftHit(target, bullet.previous, bullet.position, hitPart, hitT))
+            {
+                Vector3 hitPosition = bullet.previous + (bullet.position - bullet.previous)*hitT;
+                bool criticalBefore = IsAircraftCriticallyDamaged(target);
+
+                if (bullet.explosive)
+                {
+                    // HE shell: explosive blast damages the hit part and everything nearby.
+                    effects.SpawnExplosion(hitPosition, {0.0f, 0.0f, 0.0f}, 0.9f);
+                    ApplyDamage(target, hitPart, hitPosition, effects, bullet.damage);
+                    ApplyRadialDamage(hitPosition, bullet.explosionRadius, bullet.damage, aircraft, bullet.faction, effects);
+                    if (gLanSession != nullptr) LanReportHit(*gLanSession, target, hitPart, bullet.damage, hitPosition);
+                    if (bullet.ownerId == 0 && !target.player)
+                    {
+                        hitMarkerTimer = 0.22f;
+                        target.damagedByPlayer = true;
+                        target.hitFlashTimer = 0.5f;
+                        if (!criticalBefore && IsAircraftCriticallyDamaged(target)) target.criticallyDamagedByPlayer = true;
+                        ++playerHitCount;
+                    }
+                    if (target.player) playerHitTimer = 0.28f;
+                    bullet.active = false;
+                    break;
+                }
+
+                ApplyDamage(target, hitPart, hitPosition, effects, bullet.damage);
+                if (gLanSession != nullptr) LanReportHit(*gLanSession, target, hitPart, bullet.damage, hitPosition);
+                if (bullet.ownerId == 0 && !target.player)
+                {
+                    hitMarkerTimer = 0.22f;
+                    target.damagedByPlayer = true;
+                    target.hitFlashTimer = 0.5f;
+                    if (!criticalBefore && IsAircraftCriticallyDamaged(target)) target.criticallyDamagedByPlayer = true;
+                    ++playerHitCount;
+                }
+                if (target.player) playerHitTimer = 0.28f;
+
+                // AP shell: punches through and can keep going to hit another target.
+                if (bullet.pierceRemaining > 0)
+                {
+                    bullet.pierceRemaining--;
+                }
+                else
+                {
+                    bullet.active = false;
+                }
+                break;
+            }
+        }
+    }
+
+    bullets.erase(std::remove_if(bullets.begin(), bullets.end(), [](const Bullet& bullet) {
+        return !bullet.active;
+    }), bullets.end());
+}
+
+
+
+// Long-range missiles fly further and hit harder but cannot turn with a
+// maneuvering target, and they need a radar contact to lock at all.
+float GetLongMissileRange(const AircraftSpec& spec)
+{
+    return spec.armament.missileRange*1.9f;
+}
+
+
+
+int FindMissileTarget(const Aircraft& shooter, const std::vector<Aircraft>& aircraft, bool longRange)
+{
+    const AircraftSpec& spec = GetAircraftSpec(shooter.specIndex);
+    if (spec.armament.missileCount <= 0 || spec.armament.missileRange <= 0.0f) return -1;
+
+    float lockRange = longRange ? GetLongMissileRange(spec) : spec.armament.missileRange;
+    float radarRange = GetRadarRange(spec);
+    if (longRange && radarRange <= 0.0f) return -1;
+
+    Basis basis = GetBasis(shooter);
+    int bestTarget = -1;
+    float bestScore = 0.0f;
+
+    for (const Aircraft& target : aircraft)
+    {
+        if (!target.active || target.wreck || target.faction == shooter.faction || target.id == shooter.id) continue;
+        Vector3 toTarget = target.position - shooter.position;
+        float distance = Vector3Length(toTarget);
+        // Radar missiles are useless point blank: they cannot turn hard enough.
+        float minDistance = longRange ? 380.0f : 80.0f;
+        if (distance < minDistance || distance > lockRange) continue;
+
+        if (longRange)
+        {
+            // No radar contact, no lock: stealth aircraft fade at long range.
+            const AircraftSpec& targetSpec = GetAircraftSpec(target.specIndex);
+            if (distance > GetRadarDetectionRange(radarRange, targetSpec)) continue;
+        }
+
+        Vector3 direction = toTarget/distance;
+        float alignment = Vector3DotProduct(basis.forward, direction);
+        // Radar missiles only need the target in a generous forward cone.
+        if (alignment < (longRange ? 0.35f : 0.76f)) continue;
+
+        // Early short-range missiles are rear-aspect weapons. Tier 8+ weapons
+        // and every radar missile are treated as all-aspect.
+        bool allAspect = longRange || spec.tier >= 8;
+        if (!allAspect)
+        {
+            Basis targetBasis = GetBasis(target);
+            Vector3 targetToShooter = SafeNormalize(shooter.position - target.position);
+            if (Vector3DotProduct(targetBasis.forward, targetToShooter) > -0.2f) continue;
+        }
+
+        // Prefer a well-aligned target, with a smaller bias toward closer targets.
+        float score = alignment*2.0f + (1.0f - distance/lockRange)*0.45f;
+        if (score > bestScore)
+        {
+            bestScore = score;
+            bestTarget = target.id;
+        }
+    }
+
+    return bestTarget;
+}
+
+
+
+const Aircraft* FindAircraftById(const std::vector<Aircraft>& aircraft, int id)
+{
+    for (const Aircraft& target : aircraft)
+    {
+        if (target.id == id) return &target;
+    }
+    return nullptr;
+}
+
+
+
+void TryFireMissile(Aircraft& shooter, const std::vector<Aircraft>& aircraft, std::vector<Missile>& missiles, EffectSystem& effects)
+{
+    if (!shooter.active || shooter.wreck) return;
+    bool wantLong = shooter.controls.missileLaunchLong && shooter.missilesLong > 0;
+    bool wantShort = shooter.controls.missileLaunch && shooter.missilesShort > 0;
+    // Fall back to the other type when the requested one is expended.
+    if (!wantLong && !wantShort)
+    {
+        if (shooter.controls.missileLaunchLong && shooter.missilesShort > 0) wantShort = true;
+        else if (shooter.controls.missileLaunch && shooter.missilesLong > 0) wantLong = true;
+    }
+    if (!wantLong && !wantShort) return;
+    if (shooter.missileCooldown > 0.0f) return;
+
+    const AircraftSpec& spec = GetAircraftSpec(shooter.specIndex);
+    const ArmamentSpec& armament = spec.armament;
+    if (armament.missileCount <= 0) return;
+
+    int activeMissiles = 0;
+    for (const Missile& missile : missiles)
+    {
+        if (missile.active && missile.ownerId == shooter.id) ++activeMissiles;
+    }
+    if (activeMissiles >= (shooter.player ? 2 : 1)) return;
+
+    int targetId = FindMissileTarget(shooter, aircraft, wantLong);
+    if (targetId < 0 && wantLong)
+    {
+        // No radar shot available: fall back to a heat seeker if one was also requested.
+        if (wantShort) { wantLong = false; targetId = FindMissileTarget(shooter, aircraft, false); }
+        if (targetId < 0) return;
+    }
+    if (targetId < 0) return;
+
+    Basis basis = GetBasis(shooter);
+    int totalRemaining = shooter.missilesShort + shooter.missilesLong;
+    float side = (totalRemaining%2 == 0) ? -1.0f : 1.0f;
+    Vector3 launchPosition = shooter.position + basis.forward*4.0f + basis.right*side*1.3f - basis.up*0.4f;
+
+    Missile missile;
+    missile.position = launchPosition;
+    missile.previous = launchPosition;
+    missile.velocity = shooter.velocity + basis.forward*95.0f;
+    missile.maxSpeed = armament.missileSpeed;
+    missile.turnRate = armament.missileTurnRate;
+    missile.damage = armament.missileDamage;
+    missile.ownerId = shooter.id;
+    missile.faction = shooter.faction;
+    missile.targetId = targetId;
+    missile.guidance = shooter.player ? 1.0f : 0.55f;
+    missile.turnRate *= 1.45f;
+    missile.longRange = wantLong;
+    if (wantLong)
+    {
+        // Radar missile: faster and harder hitting, but a much clumsier turn.
+        missile.maxSpeed *= 1.12f;
+        missile.turnRate *= 0.5f;
+        missile.damage *= 1.25f;
+        missile.life = 7.0f + GetLongMissileRange(spec)/std::max(missile.maxSpeed, 1.0f);
+    }
+    else
+    {
+        missile.life = 7.0f + armament.missileRange/std::max(armament.missileSpeed, 1.0f);
+    }
+    missile.flareVulnerability = RandomFloat(0.0f, 1.0f);
+    // Radar-guided weapons home on the radar return, not heat: flares rarely fool them.
+    if (wantLong && missile.flareVulnerability < 0.8f) missile.flareVulnerability += 0.55f;
+    missiles.push_back(missile);
+
+    if (wantLong) --shooter.missilesLong;
+    else --shooter.missilesShort;
+    shooter.missileCooldown = shooter.player ? 0.85f : 14.0f;
+    effects.SpawnFire(launchPosition, basis.forward*30.0f, 0.8f, 0.35f);
+}
+
+
+
+void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSystem& effects, Sound explosionSound,
+                    float& hitMarkerTimer, float& playerHitTimer, Aircraft* directTarget, int hitPart, int& playerHitCount)
+{
+    missile.active = false;
+    effects.SpawnExplosion(missile.position, missile.velocity*0.15f, 1.35f);
+    SetSoundPitch(explosionSound, RandomFloat(0.86f, 1.08f));
+    PlaySound(explosionSound);
+
+    if (directTarget != nullptr)
+    {
+        if (gLanSession != nullptr) LanReportHit(*gLanSession, *directTarget, hitPart, missile.damage, missile.position);
+        ApplyDamage(*directTarget, hitPart, missile.position, effects, missile.damage);
+        if (missile.ownerId == 0 && !directTarget->player)
+        {
+            hitMarkerTimer = 0.28f;
+            directTarget->damagedByPlayer = true;
+            directTarget->hitFlashTimer = 0.5f;
+            if (IsAircraftCriticallyDamaged(*directTarget)) directTarget->criticallyDamagedByPlayer = true;
+            ++playerHitCount;
+        }
+        if (directTarget->player) playerHitTimer = 0.34f;
+    }
+    ApplyRadialDamage(missile.position, 8.0f, missile.damage, aircraft, missile.faction, effects);
+}
+
+
+
+void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects)
+{
+    if (!aircraft.active || aircraft.wreck || aircraft.flaresRemaining <= 0 || aircraft.flareCooldown > 0.0f) return;
+    aircraft.flareCooldown = 1.2f;
+    --aircraft.flaresRemaining;
+    Basis basis = GetBasis(aircraft);
+    for (int i = 0; i < 3; ++i)
+    {
+        Flare flare;
+        flare.position = aircraft.position - basis.forward*3.0f + Vector3{RandomFloat(-0.6f, 0.6f), RandomFloat(-0.8f, -0.2f), RandomFloat(-0.6f, 0.6f)};
+        flare.velocity = aircraft.velocity*0.55f - basis.forward*14.0f + Vector3{RandomFloat(-3.0f, 3.0f), RandomFloat(-2.0f, 0.5f), RandomFloat(-3.0f, 3.0f)};
+        flare.life = RandomFloat(2.4f, 3.3f);
+        flare.faction = aircraft.faction;
+        flare.active = true;
+        flares.push_back(flare);
+    }
+    effects.SpawnFire(aircraft.position - basis.forward*3.2f, aircraft.velocity*0.4f, 0.8f, 0.14f);
+}
+
+
+
+void UpdateFlares(std::vector<Flare>& flares, EffectSystem& effects, float dt)
+{
+    for (Flare& flare : flares)
+    {
+        if (!flare.active) continue;
+        flare.life -= dt;
+        if (flare.life <= 0.0f || flare.position.y < 0.0f)
+        {
+            flare.active = false;
+            continue;
+        }
+        flare.velocity.y -= 6.5f*dt;
+        flare.velocity = flare.velocity*(1.0f - 0.9f*dt);
+        flare.position += flare.velocity*dt;
+        // Intensely bright burning: the whole point is to look hotter than a jet pipe.
+        effects.SpawnFire(flare.position, flare.velocity*0.1f, 0.55f, 0.09f);
+        if (GetRandomValue(0, 100) < 60) effects.SpawnFire(flare.position, flare.velocity*0.05f, 0.3f, 0.12f);
+    }
+}
+
+
+
+void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircraft, std::vector<Flare>& flares, EffectSystem& effects, float dt,
+                    Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount)
+{
+    for (Missile& missile : missiles)
+    {
+        if (!missile.active) continue;
+
+        missile.previous = missile.position;
+        const Aircraft* target = FindAircraftById(aircraft, missile.targetId);
+        float speed = Vector3Length(missile.velocity);
+        Vector3 direction = SafeNormalize(missile.velocity);
+
+        // Flare seduction: a burning flare close to the missile's flight path is
+        // hotter than the target's engine and drags the seeker onto it.
+        const Flare* seducingFlare = nullptr;
+        float targetDistance = (target != nullptr) ? Vector3Distance(target->position, missile.position) : 1e9f;
+        float bestFlareDistance = missile.flareVulnerability < 0.55f ? std::min(95.0f, targetDistance) : 0.0f;
+        for (const Flare& flare : flares)
+        {
+            if (!flare.active) continue;
+            float flareDistance = Vector3Distance(flare.position, missile.position);
+            if (flareDistance < bestFlareDistance)
+            {
+                bestFlareDistance = flareDistance;
+                seducingFlare = &flare;
+            }
+        }
+
+        if (seducingFlare != nullptr)
+        {
+            Vector3 desiredDirection = SafeNormalize(seducingFlare->position - missile.position, direction);
+            float cosine = std::clamp(Vector3DotProduct(direction, desiredDirection), -1.0f, 1.0f);
+            float angle = acosf(cosine);
+            float maxTurn = missile.turnRate*missile.guidance*dt;
+            float steer = angle > 0.0001f ? std::min(1.0f, maxTurn/angle) : 0.0f;
+            direction = SafeNormalize(direction*(1.0f - steer) + desiredDirection*steer, desiredDirection);
+            if (bestFlareDistance < 7.0f)
+            {
+                // The missile wastes itself on the flare.
+                ExplodeMissile(missile, aircraft, effects, explosionSound, hitMarkerTimer, playerHitTimer, nullptr, 0, playerHitCount);
+                continue;
+            }
+        }
+        else if (target != nullptr && target->active && !target->wreck)
+        {
+            // Proportional-navigation-inspired simplified lead pursuit.
+            Vector3 toTarget = target->position - missile.position;
+            float distance = Vector3Length(toTarget);
+            float interceptTime = distance/std::max(speed, 1.0f);
+            Vector3 aimPoint = target->position + target->velocity*interceptTime*0.65f*missile.guidance;
+            Vector3 desiredDirection = SafeNormalize(aimPoint - missile.position, direction);
+            float cosine = std::clamp(Vector3DotProduct(direction, desiredDirection), -1.0f, 1.0f);
+            float angle = acosf(cosine);
+            float maxTurn = missile.turnRate*missile.guidance*dt;
+            float steer = angle > 0.0001f ? std::min(1.0f, maxTurn/angle) : 0.0f;
+            direction = SafeNormalize(direction*(1.0f - steer) + desiredDirection*steer, desiredDirection);
+        }
+
+        speed = std::min(missile.maxSpeed, speed + 210.0f*dt);
+        missile.velocity = direction*speed;
+        missile.position += missile.velocity*dt;
+        missile.life -= dt;
+
+        missile.smokeAccumulator += dt*30.0f;
+        while (missile.smokeAccumulator >= 1.0f)
+        {
+            missile.smokeAccumulator -= 1.0f;
+            Color smokeColor = {225, 225, 218, 54};
+            effects.SpawnSmoke(missile.position - direction*2.0f, missile.velocity*0.12f, 0.45f, 1.25f, smokeColor);
+        }
+        if (GetRandomValue(0, 100) < 35)
+        {
+            effects.SpawnFire(missile.position - direction*1.2f, missile.velocity*0.18f, 0.34f, 0.12f);
+        }
+
+        bool exploded = false;
+        for (Aircraft& targetAircraft : aircraft)
+        {
+            if (!targetAircraft.active || targetAircraft.faction == missile.faction || targetAircraft.id == missile.ownerId) continue;
+
+            int hitPart = 0;
+            float hitT = 0.0f;
+            float proximity = Vector3Distance(targetAircraft.position, missile.position);
+            if (TestAircraftHit(targetAircraft, missile.previous, missile.position, hitPart, hitT))
+            {
+                missile.position = missile.previous + (missile.position - missile.previous)*hitT;
+                ExplodeMissile(missile, aircraft, effects, explosionSound, hitMarkerTimer, playerHitTimer, &targetAircraft, hitPart, playerHitCount);
+                exploded = true;
+                break;
+            }
+            if (proximity < (missile.guidance > 0.9f ? 10.0f : 6.5f))
+            {
+                ExplodeMissile(missile, aircraft, effects, explosionSound, hitMarkerTimer, playerHitTimer, &targetAircraft, 0, playerHitCount);
+                exploded = true;
+                break;
+            }
+        }
+        if (exploded) continue;
+
+        if (missile.position.y < 0.0f || missile.life <= 0.0f)
+        {
+            if (missile.position.y < 0.0f)
+            {
+                ExplodeMissile(missile, aircraft, effects, explosionSound, hitMarkerTimer, playerHitTimer, nullptr, 0, playerHitCount);
+            }
+            else
+            {
+                missile.active = false;
+            }
+        }
+    }
+
+    missiles.erase(std::remove_if(missiles.begin(), missiles.end(), [](const Missile& missile) {
+        return !missile.active;
+    }), missiles.end());
+}
+
+
+
+void HandleAircraftCollisions(std::vector<Aircraft>& aircraft, EffectSystem& effects, Sound explosionSound, float dt)
+{
+    struct CollisionZone
+    {
+        int part;
+        Vector3 localCenter;
+        float radius;
+    };
+
+    // Multiple smaller spheres approximate the aircraft much better than one large
+    // bounding sphere: wingtips can clip another aircraft while distant empty space
+    // around the fuselage does not count as a collision.
+    constexpr CollisionZone zones[] = {
+        {4, {0.0f, 0.0f, -2.85f}, 0.95f},
+        {0, {0.0f, 0.0f, -0.1f}, 1.25f},
+        {1, {-1.55f, 0.0f, -0.05f}, 1.05f},
+        {1, {-3.35f, 0.0f, 0.0f}, 1.0f},
+        {2, {1.55f, 0.0f, -0.05f}, 1.05f},
+        {2, {3.35f, 0.0f, 0.0f}, 1.0f},
+        {3, {0.0f, 0.3f, 3.25f}, 0.95f}
+    };
+
+    struct ContactCandidate
+    {
+        bool found = false;
+        float time = 1.0f;
+        float endOverlap = 0.0f;
+        int partA = 0;
+        int partB = 0;
+        Vector3 startA = {0.0f, 0.0f, 0.0f};
+        Vector3 endA = {0.0f, 0.0f, 0.0f};
+        Vector3 startB = {0.0f, 0.0f, 0.0f};
+        Vector3 endB = {0.0f, 0.0f, 0.0f};
+    };
+
+    dt = std::max(dt, 0.0001f);
+
+    for (size_t first = 0; first < aircraft.size(); ++first)
+    {
+        Aircraft& a = aircraft[first];
+        if (!a.active) continue;
+
+        for (size_t second = first + 1; second < aircraft.size(); ++second)
+        {
+            Aircraft& b = aircraft[second];
+            if (!b.active) continue;
+
+            Vector3 relativeVelocity = a.velocity - b.velocity;
+            float relativeSpeed = Vector3Length(relativeVelocity);
+            float broadphaseDistance = 8.5f + relativeSpeed*dt;
+            if (Vector3Distance(a.position, b.position) > broadphaseDistance) continue;
+
+            ContactCandidate swept;
+            ContactCandidate overlapping;
+
+            for (const CollisionZone& zoneA : zones)
+            {
+                if (GetDamagePart(a.damage, zoneA.part)->detached) continue;
+                Vector3 endA = LocalToWorld(a, zoneA.localCenter);
+                Vector3 startA = endA - a.velocity*dt;
+
+                for (const CollisionZone& zoneB : zones)
+                {
+                    if (GetDamagePart(b.damage, zoneB.part)->detached) continue;
+                    Vector3 endB = LocalToWorld(b, zoneB.localCenter);
+                    Vector3 startB = endB - b.velocity*dt;
+                    float radiusSum = zoneA.radius + zoneB.radius;
+
+                    Vector3 endDelta = endA - endB;
+                    float endDistance = Vector3Length(endDelta);
+                    float endOverlap = radiusSum - endDistance;
+                    if (endOverlap > overlapping.endOverlap)
+                    {
+                        overlapping.found = true;
+                        overlapping.time = 1.0f;
+                        overlapping.endOverlap = endOverlap;
+                        overlapping.partA = zoneA.part;
+                        overlapping.partB = zoneB.part;
+                        overlapping.startA = startA;
+                        overlapping.endA = endA;
+                        overlapping.startB = startB;
+                        overlapping.endB = endB;
+                    }
+
+                    // Sweep the smaller relative segment over this frame. This prevents
+                    // a 200 m/s head-on pass from jumping straight through the other
+                    // aircraft between two rendered frames.
+                    Vector3 relativeStart = startA - startB;
+                    Vector3 relativeEnd = endA - endB;
+                    float hitTime = 0.0f;
+                    if (SegmentSphere(relativeStart, relativeEnd, {0.0f, 0.0f, 0.0f}, radiusSum, hitTime) &&
+                        hitTime < swept.time)
+                    {
+                        swept.found = true;
+                        swept.time = hitTime;
+                        swept.endOverlap = endOverlap;
+                        swept.partA = zoneA.part;
+                        swept.partB = zoneB.part;
+                        swept.startA = startA;
+                        swept.endA = endA;
+                        swept.startB = startB;
+                        swept.endB = endB;
+                    }
+                }
+            }
+
+            ContactCandidate contact = swept.found ? swept : overlapping;
+            if (!contact.found) continue;
+
+            Vector3 contactA = contact.startA + (contact.endA - contact.startA)*contact.time;
+            Vector3 contactB = contact.startB + (contact.endB - contact.startB)*contact.time;
+            Vector3 separationNormal = SafeNormalize(contact.endB - contact.endA, {0.0f, 0.0f, -1.0f});
+
+            // Resolve current penetration, but do not teleport aircraft backwards after
+            // a swept pass-through whose end positions are already separated.
+            if (contact.endOverlap > 0.0f)
+            {
+                float separation = contact.endOverlap*0.54f;
+                a.position -= separationNormal*separation;
+                b.position += separationNormal*separation;
+            }
+
+            if (a.collisionCooldown > 0.0f || b.collisionCooldown > 0.0f) continue;
+
+            Vector3 impactNormal = SafeNormalize(contactB - contactA, separationNormal);
+            float normalClosingSpeed = Vector3DotProduct(relativeVelocity, impactNormal);
+            if (normalClosingSpeed < 0.0f)
+            {
+                impactNormal = impactNormal*(-1.0f);
+                normalClosingSpeed = -normalClosingSpeed;
+            }
+
+            Vector3 tangentialVelocity = relativeVelocity - impactNormal*normalClosingSpeed;
+            float tangentialSpeed = Vector3Length(tangentialVelocity);
+            float impactSpeed = normalClosingSpeed + tangentialSpeed*0.35f;
+            if (impactSpeed < 4.0f) continue;
+
+            Vector3 impactPoint = contactA + (contactB - contactA)*0.5f;
+            float impactSeverity = std::clamp(impactSpeed/95.0f, 0.15f, 1.55f);
+            float impactDamage = impactSpeed*(impactSpeed > 80.0f ? 0.75f : (impactSpeed > 35.0f ? 0.45f : 0.28f));
+
+            ApplyDamage(a, contact.partA, impactPoint, effects, impactDamage);
+            ApplyDamage(b, contact.partB, impactPoint, effects, impactDamage);
+
+            // High-energy impacts transmit structural loads beyond the first contact
+            // surface. Nose/fuselage impacts transfer more energy than a wingtip scrape.
+            bool structuralImpact = contact.partA == 0 || contact.partA == 4 ||
+                                    contact.partB == 0 || contact.partB == 4;
+            float transmittedDamage = impactDamage*(structuralImpact ? 0.32f : 0.14f);
+            if (impactSpeed > 30.0f)
+            {
+                ApplyDamage(a, 0, impactPoint, effects, transmittedDamage);
+                ApplyDamage(b, 0, impactPoint, effects, transmittedDamage);
+            }
+
+            for (int i = 0; i < 10; ++i) effects.SpawnSpark(impactPoint, (a.velocity + b.velocity)*0.25f);
+            effects.SpawnDebris(impactPoint, (a.velocity + b.velocity)*0.35f,
+                                {0.35f, 0.08f, 0.7f}, DARKGRAY, impactSpeed > 35.0f);
+            if (impactSpeed > 55.0f)
+            {
+                effects.SpawnExplosion(impactPoint, (a.velocity + b.velocity)*0.25f, 0.45f + impactSeverity*0.35f);
+                SetSoundPitch(explosionSound, RandomFloat(0.72f, 0.94f));
+                PlaySound(explosionSound);
+            }
+
+            // Exchange only part of the closing momentum. This is still arcade physics,
+            // but it produces visible energy loss, deflection, and post-impact tumbling
+            // instead of the aircraft passing through one another.
+            float impulse = normalClosingSpeed*0.5f;
+            a.velocity -= impactNormal*impulse;
+            b.velocity += impactNormal*impulse;
+            a.velocity += RandomVector(impactSpeed*0.018f);
+            b.velocity += RandomVector(impactSpeed*0.018f);
+
+            float spinImpulse = impactSpeed*0.012f;
+            a.angularRates.x += RandomFloat(-spinImpulse, spinImpulse);
+            a.angularRates.y += RandomFloat(-spinImpulse, spinImpulse);
+            a.angularRates.z += RandomFloat(-spinImpulse, spinImpulse);
+            b.angularRates.x += RandomFloat(-spinImpulse, spinImpulse);
+            b.angularRates.y += RandomFloat(-spinImpulse, spinImpulse);
+            b.angularRates.z += RandomFloat(-spinImpulse, spinImpulse);
+
+            a.collisionCooldown = 0.45f;
+            b.collisionCooldown = 0.45f;
+        }
+    }
+}
+
+
+
+const Aircraft* PickAITarget(Aircraft& bot, std::vector<Aircraft>& aircraft, float dt)
+{
+    bot.aiRetargetTimer -= dt;
+    const Aircraft* current = FindAircraftById(aircraft, bot.aiTargetId);
+    if (current != nullptr && current->active && !current->wreck && current->faction != bot.faction
+        && bot.aiRetargetTimer > 0.0f)
+    {
+        return current;
+    }
+
+    // Nearest hostile aircraft becomes the target; allies really do help.
+    const Aircraft* best = nullptr;
+    float bestDistance = 1e9f;
+    for (const Aircraft& candidate : aircraft)
+    {
+        if (!candidate.active || candidate.wreck) continue;
+        if (candidate.faction == bot.faction || candidate.id == bot.id) continue;
+        float distance = Vector3Distance(candidate.position, bot.position);
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = &candidate;
+        }
+    }
+    bot.aiTargetId = (best != nullptr) ? best->id : -1;
+    bot.aiRetargetTimer = RandomFloat(3.0f, 6.0f);
+    return best;
+}
+
+
+
+void UpdateEnemyAI(Aircraft& enemy, const Aircraft* target, float dt)
+{
+    if (!enemy.active || enemy.wreck) return;
+
+    // Ground roll: runway start. Full throttle, wings level, rotate once fast
+    // enough, then hand over to normal airborne behaviour.
+    if (enemy.grounded)
+    {
+        enemy.controls.firing = false;
+        enemy.controls.missileLaunch = false;
+        enemy.controls.missileLaunchLong = false;
+        enemy.controls.roll = 0.0f;
+        enemy.controls.yaw = 0.0f;
+        enemy.controls.throttle = 1.0f;
+        float rotateAt = 22.0f*eraSpeedScaleGround(GetAircraftSpec(enemy.specIndex));
+        enemy.controls.pitch = Vector3Length(enemy.velocity) > rotateAt ? 0.85f : 0.0f;
+        return;
+    }
+
+    // Low-altitude climb-out: right after rotation the aircraft is slow and
+    // fragile, so it climbs gently wings-level instead of chasing the target
+    // into the ground. Also rescues combat aircraft that end up low and slow.
+    if (enemy.position.y < 130.0f)
+    {
+        float climbSpeed = Vector3Length(enemy.velocity);
+        float rotateAt = 22.0f*eraSpeedScaleGround(GetAircraftSpec(enemy.specIndex));
+        float margin = climbSpeed/std::max(rotateAt, 1.0f);
+        enemy.controls.firing = false;
+        enemy.controls.missileLaunch = false;
+        enemy.controls.missileLaunchLong = false;
+        enemy.controls.throttle = 1.0f;
+        enemy.controls.roll = 0.0f;
+        enemy.controls.yaw = 0.0f;
+        enemy.controls.pitch = margin > 1.3f ? 0.3f : 0.1f;
+        return;
+    }
+
+    enemy.aiPhase += dt;
+
+    if (target == nullptr || !target->active)
+    {
+        enemy.controls.pitch = 0.0f;
+        enemy.controls.yaw = 0.0f;
+        enemy.controls.roll = 0.0f;
+        enemy.controls.firing = false;
+        enemy.controls.throttle = 1.0f;
+        return;
+    }
+
+    Basis enemyBasis = GetBasis(enemy);
+    float enemySpeed = Vector3Length(enemy.velocity);
+    float skill = std::clamp(enemy.aiSkill, 0.4f, 1.0f);
+
+    Vector3 toPlayer = target->position - enemy.position;
+    float distance = Vector3Length(toPlayer);
+    Vector3 desiredDirection = SafeNormalize(toPlayer);
+    Quaternion inverseOrientation = QuaternionInvert(enemy.orientation);
+    // Long-range transit: fly toward the fight at a sane cruise altitude instead
+    // of chasing a distant target up into the sky or down into the dirt.
+    if (distance > 1200.0f)
+    {
+        Vector3 cruisePoint = {target->position.x, 420.0f, target->position.z};
+        desiredDirection = SafeNormalize(cruisePoint - enemy.position, desiredDirection);
+    }
+    Vector3 localDirection = Vector3RotateByQuaternion(desiredDirection, inverseOrientation);
+
+    // Lead pursuit: aim where the player will be when bullets arrive, making
+    // gunnery much more lethal. Higher skill = more lead.
+    float timeToTarget = distance/kBulletSpeed;
+    Vector3 leadPosition = target->position + target->velocity*timeToTarget;
+    Vector3 toLead = leadPosition - enemy.position;
+    Vector3 desiredLeadDirection = SafeNormalize(toLead);
+    Vector3 localLead = Vector3RotateByQuaternion(desiredLeadDirection, inverseOrientation);
+
+    float leadBlend = skill*0.7f;
+    Vector3 localAim = localDirection*(1.0f - leadBlend) + localLead*leadBlend;
+    if (distance > 1200.0f) localAim = localDirection;
+    localAim = SafeNormalize(localAim, {0.0f, 0.0f, -1.0f});
+
+    // Aim is imperfect and wanders with skill. Without this the prototype's exact
+    // lead calculation makes head-on jet passes instantly lethal at unrealistic ranges.
+    float aimError = 0.006f + (1.02f - skill)*0.032f;
+    localAim.x += sinf(enemy.aiPhase*2.7f + static_cast<float>(enemy.id)*1.31f)*aimError;
+    localAim.y += cosf(enemy.aiPhase*2.2f + static_cast<float>(enemy.id)*0.73f)*aimError*0.75f;
+    localAim = SafeNormalize(localAim, {0.0f, 0.0f, -1.0f});
+
+    float pitchCommand = std::clamp(localAim.y*3.0f, -1.0f, 1.0f);
+    float yawCommand = std::clamp(localAim.x*2.6f, -1.0f, 1.0f);
+    float rollCommand = std::clamp(localAim.x*2.0f, -1.0f, 1.0f);
+
+    // Defensive break: if the player is behind us, roll hard and nose up
+    // to force them to overshoot.
+    if (localDirection.z > 0.15f)
+    {
+        rollCommand = localDirection.x >= 0.0f ? 1.0f : -1.0f;
+        pitchCommand = 0.65f;
+        yawCommand *= 0.3f;
+    }
+
+    // Energy management: climb to regain energy when slow, dive to attack
+    // when fast and the player is below.
+    float altitudeDiff = target->position.y - enemy.position.y;
+    if (enemySpeed < 38.0f)
+    {
+        // Slow: nose down to rebuild energy when there is altitude to spare;
+        // only mush along in a shallow climb when the ground is the real threat.
+        if (enemy.position.y > 260.0f) pitchCommand = std::min(pitchCommand, -0.12f);
+        else pitchCommand = std::max(pitchCommand, 0.25f);
+        rollCommand *= 0.5f;
+        enemy.controls.throttle = 1.0f;
+    }
+    else if (enemySpeed > 55.0f && distance > 300.0f && altitudeDiff < -40.0f)
+    {
+        pitchCommand = std::min(pitchCommand, -0.15f);
+    }
+
+    // Avoid flying into the ground.
+    if ((enemy.position.y < 120.0f) || (enemy.position.y < 220.0f && enemyBasis.forward.y < -0.25f))
+    {
+        pitchCommand = 1.0f;
+        rollCommand *= 0.3f;
+        enemy.controls.throttle = 1.0f;
+    }
+
+    enemy.controls.pitch = pitchCommand;
+    enemy.controls.yaw = yawCommand;
+    enemy.controls.roll = rollCommand;
+
+    // Throttle: full when far, climbing, slow, or low; cruise in close combat.
+    if (enemy.position.y < 150.0f || distance > 400.0f || enemySpeed < 45.0f)
+        enemy.controls.throttle = 1.0f;
+    else
+        enemy.controls.throttle = 0.8f;
+
+    // Fishing: use lead aim for accuracy, skill affects burst timing and alignment.
+    bool roughlyAligned = localAim.z < -0.82f;
+    float gunRangeScale = std::clamp(GetAircraftSpec(enemy.specIndex).speedFactor, 1.0f, 1.8f);
+    bool inRange = distance > 60.0f*gunRangeScale && distance < 500.0f*gunRangeScale;
+    float burstCycle = fmodf(enemy.aiPhase, 1.7f - skill*0.35f);
+    enemy.controls.firing = roughlyAligned && inRange && burstCycle < 0.42f + skill*0.22f;
+
+    // Fire discipline: hold the burst if a friendly aircraft sits inside the
+    // line of fire in front of the target. This is what stops wingmen hosing
+    // bursts through the player while chasing a bandit.
+    if (enemy.controls.firing && enemy.currentTargetList != nullptr)
+    {
+        Basis fireBasis = GetBasis(enemy);
+        for (const Aircraft& friendly : *enemy.currentTargetList)
+        {
+            if (friendly.faction != enemy.faction || friendly.id == enemy.id) continue;
+            if (!friendly.active) continue;
+            Vector3 toFriendly = friendly.position - enemy.position;
+            float friendlyDistance = Vector3Length(toFriendly);
+            if (friendlyDistance > distance) continue;
+            Vector3 friendlyDirection = SafeNormalize(toFriendly, fireBasis.forward);
+            float alignment = Vector3DotProduct(fireBasis.forward, friendlyDirection);
+            if (alignment > 0.995f)
+            {
+                enemy.controls.firing = false;
+                break;
+            }
+        }
+    }
+
+    const ArmamentSpec& armament = GetAircraftSpec(enemy.specIndex).armament;
+    bool missileAligned = localAim.z < -0.72f;
+    bool missileInRange = distance > 240.0f && distance < armament.missileRange*0.82f;
+    enemy.controls.missileLaunch = false;
+    enemy.controls.missileLaunchLong = false;
+    if (missileAligned)
+    {
+        bool shortShot = enemy.missilesShort > 0 && missileInRange;
+        bool longShot = enemy.missilesLong > 0 && distance > 900.0f && distance < GetLongMissileRange(GetAircraftSpec(enemy.specIndex))*0.7f;
+        enemy.controls.missileLaunch = shortShot;
+        enemy.controls.missileLaunchLong = longShot && !shortShot;
+    }
+}
+
+
+
+void CrashAircraft(Aircraft& aircraft, EffectSystem& effects, Sound explosionSound)
+{
+    if (!aircraft.active) return;
+    effects.SpawnExplosion({aircraft.position.x, 1.5f, aircraft.position.z}, aircraft.velocity*0.25f, 1.8f);
+    SetSoundPitch(explosionSound, RandomFloat(0.82f, 1.05f));
+    PlaySound(explosionSound);
+    aircraft.active = false;
+    aircraft.crashed = true;
+}
+
+
+
+void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound explosionSound)
+{
+    if (!aircraft.active) return;
+    if (aircraft.grounded)
+    {
+        aircraft.position.y = std::max(aircraft.position.y, 1.15f);
+        return;
+    }
+    if (aircraft.position.y < 1.2f)
+    {
+        // Landing evaluation: a gentle, wings-level, controlled touchdown is a
+        // landing rather than a crash. Anything fast, steep, or broken is not.
+        Basis basis = GetBasis(aircraft);
+        float sinkRate = -aircraft.velocity.y;
+        float speed = Vector3Length(aircraft.velocity);
+        float bankAmount = std::fabs(basis.right.y);
+        bool wrecked = aircraft.wreck || aircraft.damage.leftWing.detached || aircraft.damage.rightWing.detached;
+        bool gentle = sinkRate > -0.5f && sinkRate < 4.5f && speed < 130.0f && bankAmount < 0.35f && basis.forward.y > -0.35f;
+        if (gentle && !wrecked)
+        {
+            aircraft.grounded = true;
+            aircraft.position.y = 1.15f;
+            aircraft.velocity.y = 0.0f;
+            aircraft.angularRates = {0.0f, 0.0f, 0.0f};
+            // Only the player (and remote humans) ever land intentionally. An AI
+            // aircraft descending onto the terrain has been forced down - count it
+            // as out of the fight rather than letting it taxi around unkillable.
+            if (!aircraft.player && !aircraft.remoteControlled)
+            {
+                aircraft.wreck = true;
+                aircraft.controls.firing = false;
+                aircraft.controls.missileLaunch = false;
+                aircraft.controls.missileLaunchLong = false;
+            }
+        }
+        else
+        {
+            CrashAircraft(aircraft, effects, explosionSound);
+        }
+    }
+}
+
+
+
+AircraftPaint GetAircraftPaint(Nation nation)
+{
+    switch (nation)
+    {
+        case Nation::Britain:
+            return {{69, 96, 61, 255}, {82, 110, 70, 255}, {120, 135, 112, 255}, {200, 45, 45, 255}};
+        case Nation::UnitedStates:
+            return {{78, 86, 55, 255}, {93, 101, 65, 255}, {140, 145, 133, 255}, {220, 178, 54, 255}};
+        case Nation::SovietUnion:
+            return {{54, 86, 58, 255}, {67, 103, 68, 255}, {92, 134, 154, 255}, {190, 34, 30, 255}};
+        case Nation::Axis:
+            return {{72, 76, 81, 255}, {90, 91, 86, 255}, {105, 108, 104, 255}, {210, 165, 45, 255}};
+        default:
+            return {{80, 80, 80, 255}, {90, 90, 90, 255}, {110, 110, 110, 255}, RED};
+    }
+}
+
+
+
+Image LoadTerrainImage(const char* relativePath)
+{
+    std::string path = relativePath;
+    if (!FileExists(path.c_str()))
+    {
+        path = std::string("../") + relativePath;
+        if (!FileExists(path.c_str())) return {};
+    }
+    return LoadImage(path.c_str());
+}
+
+
+
+// Periodic value noise on a wrapped lattice — tileable by construction, so the
+// mega-texture can repeat across the world without seams.
+static float TileableNoise(int x, int y, int period, unsigned seed)
+{
+    auto hash = [](int hx, int hy, unsigned hseed) {
+        unsigned h = static_cast<unsigned>(hx*374761393 + hy*668265263) ^ (hseed*2246822519u);
+        h = (h ^ (h >> 13))*1274126177u;
+        return ((h ^ (h >> 16)) & 0xFFFFFF)/static_cast<float>(0xFFFFFF);
+    };
+    int xi = ((x%period) + period)%period;
+    int yi = ((y%period) + period)%period;
+    return hash(xi, yi, seed);
+}
+
+static float TileableFbm(float u, float v, int lattice, int octaves, unsigned seed)
+{
+    // u,v in tile units 0..1 — samples a wrapped lattice so fbm(0,v)==fbm(1,v).
+    float sum = 0.0f, amp = 1.0f, total = 0.0f;
+    int cells = lattice;
+    for (int octave = 0; octave < octaves; ++octave)
+    {
+        float fx = u*cells, fy = v*cells;
+        int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
+        float tx = fx - x0, ty = fy - y0;
+        tx = tx*tx*(3.0f - 2.0f*tx);
+        ty = ty*ty*(3.0f - 2.0f*ty);
+        float n00 = TileableNoise(x0, y0, cells, seed);
+        float n10 = TileableNoise(x0 + 1, y0, cells, seed);
+        float n01 = TileableNoise(x0, y0 + 1, cells, seed);
+        float n11 = TileableNoise(x0 + 1, y0 + 1, cells, seed);
+        float n = (n00*(1.0f - tx) + n10*tx)*(1.0f - ty) + (n01*(1.0f - tx) + n11*tx)*ty;
+        sum += n*amp;
+        total += amp;
+        amp *= 0.5f;
+        cells *= 2;
+    }
+    return sum/total;
+}
+
+
+// ---------------------------------------------------------------------------
+// Ground-detail geometry. Texture alone cannot survive the grazing angles a
+// tanker actually sees — mip filtering washes even 4K photography into mush
+// within metres. What reads as "real ground" at eye level is granularity:
+// individual blades, pebbles and clods. So we bake thousands of them as real
+// triangles into a handful of randomised 40m chunk variations, then tile
+// those chunks around the camera at short range. Geometry does not blur.
+// ---------------------------------------------------------------------------
+static unsigned ClutterRand(unsigned& state)
+{
+    state = state*1664525u + 1013904223u;
+    return state;
+}
+
+static float ClutterFloat(unsigned& state, float lo, float hi)
+{
+    return lo + (hi - lo)*(static_cast<float>(ClutterRand(state)%10000)/10000.0f);
+}
+
+struct ClutterBuilder
+{
+    std::vector<float> vertices;
+    std::vector<float> normals;
+    std::vector<float> texcoords;
+    std::vector<unsigned char> colors;
+    std::vector<unsigned short> indices;
+
+    void quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color ca, Color cb)
+    {
+        unsigned short base = static_cast<unsigned short>(vertices.size()/3);
+        Vector3 pts[4] = {a, b, c, d};
+        Color cols[4] = {ca, ca, cb, cb};
+        for (int i = 0; i < 4; ++i)
+        {
+            vertices.push_back(pts[i].x); vertices.push_back(pts[i].y); vertices.push_back(pts[i].z);
+            normals.push_back(n.x); normals.push_back(n.y); normals.push_back(n.z);
+            texcoords.push_back(0.0f); texcoords.push_back(0.0f);
+            colors.push_back(cols[i].r); colors.push_back(cols[i].g); colors.push_back(cols[i].b); colors.push_back(cols[i].a);
+        }
+        indices.push_back(base); indices.push_back(base + 1); indices.push_back(base + 2);
+        indices.push_back(base); indices.push_back(base + 2); indices.push_back(base + 3);
+    }
+};
+
+static Model CreateClutterChunk(float halfSize, unsigned seed)
+{
+    ClutterBuilder b;
+    unsigned rng = seed;
+
+    // Grass blades: small leaning quads, olive-green with strong per-blade
+    // variation — the variance IS the realism. Dense enough that the eye
+    // reads continuous turf, sparse enough to draw in bulk.
+    int bladeCount = 7000;
+    for (int i = 0; i < bladeCount; ++i)
+    {
+        float x = ClutterFloat(rng, -halfSize, halfSize);
+        float z = ClutterFloat(rng, -halfSize, halfSize);
+        float h = ClutterFloat(rng, 0.05f, 0.16f);
+        float w = ClutterFloat(rng, 0.018f, 0.042f);
+        float lean = ClutterFloat(rng, 0.0f, 0.35f);
+        float leanDir = ClutterFloat(rng, 0.0f, 6.28f);
+        float rot = ClutterFloat(rng, 0.0f, 3.14159f);
+        float ldx = cosf(leanDir)*lean*h, ldz = sinf(leanDir)*lean*h;
+        float crx = cosf(rot)*w, crz = sinf(rot)*w;
+
+        // Matched to the graded scan's olive pasture tone — bright enough to
+        // read as turf rather than debris, with strong per-blade variance.
+        unsigned char gbase = static_cast<unsigned char>(ClutterFloat(rng, 112, 148));
+        unsigned char rbase = static_cast<unsigned char>(ClutterFloat(rng, 102, 138));
+        bool dry = ClutterRand(rng)%100 < 16;
+        Color root = dry ? Color{158, 134, 68, 255} : Color{static_cast<unsigned char>(rbase*0.72f), static_cast<unsigned char>(gbase*0.72f), 38, 255};
+        Color tip = dry ? Color{192, 166, 96, 255} : Color{rbase, gbase, 52, 255};
+
+        Vector3 n = {0.0f, 1.0f, 0.0f};
+        b.quad({x - crx, 0.0f, z - crz},
+               {x + crx, 0.0f, z + crz},
+               {x + crx + ldx, h, z + crz + ldz},
+               {x - crx + ldx, h, z - crz + ldz},
+               n, root, tip);
+    }
+
+    // Pebbles and small stones: flattened irregular cubes in greys and browns.
+    for (int i = 0; i < 90; ++i)
+    {
+        float x = ClutterFloat(rng, -halfSize, halfSize);
+        float z = ClutterFloat(rng, -halfSize, halfSize);
+        float s = ClutterFloat(rng, 0.02f, 0.06f);
+        float h = s*ClutterFloat(rng, 0.4f, 0.8f);
+        float grey = ClutterFloat(rng, 96, 148);
+        bool brown = ClutterRand(rng)%100 < 40;
+        Color c = brown ? Color{static_cast<unsigned char>(grey), static_cast<unsigned char>(grey*0.72f), static_cast<unsigned char>(grey*0.48f), 255}
+                        : Color{static_cast<unsigned char>(grey), static_cast<unsigned char>(grey*0.98f), static_cast<unsigned char>(grey*0.94f), 255};
+        float rot = ClutterFloat(rng, 0.0f, 3.14159f);
+        float cx = cosf(rot), sx = sinf(rot);
+        auto local = [&](float dx, float dz) { return Vector3{x + dx*cx - dz*sx, 0.0f, z + dx*sx + dz*cx}; };
+        Vector3 p1 = local(-s, -s), p2 = local(s, -s), p3 = local(s, s), p4 = local(-s, s);
+        Vector3 up = {0.0f, 1.0f, 0.0f};
+        Color dark = {static_cast<unsigned char>(c.r*0.7f), static_cast<unsigned char>(c.g*0.7f), static_cast<unsigned char>(c.b*0.7f), 255};
+        // top face
+        b.quad({p1.x, h, p1.z}, {p2.x, h, p2.z}, {p3.x, h, p3.z}, {p4.x, h, p4.z}, up, c, c);
+        // two visible sides for silhouette
+        b.quad({p1.x, 0.0f, p1.z}, {p2.x, 0.0f, p2.z}, {p2.x, h, p2.z}, {p1.x, h, p1.z}, {sx, 0.3f, -cx}, dark, c);
+        b.quad({p2.x, 0.0f, p2.z}, {p3.x, 0.0f, p3.z}, {p3.x, h, p3.z}, {p2.x, h, p2.z}, {cx, 0.3f, sx}, dark, c);
+    }
+
+    // Bare dirt clods — small brown flattened mounds that break the green.
+    for (int i = 0; i < 42; ++i)
+    {
+        float x = ClutterFloat(rng, -halfSize, halfSize);
+        float z = ClutterFloat(rng, -halfSize, halfSize);
+        float s = ClutterFloat(rng, 0.03f, 0.09f);
+        float h = s*0.5f;
+        unsigned char rr = static_cast<unsigned char>(ClutterFloat(rng, 68, 96));
+        Color c = {rr, static_cast<unsigned char>(rr*0.74f), static_cast<unsigned char>(rr*0.52f), 255};
+        Color dark = {static_cast<unsigned char>(rr*0.7f), static_cast<unsigned char>(rr*0.52f), static_cast<unsigned char>(rr*0.36f), 255};
+        float rot = ClutterFloat(rng, 0.0f, 3.14159f);
+        float cx = cosf(rot), sx = sinf(rot);
+        auto local = [&](float dx, float dz) { return Vector3{x + dx*cx - dz*sx, 0.0f, z + dx*sx + dz*cx}; };
+        Vector3 p1 = local(-s, -s), p2 = local(s, -s), p3 = local(s, s), p4 = local(-s, s);
+        Vector3 up = {0.0f, 1.0f, 0.0f};
+        // domed top: inset ring raised to h
+        Vector3 t1 = {x + (p1.x - x)*0.4f, h, z + (p1.z - z)*0.4f};
+        Vector3 t2 = {x + (p2.x - x)*0.4f, h, z + (p2.z - z)*0.4f};
+        Vector3 t3 = {x + (p3.x - x)*0.4f, h, z + (p3.z - z)*0.4f};
+        Vector3 t4 = {x + (p4.x - x)*0.4f, h, z + (p4.z - z)*0.4f};
+        b.quad(t1, t2, t3, t4, up, c, c);
+        b.quad({p1.x, 0.0f, p1.z}, {p2.x, 0.0f, p2.z}, t2, t1, {sx, 0.4f, -cx}, dark, c);
+        b.quad({p2.x, 0.0f, p2.z}, {p3.x, 0.0f, p3.z}, t3, t2, {cx, 0.4f, sx}, dark, c);
+        b.quad({p3.x, 0.0f, p3.z}, {p4.x, 0.0f, p4.z}, t4, t3, {-sx, 0.4f, cx}, dark, c);
+        b.quad({p4.x, 0.0f, p4.z}, {p1.x, 0.0f, p1.z}, t1, t4, {-cx, 0.4f, -sx}, dark, c);
+    }
+
+    Mesh mesh = {};
+    mesh.vertexCount = static_cast<int>(b.vertices.size()/3);
+    mesh.triangleCount = static_cast<int>(b.indices.size()/3);
+    mesh.vertices = static_cast<float*>(MemAlloc(b.vertices.size()*sizeof(float)));
+    mesh.normals = static_cast<float*>(MemAlloc(b.normals.size()*sizeof(float)));
+    mesh.texcoords = static_cast<float*>(MemAlloc(b.texcoords.size()*sizeof(float)));
+    mesh.colors = static_cast<unsigned char*>(MemAlloc(b.colors.size()));
+    mesh.indices = static_cast<unsigned short*>(MemAlloc(b.indices.size()*sizeof(unsigned short)));
+    memcpy(mesh.vertices, b.vertices.data(), b.vertices.size()*sizeof(float));
+    memcpy(mesh.normals, b.normals.data(), b.normals.size()*sizeof(float));
+    memcpy(mesh.texcoords, b.texcoords.data(), b.texcoords.size()*sizeof(float));
+    memcpy(mesh.colors, b.colors.data(), b.colors.size());
+    memcpy(mesh.indices, b.indices.data(), b.indices.size()*sizeof(unsigned short));
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}
+
+TerrainVisuals CreateTerrainVisuals()
+{
+    TerrainVisuals terrain;
+    // The genuine article: a CC0 4K photographic grass scan, seamless by
+    // construction, loaded directly. The generated mega-texture pipeline
+    // (rotation-tiling, luminance flattening) turned out to destroy the very
+    // detail it was meant to preserve — real film beats processing.
+    terrain.grassTexture = LoadTerrainTexture(AppRelativePath("assets/textures/grass_4k.png").c_str());
+    if (terrain.grassTexture.id != 0) SetTextureFilter(terrain.grassTexture, TEXTURE_FILTER_ANISOTROPIC_16X);
+    if (terrain.grassTexture.id == 0)
+        terrain.grassTexture = LoadTerrainTexture(AppRelativePath("assets/textures/grass_ground_diff_1k.png").c_str());
+    terrain.soilTexture = LoadTerrainTexture(AppRelativePath("assets/textures/farm_soil_diff_1k.png").c_str());
+    terrain.runwayTexture = LoadTerrainTexture(AppRelativePath("assets/textures/asphalt_02_diff_1k.png").c_str());
+
+    if (terrain.grassTexture.id == 0 || terrain.soilTexture.id == 0 || terrain.runwayTexture.id == 0) return terrain;
+
+    // Grass004 physically covers about 2x2 metres of real turf: tiling every
+    // ~5m keeps blades near true scale (slightly enlarged reads fine at
+    // combat distance). The shader adds aperiodic large-scale variation so
+    // the repeat never reads as a lattice.
+    terrain.grassModel = CreateTexturedPlane(kWorldSize, kWorldSize, kWorldSize/4.0f, kWorldSize/4.0f, terrain.grassTexture);
+
+    // Five chunk variations — tiled with per-tile rotations the repetition is
+    // invisible amongst noise-like clutter.
+    for (int v = 0; v < 5; ++v)
+    {
+        terrain.clutterChunks.push_back(CreateClutterChunk(terrain.clutterChunkSize*0.5f, 1237u + v*991u));
+    }
+    terrain.runwayModel = CreateTexturedPlane(31.0f, 1100.0f, 2.0f, 72.0f, terrain.runwayTexture);
+    terrain.hedgeModel = LoadModelFromMesh(GenMeshCube(1.0f, 1.0f, 1.0f));
+    terrain.patches.reserve(18);
+    terrain.hedgerows.reserve(36);
+
+    Image grassImage = LoadTerrainImage(AppRelativePath("assets/textures/grass_ground_diff_1k.png").c_str());
+    Image soilImage = LoadTerrainImage(AppRelativePath("assets/textures/farm_soil_diff_1k.png").c_str());
+    if (grassImage.data == nullptr || soilImage.data == nullptr)
+    {
+        if (grassImage.data != nullptr) UnloadImage(grassImage);
+        if (soilImage.data != nullptr) UnloadImage(soilImage);
+        return terrain;
+    }
+
+    int patchIndex = 0;
+    for (int gridX = -2; gridX <= 2; ++gridX)
+    {
+        for (int gridZ = -2; gridZ <= 2; ++gridZ)
+        {
+            if (patchIndex >= 18 || GetRandomValue(0, 100) < 28) continue;
+
+            constexpr float cellSize = 620.0f;
+            float width = cellSize*RandomFloat(0.66f, 0.9f);
+            float length = cellSize*RandomFloat(0.62f, 0.88f);
+            int style = GetRandomValue(0, 2);
+
+            GroundPatch patch;
+            Image sourceImage = style == 0 ? grassImage : soilImage;
+            Color tint = style == 0 ? Color{170, 225, 142, 255} :
+                         style == 1 ? Color{242, 219, 182, 255} : Color{255, 235, 171, 255};
+            patch.texture = CreateFieldTexture(sourceImage, tint, patchIndex*7 + 11);
+            if (patch.texture.id == 0) continue;
+
+            // Field textures have soft transparent borders, so their UVs cover the
+            // whole patch instead of repeating the fade in a visible grid pattern.
+            patch.model = CreateTexturedFieldModel(width, length, patch.texture, patchIndex*13 + 5);
+            patch.position = {
+                gridX*cellSize + RandomFloat(-55.0f, 55.0f),
+                -0.055f,
+                gridZ*cellSize + RandomFloat(-55.0f, 55.0f)
+            };
+            patch.rotation = RandomFloat(-8.0f, 8.0f);
+            if (GetRandomValue(0, 100) < 22) patch.rotation += 90.0f;
+            patch.tint = WHITE;
+            terrain.patches.push_back(patch);
+
+            // Broken hedgerows make the field boundaries legible from the air and
+            // disguise the transition between the textured field and grass.
+            if (GetRandomValue(0, 100) < 78)
+            {
+                float radians = patch.rotation*DEG2RAD;
+                float c = cosf(radians);
+                float sn = sinf(radians);
+                for (float side : {-1.0f, 1.0f})
+                {
+                    if (GetRandomValue(0, 100) < 28) continue;
+                    float localX = side*width*RandomFloat(0.39f, 0.45f);
+                    float localZ = RandomFloat(-length*0.12f, length*0.12f);
+                    Vector3 offset = {c*localX + sn*localZ, 0.0f, -sn*localX + c*localZ};
+                    terrain.hedgerows.push_back({
+                        patch.position + offset,
+                        patch.rotation + RandomFloat(-3.0f, 3.0f),
+                        length*RandomFloat(0.38f, 0.68f)
+                    });
+                }
+            }
+            ++patchIndex;
+        }
+    }
+
+    UnloadImage(grassImage);
+    UnloadImage(soilImage);
+    terrain.loaded = true;
+    return terrain;
+}
+
+
+
+Image CreateLogoImage()
+{
+    Image image = GenImageColor(kLogoWidth, kLogoHeight, BLANK);
+    for (int y = 0; y < kLogoHeight; ++y)
+    {
+        for (int x = 0; x < kLogoWidth; ++x)
+        {
+            Color color = BLANK;
+            switch (kLogoPixelRows[y][x])
+            {
+                case 'B': color = {18, 62, 190, 255}; break;
+                case 'L': color = {125, 185, 255, 255}; break;
+                case 'b': color = {10, 30, 90, 255}; break;
+                case 'O': color = {255, 120, 12, 255}; break;
+                case 'o': color = {255, 84, 0, 255}; break;
+                case 'R': color = {215, 42, 18, 255}; break;
+                case 'Y': color = {255, 215, 110, 255}; break;
+                default: break;
+            }
+            if (color.a > 0) ImageDrawPixel(&image, x, y, color);
+        }
+    }
+    return image;
+}
+
+
+
+float RenderMusicSample(long long sampleIndex)
+{
+    constexpr float barLength = kMusicBeatLength*4.0f;
+    constexpr float loopLength = barLength*kMusicBarCount;
+    float t = static_cast<float>(sampleIndex)/kMusicSampleRate;
+    float loopTime = fmodf(t, loopLength);
+    int bar = static_cast<int>(loopTime/barLength);
+    float barTime = loopTime - static_cast<float>(bar)*barLength;
+    float beat = barTime/kMusicBeatLength;
+
+    float mix = 0.0f;
+
+    // Pad: soft sustained triad swelling with each bar.
+    float padAttack = std::clamp(barTime/0.5f, 0.0f, 1.0f);
+    float padRelease = std::clamp((barLength - barTime)/0.55f, 0.0f, 1.0f);
+    float padEnv = padAttack*padRelease;
+    for (int tone = 0; tone < 3; ++tone)
+    {
+        float freq = MusicMidiToFreq(kMusicChords[bar][tone + 1]);
+        float phase = 2.0f*PI*freq*t;
+        float osc = sinf(phase)*0.7f + sinf(phase*2.0f)*0.2f;
+        mix += osc*padEnv*0.042f;
+    }
+
+    // Bass: plucked eighth-note pulse on the chord root.
+    float eighthLength = kMusicBeatLength*0.5f;
+    float eighthTime = fmodf(barTime, eighthLength);
+    float bassFreq = MusicMidiToFreq(kMusicChords[bar][0] + 12);
+    float bassEnv = std::min(eighthTime/0.006f, 1.0f)*expf(-eighthTime*7.5f);
+    float bassPhase = 2.0f*PI*bassFreq*eighthTime;
+    mix += (sinf(bassPhase)*0.75f + sinf(bassPhase*2.0f)*0.25f)*bassEnv*0.24f;
+
+    // Melody: bright trumpet-ish lead with vibrato.
+    for (const MusicNote& note : kMusicMelody)
+    {
+        if (note.bar != bar) continue;
+        if (beat < note.beat || beat >= note.beat + note.length) continue;
+        float noteTime = (beat - note.beat)*kMusicBeatLength;
+        float noteLength = note.length*kMusicBeatLength;
+        float attack = std::clamp(noteTime/0.03f, 0.0f, 1.0f);
+        float release = std::clamp((noteLength - noteTime)/0.09f, 0.0f, 1.0f);
+        float sustain = noteTime < 0.12f ? 0.8f + noteTime*1.6f : 1.0f;
+        float vibrato = 1.0f + 0.007f*sinf(2.0f*PI*5.5f*noteTime);
+        float freq = MusicMidiToFreq(note.midi)*vibrato;
+        float phase = 2.0f*PI*freq*noteTime;
+        float osc = sinf(phase)*0.62f + sinf(phase*2.0f)*0.26f + sinf(phase*3.0f)*0.12f;
+        mix += osc*attack*release*sustain*0.115f;
+    }
+
+    // Percussion: marching bass drum on beats 1/3, snare noise on 2/4.
+    float beatTime = fmodf(barTime, kMusicBeatLength);
+    int beatIndex = static_cast<int>(beat);
+    if ((beatIndex == 0 || beatIndex == 2) && beatTime < 0.16f)
+    {
+        float kickFreq = 46.0f + 62.0f*expf(-beatTime*34.0f);
+        mix += sinf(2.0f*PI*kickFreq*beatTime)*expf(-beatTime*24.0f)*0.42f;
+    }
+    if ((beatIndex == 1 || beatIndex == 3) && beatTime < 0.12f)
+    {
+        float noiseEnv = expf(-beatTime*34.0f);
+        mix += MusicNoise(static_cast<unsigned long long>(sampleIndex))*noiseEnv*0.14f;
+        mix += sinf(2.0f*PI*190.0f*beatTime)*noiseEnv*0.08f;
+    }
+
+    // Soft clip so layered parts never harshly distort.
+    return tanhf(mix*1.6f)*0.85f;
+}
+
+
+
+Camera3D MakeCockpitCamera(const Aircraft& player, float shake)
+{
+    Basis basis = GetBasis(player);
+    Camera3D camera = {};
+    camera.position = player.position + basis.up*0.72f + basis.forward*0.45f;
+    camera.target = camera.position + basis.forward*20.0f;
+    camera.up = basis.up;
+    camera.fovy = 67.0f;
+    camera.projection = CAMERA_PERSPECTIVE;
+
+    if (shake > 0.0f)
+    {
+        camera.target += basis.right*RandomFloat(-shake, shake) + basis.up*RandomFloat(-shake, shake);
+    }
+
+    return camera;
+}
+
+
+
+Camera3D MakeChaseCamera(const Aircraft& player)
+{
+    Basis basis = GetBasis(player);
+    Camera3D camera = {};
+    camera.position = player.position - basis.forward*18.0f + basis.up*6.0f;
+    camera.target = player.position + basis.forward*14.0f;
+    camera.up = {0.0f, 1.0f, 0.0f};
+    camera.fovy = 62.0f;
+    camera.projection = CAMERA_PERSPECTIVE;
+    return camera;
+}
+
+
+
+int PickOpponentSpec(int playerSpecIndex, int slot)
+{
+    const AircraftSpec& playerSpec = GetAircraftSpec(playerSpecIndex);
+    int playerRow = playerSpecIndex%kAircraftsPerNation;
+    int opponentRow = std::clamp(playerRow + GetRandomValue(0, 2) - 1, 0, kAircraftsPerNation - 1);
+
+    if (playerSpec.nation == Nation::Axis)
+    {
+        // Allied opposition samples Britain, the USA, and the USSR in the same era.
+        int nationOffset = std::clamp(slot, 0, 2)*kAircraftsPerNation;
+        return nationOffset + opponentRow;
+    }
+
+    // Allied players face the Axis tree. Late tiers therefore become alternate-history
+    // jet combat rather than anachronistic Bf 109s fighting 1980s aircraft.
+    return static_cast<int>(Nation::Axis)*kAircraftsPerNation + opponentRow;
+}
+
+
+
+void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool groundStart)
+{
+    aircraft.clear();
+    aircraft.reserve(1 + kAllyCount + kEnemyCount);
+
+    Aircraft player;
+    if (groundStart)
+    {
+        // On the runway numbers, pointing down the strip, engine idling.
+        ResetAircraft(player, {0.0f, 1.15f, 750.0f}, 0.0f, true, 0, 0, playerSpecIndex);
+        player.grounded = true;
+        player.velocity = {0.0f, 0.0f, 0.0f};
+        player.throttle = 0.0f;
+        player.controls.throttle = 0.0f;
+    }
+    else
+    {
+        ResetAircraft(player, {0.0f, 1000.0f, 620.0f}, 0.0f, true, 0, 0, playerSpecIndex);
+    }
+    aircraft.push_back(player);
+
+    // Allied wingmen: same side of the front, drawn from the player's own nation pool.
+    int nationBase = (playerSpecIndex/kAircraftsPerNation)*kAircraftsPerNation;
+    for (int i = 0; i < kAllyCount; ++i)
+    {
+        Aircraft ally;
+        int allySpec = nationBase + std::clamp((playerSpecIndex - nationBase) - 1 + i, 0, kAircraftsPerNation - 1);
+        float side = (i == 0) ? -1.0f : 1.0f;
+        if (groundStart)
+        {
+            // Parked on the ramp beside the player, engines idling.
+            ResetAircraft(ally, {side*(38.0f + i*14.0f), 1.15f, 800.0f + i*46.0f}, 0.0f, false, 10 + i, 0, allySpec);
+            ally.grounded = true;
+            ally.velocity = {0.0f, 0.0f, 0.0f};
+            ally.throttle = 0.0f;
+            ally.controls.throttle = 0.0f;
+        }
+        else
+        {
+            ResetAircraft(ally, {side*120.0f, 1010.0f + i*20.0f, 700.0f + i*60.0f}, 0.0f, false, 10 + i, 0, allySpec);
+            ally.controls.throttle = 0.92f;
+        }
+        ally.shellType = ShellType::HE;
+        aircraft.push_back(ally);
+    }
+
+    for (int i = 0; i < kEnemyCount; ++i)
+    {
+        Aircraft enemy;
+        int enemySpecIndex = PickOpponentSpec(playerSpecIndex, i);
+        if (groundStart)
+        {
+            // The enemy force starts on its own strip a few kilometres out,
+            // so the opening of every sortie is a parallel scramble.
+            ResetAircraft(enemy, {2400.0f + i*38.0f, 1.15f, -4200.0f - i*52.0f}, PI, false, 20 + i, 1, enemySpecIndex);
+            enemy.grounded = true;
+            enemy.velocity = {0.0f, 0.0f, 0.0f};
+            enemy.throttle = 0.0f;
+            enemy.controls.throttle = 0.0f;
+        }
+        else
+        {
+            float engagementScale = std::clamp(GetAircraftSpec(playerSpecIndex).speedFactor, 1.0f, 2.25f);
+            float x = (-360.0f + static_cast<float>(i)*180.0f)*engagementScale;
+            float y = 960.0f + static_cast<float>(i)*35.0f;
+            float z = (-520.0f - static_cast<float>(i)*130.0f)*engagementScale;
+            ResetAircraft(enemy, {x, y, z}, PI, false, 20 + i, 1, enemySpecIndex);
+            enemy.controls.throttle = 0.95f;
+        }
+        enemy.shellType = ShellType::AP;
+        aircraft.push_back(enemy);
+    }
+}
+
+
+
+// Remote aircraft entries live in the same vector as local ones; they carry a
+// network id above zero and are marked so physics/AI leave them alone.
+Aircraft* FindNetworkAircraft(std::vector<Aircraft>& aircraft, uint8_t netId)
+{
+    for (Aircraft& craft : aircraft)
+    {
+        if (craft.remoteControlled && craft.netId == netId) return &craft;
+    }
+    return nullptr;
+}
+
+
+
+void FillStatePacket(LanStatePacket& packet, const Aircraft& aircraft, uint8_t netId)
+{
+    packet.netId = netId;
+    packet.specIndex = aircraft.specIndex;
+    packet.faction = aircraft.faction;
+    packet.px = aircraft.position.x; packet.py = aircraft.position.y; packet.pz = aircraft.position.z;
+    packet.qx = aircraft.orientation.x; packet.qy = aircraft.orientation.y;
+    packet.qz = aircraft.orientation.z; packet.qw = aircraft.orientation.w;
+    packet.vx = aircraft.velocity.x; packet.vy = aircraft.velocity.y; packet.vz = aircraft.velocity.z;
+    packet.throttle = aircraft.throttle;
+    packet.fuel = aircraft.fuel;
+    for (int part = 0; part < 5; ++part) packet.hull[part] = GetDamagePart(aircraft.damage, part)->integrity;
+    packet.detached = 0;
+    for (int part = 0; part < 5; ++part)
+    {
+        if (GetDamagePart(aircraft.damage, part)->detached) packet.detached |= (1 << part);
+    }
+    packet.wreck = aircraft.wreck ? 1 : 0;
+    packet.activeFlag = aircraft.active ? 1 : 0;
+    packet.firing = aircraft.controls.firing ? 1 : 0;
+    packet.firingCannon = aircraft.controls.firing ? 1 : 0;
+    packet.grounded = aircraft.grounded ? 1 : 0;
+    packet.propellerAngle = aircraft.propellerAngle;
+}
+
+
+
+void ApplyStatePacket(Aircraft& aircraft, const LanStatePacket& packet)
+{
+    aircraft.specIndex = packet.specIndex;
+    aircraft.faction = packet.faction;
+    aircraft.netTargetPosition = {packet.px, packet.py, packet.pz};
+    aircraft.orientation = {packet.qx, packet.qy, packet.qz, packet.qw};
+    aircraft.velocity = {packet.vx, packet.vy, packet.vz};
+    aircraft.throttle = packet.throttle;
+    aircraft.fuel = packet.fuel;
+    for (int part = 0; part < 5; ++part)
+    {
+        DamagePart* damagePart = GetDamagePart(aircraft.damage, part);
+        damagePart->integrity = packet.hull[part];
+        damagePart->detached = (packet.detached & (1 << part)) != 0;
+    }
+    aircraft.wreck = packet.wreck != 0;
+    aircraft.active = packet.activeFlag != 0;
+    aircraft.controls.firing = packet.firing != 0;
+    aircraft.grounded = packet.grounded != 0;
+    aircraft.propellerAngle = packet.propellerAngle;
+}
+
+
+
+std::string GetSaveFilePath()
+{
+    // The save lives beside the executable so a packaged client is fully
+    // portable and never touches a hardcoded /Users/... location.
+    return (std::filesystem::path(GetApplicationDirectory()) / ".war-chaos-save").string();
+}
+
+
+
+const char* GetNationSubtitle(int nation)
+{
+    switch (static_cast<Nation>(nation))
+    {
+        case Nation::Britain: return "Royal Air Force";
+        case Nation::UnitedStates: return "US Army Air Forces / USAF";
+        case Nation::SovietUnion: return "Soviet Air Forces";
+        case Nation::Axis: return "Luftwaffe / alternate history";
+    }
+    return "";
+}
+
+
+
+int ResolveEnemyNation(Nation playerNation)
+{
+    if (g_enemyNationPick >= 0) return g_enemyNationPick;
+    // Historical opponents: the western allies and the Soviets both faced the Axis.
+    if (playerNation == Nation::Axis) return static_cast<int>(Nation::SovietUnion);
+    return static_cast<int>(Nation::Axis);
+}
+
+
+
+// Pick an enemy spec: same row as the player's machine shifted by the chosen
+// strength offset, inside the enemy nation's own tree.
+int PickEnemySpec(int playerSpecIndex, Nation playerNation, int noise)
+{
+    int playerBase = GetTankNationBase(playerNation);
+    int playerRow = playerSpecIndex - playerBase;
+    int enemyNation = ResolveEnemyNation(playerNation);
+    int enemyBase = GetTankNationBase(static_cast<Nation>(enemyNation));
+    int enemyCount = GetTankNationCount(static_cast<Nation>(enemyNation));
+    int row = std::clamp(playerRow + g_enemyTierOffset + noise, 0, enemyCount - 1);
+    return enemyBase + row;
+}
+
+
+
+Rectangle GetStartButtonRect(int screenWidth, int screenHeight)
+{
+    Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
+    return {sidebar.x + 18.0f, screenHeight - 118.0f, sidebar.width - 36.0f, 46.0f};
+}
+
+
+
+Rectangle GetResearchButtonRect(int screenWidth, int screenHeight)
+{
+    Rectangle start = GetStartButtonRect(screenWidth, screenHeight);
+    return {start.x, start.y - 52.0f, start.width, 36.0f};
+}
+
+
+
+Rectangle GetTechBackButtonRect()
+{
+    return {22.0f, 18.0f, 168.0f, 42.0f};
+}
+
+
+
+Rectangle GetHqButtonRect(int screenWidth, int screenHeight)
+{
+    float width = std::min(300.0f, screenWidth*0.24f);
+    return {screenWidth*0.5f - width - 14.0f, screenHeight*0.72f, width, 48.0f};
+}
+
+
+
+Rectangle GetRetryButtonRect(int screenWidth, int screenHeight)
+{
+    float width = std::min(300.0f, screenWidth*0.24f);
+    return {screenWidth*0.5f + 14.0f, screenHeight*0.72f, width, 48.0f};
+}
+
+
