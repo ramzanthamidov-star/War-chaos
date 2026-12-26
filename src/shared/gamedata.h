@@ -52,7 +52,7 @@
 
 // Supabase cloud save configuration.
 constexpr const char* kSupabaseUrl = "https://dcliqzgkkgrqeixirwkg.supabase.co";
-constexpr const char* kSupabaseKey = "sb_publishable_Xr0o5pinXAQTOslpxlB2hA_hD";
+constexpr const char* kSupabaseKey = "sb_publishable_Xr0o5pinXAQTOslpxlB2hA_hDXQpFIt";
 
 // Join an application-relative path (e.g. "assets/shaders/warchaos.vs") with
 // the executable directory (raylib's GetApplicationDirectory()), so client
@@ -73,6 +73,18 @@ extern std::string gCloudAccessToken; // JWT access token for authenticated requ
 extern std::string gCloudStatus;     // status message shown on the login screen
 extern std::atomic<bool> gCloudBusy; // true while a cloud request is in flight
 extern bool gCloudLoadDone;          // true once cloud save has been loaded
+extern bool gCloudIsDeveloper;       // true if logged-in account is a developer
+extern bool gCloudDevPinEntered;     // true if developer PIN has been entered this session
+extern std::string gCloudDevPinInput; // current PIN input string
+
+// Developer PIN used once to grant the signed-in account the full vehicle roster.
+// This is a client-side convenience gate, not a server-side security boundary.
+constexpr const char* kDevPin = "40345";
+
+inline bool DeveloperUnlockAll()
+{
+    return gCloudLoggedIn && gCloudIsDeveloper && gCloudDevPinEntered;
+}
 
 // Convert a callsign to a Supabase Auth email: lowercase + @warchaos.local
 std::string CloudEmailForCallsign(const std::string& callsign);
@@ -213,7 +225,9 @@ float PenetrationAtRange(float penetration, float hitDistance);
 Color GetTankNationColor(Nation nation);
 void GetTankCamo(Nation nation, Color& base, Color& disruptive);
 int GetAircraftUnlockCost(const AircraftSpec& spec);
+unsigned long long FullUnlockMask(int count);
 bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask);
+bool IsTankUnlocked(int specIndex, unsigned long long tankMask);
 void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
 void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask);
 Color GetNationInterfaceColor(Nation nation);
@@ -1606,10 +1620,6 @@ enum class GameScreen
     LanLobby
 };
 
-
-// Developer build: the whole tech tree is flown instantly, no research needed.
-// Flip to false to restore the Thunder Metal progression grind.
-constexpr bool kDevUnlockAll = true;
 
 // Game version displayed on menus.
 constexpr const char* kGameVersion = "v0.2.0";

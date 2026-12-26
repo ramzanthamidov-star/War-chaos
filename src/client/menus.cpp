@@ -135,7 +135,7 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
         float y1 = r1.y + cardHeight;
         float y2 = r2.y;
         int specIndex = base + row + 1;
-        bool nextUnlocked = kDevUnlockAll || GetTankSpec(specIndex).tier == 1 || (tankMask & (1ULL << specIndex)) != 0;
+        bool nextUnlocked = IsTankUnlocked(specIndex, tankMask);
         Color lineColor = nextUnlocked ? Color{120, 190, 120, 200} : Color{110, 105, 90, 140};
         float midY = (y1 + y2)*0.5f;
         DrawLineEx({x1, y1}, {x1, midY}, 3.0f, lineColor);
@@ -151,7 +151,7 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
         Rectangle card = GetTankRowRect(row, screenWidth, screenHeight);
         bool hovered = CheckCollisionPointRec(mouse, card);
         bool selected = row == selectedRow;
-        bool unlocked = kDevUnlockAll || spec.tier == 1 || (tankMask & (1ULL << specIndex)) != 0;
+        bool unlocked = IsTankUnlocked(specIndex, tankMask);
 
         Color fill = hovered || selected ? Color{42, 48, 32, 245} : Color{24, 28, 18, 235};
         DrawRectangleRounded(card, 0.08f, 8, fill);
@@ -188,7 +188,7 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
 
     // Big clickable deploy button — the obvious way into battle, no hotkey knowledge needed.
     int selSpecIndex = base + selectedRow;
-    bool selUnlocked = kDevUnlockAll || GetTankSpec(selSpecIndex).tier == 1 || (tankMask & (1ULL << selSpecIndex)) != 0;
+    bool selUnlocked = IsTankUnlocked(selSpecIndex, tankMask);
     if (selUnlocked)
     {
         Rectangle deployBtn = {screenWidth*0.5f - 170.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
@@ -276,6 +276,7 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
     if (!callsign.empty())
     {
         DrawText(TextFormat("PILOT: %s", callsign.c_str()), 24, 32, 18, GOLD);
+        if (DeveloperUnlockAll()) DrawText("DEVELOPER ACCESS", 24, 56, 14, Color{255, 120, 64, 255});
     }
 
     // Pixel-art logo: drawn with point filtering so the pixels stay crisp.

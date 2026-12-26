@@ -15,5 +15,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "War Chaos 0.2.0 - Full release with Supabase account system, tutorial, cooler UI. Login required to play."
+  "notes": "War Chaos 0.2.0 - Supabase accounts, tutorial, drag-to-Applications installer, and developer vehicle unlock."
 }

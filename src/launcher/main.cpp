@@ -71,6 +71,18 @@ static std::string BinDir()
 #endif
 }
 
+#if defined(__APPLE__)
+// The executable lives at War Chaos Launcher.app/Contents/MacOS; the install
+// operation must move the bundle two levels above that, not a nonexistent
+// ".app" inside MacOS.
+static std::string MacAppBundlePath(const std::string& executableDir)
+{
+    std::filesystem::path bundle = std::filesystem::path(executableDir).parent_path().parent_path();
+    if (bundle.extension() == ".app") return bundle.string();
+    return "";
+}
+#endif
+
 // Run a shell command, capture stdout.
 static std::string CurlCapture(const std::string& cmd)
 {
@@ -202,6 +214,39 @@ static bool FileExists(const std::string& path)
     return stat(path.c_str(), &st) == 0;
 #endif
 }
+
+// Small right-facing tank used by the drag installer. It is launcher UI art,
+// not one of the game's 3D vehicle models.
+static void DrawLauncherTankIcon(Rectangle bounds, bool firing)
+{
+    const float x = bounds.x;
+    const float y = bounds.y;
+    const float w = bounds.width;
+    const float h = bounds.height;
+
+    DrawRectangleRounded({x + w*0.13f, y + h*0.57f, w*0.65f, h*0.22f}, 0.45f, 8, {30, 34, 28, 255});
+    DrawRectangleRoundedLines({x + w*0.13f, y + h*0.57f, w*0.65f, h*0.22f}, 0.45f, 8, {92, 98, 82, 255});
+    for (int i = 0; i < 4; ++i)
+    {
+        float cx = x + w*(0.23f + i*0.14f);
+        DrawCircle(static_cast<int>(cx), static_cast<int>(y + h*0.68f), w*0.045f, {82, 88, 74, 255});
+    }
+
+    DrawRectangleRounded({x + w*0.18f, y + h*0.45f, w*0.55f, h*0.18f}, 0.18f, 6, {78, 88, 52, 255});
+    DrawRectangleRounded({x + w*0.30f, y + h*0.30f, w*0.28f, h*0.20f}, 0.22f, 6, {92, 102, 60, 255});
+    DrawLineEx({x + w*0.55f, y + h*0.39f}, {x + w*0.91f, y + h*0.32f}, w*0.055f, {58, 62, 48, 255});
+    DrawCircle(static_cast<int>(x + w*0.40f), static_cast<int>(y + h*0.32f), static_cast<int>(w*0.035f), {120, 128, 78, 255});
+
+    if (firing)
+    {
+        Vector2 muzzle = {x + w*0.93f, y + h*0.32f};
+        DrawTriangle({muzzle.x, muzzle.y - h*0.07f}, {muzzle.x, muzzle.y + h*0.07f},
+                     {muzzle.x + w*0.16f, muzzle.y}, {255, 150, 32, 230});
+        DrawTriangle({muzzle.x, muzzle.y - h*0.035f}, {muzzle.x, muzzle.y + h*0.035f},
+                     {muzzle.x + w*0.09f, muzzle.y}, {255, 225, 110, 245});
+    }
+}
+
 static std::string JsonString(const std::string& json, const std::string& key)
 {
     std::string search = "\"" + key + "\"";
@@ -292,7 +337,12 @@ int main()
     bool updateFailed = false;
     std::string updateError;
     bool installPrompted = false;
-    bool installRequested = false;
+    bool dragDragging = false;
+    bool dragCompleted = false;
+    Vector2 dragPos = {0, 0};
+    Vector2 dragStart = {0, 0};
+    std::string installError;
+    float installedExitTimer = -1.0f;
 
     auto beginCheck = [&]()
     {
@@ -488,17 +538,17 @@ int main()
         {
             installPrompted = true;
 #if defined(__APPLE__)
-            // Check if running from ~/Downloads
-            std::string downloadsDir = std::string(getenv("HOME")) + "/Downloads";
-            if (binDir.find(downloadsDir) != std::string::npos)
-            {
-                // Stay in Installing state - show drag prompt below
-                updateStatus = "drag War Chaos Launcher to Applications";
-            }
-            else
+            std::string bundlePath = MacAppBundlePath(binDir);
+            bool alreadyInApplications = !bundlePath.empty()
+                && std::filesystem::path(bundlePath).parent_path() == std::filesystem::path("/Applications");
+            if (bundlePath.empty() || alreadyInApplications)
             {
                 state = AppState::Ready;
                 updateStatus = "ready";
+            }
+            else
+            {
+                updateStatus = "drag the tank into Applications";
             }
 #else
             state = AppState::Ready;
@@ -509,6 +559,76 @@ int main()
         // ---------- input ----------
         Vector2 mouse = GetMousePosition();
         bool launching = false;
+
+        // Drag-to-applications input (Installing state).
+        if (state == AppState::Installing)
+        {
+            if (!dragDragging && !dragCompleted && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                Rectangle tankRect = {w * 0.25f - 45.0f, h * 0.55f - 45.0f, 90.0f, 90.0f};
+                if (CheckCollisionPointRec(mouse, tankRect))
+                {
+                    dragDragging = true;
+                    dragStart = mouse;
+                    dragPos = mouse;
+                    installError.clear();
+                }
+            }
+            if (dragDragging)
+            {
+                dragPos = mouse;
+                if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+                {
+                    Rectangle appRect = {w * 0.75f - 55.0f, h * 0.55f - 55.0f, 110.0f, 110.0f};
+                    if (CheckCollisionPointRec(mouse, appRect))
+                    {
+#if defined(__APPLE__)
+                        std::string bundlePath = MacAppBundlePath(binDir);
+                        if (!bundlePath.empty())
+                        {
+                            std::string destPath = "/Applications/" + std::filesystem::path(bundlePath).filename().string();
+                            if (!FileExists(destPath))
+                            {
+                                // Moving the bundle is a rename on the same volume, so even a
+                                // bundle containing the downloaded client installs immediately.
+                                std::string mvCmd = "mv -n " + ShellQuote(bundlePath) + " " + ShellQuote(destPath);
+                                std::system(mvCmd.c_str());
+                            }
+
+                            if (FileExists(destPath))
+                            {
+                                dragCompleted = true;
+                                updateStatus = "installed — launching from Applications";
+                                std::string openCmd = "open " + ShellQuote(destPath);
+                                std::system(openCmd.c_str());
+                                installedExitTimer = 1.4f;
+                            }
+                            else
+                            {
+                                installError = "Could not move the app to /Applications. Check folder permissions, then try again.";
+                            }
+                        }
+                        else
+                        {
+                            installError = "This launcher is not inside a macOS .app bundle.";
+                        }
+#endif
+                    }
+                    else
+                    {
+                        dragPos = dragStart;
+                    }
+                    dragDragging = false;
+                }
+            }
+        }
+
+        if (installedExitTimer >= 0.0f)
+        {
+            installedExitTimer -= dt;
+            if (installedExitTimer <= 0.0f) break;
+        }
+
         if (state == AppState::Ready)
         {
             Rectangle playBtn = {w * 0.5f - 200.0f, h * 0.62f, 400.0f, 84.0f};
@@ -631,57 +751,76 @@ int main()
         }
         else if (state == AppState::Installing)
         {
-            // Drag-to-Applications prompt for macOS.
+            // Drag-to-Applications: the tank icon is the real install control.
             DrawText("INSTALL WAR CHAOS", w / 2 - MeasureText("INSTALL WAR CHAOS", 24) / 2,
-                     h * 0.30f, 24, {217, 119, 6, 255});
-            DrawText("Drag War Chaos Launcher to your Applications folder",
-                     w / 2 - MeasureText("Drag War Chaos Launcher to your Applications folder", 16) / 2,
-                     h * 0.40f, 16, {200, 210, 215, 240});
-            DrawText("then open it from there", w / 2 - MeasureText("then open it from there", 16) / 2,
-                     h * 0.44f, 16, {200, 210, 215, 240});
+                     h * 0.22f, 24, {217, 119, 6, 255});
+            const char* installPrompt = "Drag the firing tank into the red Applications folder";
+            DrawText(installPrompt, w / 2 - MeasureText(installPrompt, 16) / 2,
+                     h * 0.34f, 16, {200, 210, 215, 240});
 
-            // Visual Applications folder box.
-            Rectangle appBox = {w * 0.5f - 150.0f, h * 0.52f, 300.0f, 90.0f};
-            DrawRectangleRounded(appBox, 0.1f, 8, {34, 30, 26, 255});
-            DrawRectangleRoundedLines(appBox, 0.1f, 2.0f, GOLD);
-            DrawText("APPLICATIONS", w / 2 - MeasureText("APPLICATIONS", 14) / 2,
-                     static_cast<int>(appBox.y + 22), 14, GOLD);
+            Rectangle tankRect = {w * 0.25f - 45.0f, h * 0.55f - 45.0f, 90.0f, 90.0f};
+            Rectangle appBox = {w * 0.75f - 55.0f, h * 0.55f - 55.0f, 110.0f, 110.0f};
+            bool tankHover = CheckCollisionPointRec(mouse, tankRect);
+            bool appHover = CheckCollisionPointRec(mouse, appBox);
 
-            // Arrow pointing into box.
-            DrawText("--->", w / 2 - 20, h * 0.46f, 20, {217, 119, 6, 255});
+            // Shot trail toward the target makes the action readable before the drag starts.
+            Vector2 shotStart = {tankRect.x + tankRect.width*0.88f, tankRect.y + tankRect.height*0.33f};
+            Vector2 shotEnd = {appBox.x + appBox.width*0.20f, appBox.y + appBox.height*0.42f};
+            DrawLineEx(shotStart, shotEnd, 2.0f, {217, 119, 6, 55});
+            float shotT = std::fmod(time*0.85f, 1.0f);
+            DrawCircle(static_cast<int>(shotStart.x + (shotEnd.x - shotStart.x)*shotT),
+                       static_cast<int>(shotStart.y + (shotEnd.y - shotStart.y)*shotT),
+                       4.0f, {255, 170, 58, 180});
 
-            // Install now button (attempts auto-move).
-            Rectangle installBtn = {w * 0.5f - 150.0f, h * 0.68f, 300.0f, 56.0f};
-            bool installHover = CheckCollisionPointRec(mouse, installBtn);
-            Color installColor = installHover ? Color{58, 48, 34, 255} : Color{34, 30, 26, 255};
-            DrawRectangleRec(installBtn, installColor);
-            DrawRectangleRoundedLines(installBtn, 0.2f, 2.0f, GOLD);
-            const char* instText = installRequested ? "MOVING…" : "INSTALL TO APPLICATIONS";
-            DrawText(instText, static_cast<int>(installBtn.x + installBtn.width / 2 - MeasureText(instText, 18) / 2),
-                     static_cast<int>(installBtn.y + 16), 18, {232, 214, 178, 255});
+            // Draggable tank icon.
+            DrawRectangleRounded(tankRect, 0.2f, 8, dragDragging ? Color{52, 50, 32, 245} : Color{24, 34, 38, 245});
+            DrawRectangleRoundedLines(tankRect, 0.2f, 8, tankHover || dragDragging ? GOLD : Color{150, 160, 170, 255});
+            DrawLauncherTankIcon(tankRect, dragDragging || std::fmod(time, 1.4f) < 0.24f);
+            const char* tankLabel = tankHover || dragDragging ? "DRAG ME" : "WAR CHAOS";
+            DrawText(tankLabel, static_cast<int>(tankRect.x + tankRect.width / 2 - MeasureText(tankLabel, 10) / 2),
+                     static_cast<int>(tankRect.y + tankRect.height - 14), 10, GOLD);
 
-            if (installHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            // Red Applications folder target.
+            Color redFolder = dragCompleted ? Color{120, 42, 36, 255} : Color{174, 42, 34, 255};
+            Color targetEdge = dragCompleted ? GREEN : (appHover || dragDragging ? GOLD : Color{230, 92, 76, 255});
+            DrawRectangleRounded(appBox, 0.15f, 8, {32, 22, 20, 245});
+            DrawRectangleRoundedLines(appBox, 0.15f, 8, targetEdge);
+            DrawRectangleRounded({appBox.x + 12.0f, appBox.y + 22.0f, 38.0f, 18.0f}, 0.2f, 5, redFolder);
+            DrawRectangleRounded({appBox.x + 8.0f, appBox.y + 34.0f, appBox.width - 16.0f, 54.0f}, 0.12f, 6, redFolder);
+            DrawRectangleRoundedLines({appBox.x + 8.0f, appBox.y + 34.0f, appBox.width - 16.0f, 54.0f}, 0.12f, 6, {230, 92, 76, 255});
+            DrawText("APPLICATIONS", static_cast<int>(appBox.x + appBox.width / 2 - MeasureText("APPLICATIONS", 10) / 2),
+                     static_cast<int>(appBox.y + 55), 10, RAYWHITE);
+            DrawText("folder", static_cast<int>(appBox.x + appBox.width / 2 - MeasureText("folder", 10) / 2),
+                     static_cast<int>(appBox.y + 71), 10, {255, 190, 178, 230});
+
+            if (dragDragging)
             {
-                installRequested = true;
-#if defined(__APPLE__)
-                // Attempt to move the app bundle to /Applications.
-                std::string appPath = binDir + "/War Chaos Launcher.app";
-                std::string destPath = "/Applications/War Chaos Launcher.app";
-                std::string mvCmd = "mv -f " + ShellQuote(appPath.c_str()) + " " + ShellQuote(destPath.c_str());
-                int rc = std::system(mvCmd.c_str());
-                if (rc == 0)
-                {
-                    // Relaunch from Applications.
-                    std::string openCmd = "open " + ShellQuote(destPath.c_str());
-                    std::system(openCmd.c_str());
-                }
-#endif
+                Rectangle dragTank = {dragPos.x - 45.0f, dragPos.y - 45.0f, 90.0f, 90.0f};
+                DrawRectangleRounded(dragTank, 0.2f, 8, Color{52, 42, 24, 235});
+                DrawRectangleRoundedLines(dragTank, 0.2f, 8, GOLD);
+                DrawLauncherTankIcon(dragTank, true);
+                DrawLineEx({tankRect.x + tankRect.width / 2, tankRect.y + tankRect.height / 2},
+                           {dragPos.x, dragPos.y}, 3.0f, {217, 119, 6, 150});
+            }
+
+            if (dragCompleted)
+            {
+                DrawText("INSTALLED TO APPLICATIONS!", w / 2 - MeasureText("INSTALLED TO APPLICATIONS!", 20) / 2,
+                         h * 0.72f, 20, GREEN);
+                DrawText("Launching from Applications…", w / 2 - MeasureText("Launching from Applications…", 14) / 2,
+                         h * 0.77f, 14, {150, 160, 170, 220});
+            }
+            else if (!installError.empty())
+            {
+                Color errorColor = {235, 92, 72, 255};
+                DrawText(installError.c_str(), w / 2 - MeasureText(installError.c_str(), 14) / 2,
+                         h * 0.73f, 14, errorColor);
             }
 
             // Or skip install.
             DrawText("or click PLAY to run from current location", w / 2 - MeasureText("or click PLAY to run from current location", 13) / 2,
                      h * 0.82f, 13, {150, 160, 162, 200});
-            Rectangle playBtn = {w * 0.5f - 150.0f, h * 0.88f, 300.0f, 56.0f};
+            Rectangle playBtn = {w * 0.5f - 150.0f, h * 0.86f, 300.0f, 56.0f};
             bool playHover = CheckCollisionPointRec(mouse, playBtn);
             Color playColor = playHover ? Color{58, 48, 34, 255} : Color{34, 30, 26, 255};
             DrawRectangleRec(playBtn, playColor);

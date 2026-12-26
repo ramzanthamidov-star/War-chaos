@@ -1,6 +1,8 @@
 #include "gamedata.h"
 
+#include <chrono>
 #include <filesystem>
+#include <system_error>
 
 // raylib already provides GetApplicationDirectory() (the directory containing
 // the running executable). Client asset/config paths resolve against it so the
@@ -14,6 +16,18 @@ std::string AppRelativePath(const char* relative)
 // ---- Shell quoting for safe popen/curl command lines ----
 std::string ShellQuote(const char* s)
 {
+#if defined(_WIN32)
+    // Windows command lines use double quotes; the C runtime treats \" as a
+    // literal quote inside a quoted argument.
+    std::string out = "\"";
+    for (const char* p = s; *p; ++p)
+    {
+        if (*p == '"') out += "\\\"";
+        else out += *p;
+    }
+    out += "\"";
+    return out;
+#else
     std::string out = "'";
     for (const char* p = s; *p; ++p)
     {
@@ -27,6 +41,42 @@ std::string ShellQuote(const char* s)
         }
     }
     out += "'";
+    return out;
+#endif
+}
+
+// Quote a value as JSON. ShellQuote is only for the shell; using it inside a
+// JSON document produces single-quoted strings that Supabase correctly rejects.
+static std::string JsonQuote(const std::string& value)
+{
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out = "\"";
+    for (unsigned char c : value)
+    {
+        switch (c)
+        {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20)
+                {
+                    out += "\\u00";
+                    out += hex[c >> 4];
+                    out += hex[c & 0x0f];
+                }
+                else
+                {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    out += "\"";
     return out;
 }
 
@@ -58,6 +108,9 @@ std::string gCloudAccessToken;
 std::string gCloudStatus;
 std::atomic<bool> gCloudBusy{false};
 bool gCloudLoadDone = false;
+bool gCloudIsDeveloper = false;
+bool gCloudDevPinEntered = false;
+std::string gCloudDevPinInput;
 
 std::string CloudEmailForCallsign(const std::string& callsign)
 {
@@ -118,7 +171,42 @@ static unsigned long long JsonULLValue(const std::string& json, const std::strin
 // Build the Supabase REST URL with the apikey query param.
 static std::string SupabaseUrl(const std::string& path)
 {
-    return std::string(kSupabaseUrl) + path + "?apikey=" + kSupabaseKey;
+    char separator = path.find('?') == std::string::npos ? '?' : '&';
+    return std::string(kSupabaseUrl) + path + separator + "apikey=" + kSupabaseKey;
+}
+
+// POST/PATCH JSON through a temporary file instead of embedding credentials in
+// the curl command line. Besides keeping passwords out of process listings,
+// this avoids the incompatible quoting rules of POSIX shells and cmd.exe.
+static std::string CurlJsonRequest(const char* method, const std::string& url, const std::string& json,
+                                   const std::string& bearerToken = "", const std::string& prefer = "")
+{
+    static std::atomic<unsigned long long> tempCounter{0};
+    unsigned long long stamp = static_cast<unsigned long long>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    std::filesystem::path tempPath = std::filesystem::temp_directory_path()
+        / ("warchaos-" + std::to_string(stamp) + "-" + std::to_string(tempCounter++) + ".json");
+    {
+        std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+        if (!file) return "";
+        file << json;
+    }
+
+    std::string tempString = tempPath.string();
+    std::string cmd = "curl -s -X ";
+    cmd += method;
+    cmd += " " + ShellQuote(url.c_str());
+    cmd += " -H \"apikey: " + std::string(kSupabaseKey) + "\" ";
+    if (!bearerToken.empty()) cmd += "-H \"Authorization: Bearer " + bearerToken + "\" ";
+    cmd += "-H \"Content-Type: application/json\" ";
+    if (!prefer.empty()) cmd += "-H \"Prefer: " + prefer + "\" ";
+    cmd += "--data-binary " + ShellQuote(tempString.c_str());
+
+    std::string response = CurlCapture(cmd);
+    std::error_code ec;
+    std::filesystem::remove(tempPath, ec);
+    return response;
 }
 
 // ---- Cloud login (background thread friendly; caller must run on std::thread) ----
@@ -126,15 +214,10 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
 {
     std::string email = CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=password";
-    std::string json = "{\"email\":" + ShellQuote(email.c_str()) +
-                       ",\"password\":" + ShellQuote(password.c_str()) + "}";
+    std::string json = "{\"email\":" + JsonQuote(email) +
+                       ",\"password\":" + JsonQuote(password) + "}";
 
-    std::string cmd = "curl -s -X POST " + ShellQuote(url.c_str()) +
-                      " -H \"apikey: " + kSupabaseKey + "\" " +
-                      "-H \"Content-Type: application/json\" " +
-                      "-d " + ShellQuote(json.c_str());
-
-    std::string resp = CurlCapture(cmd);
+    std::string resp = CurlJsonRequest("POST", url, json);
     if (resp.empty()) return false;
 
     gCloudAccessToken = JsonStringValue(resp, "access_token");
@@ -147,49 +230,17 @@ static bool CloudDoRegister(const std::string& callsign, const std::string& pass
 {
     std::string email = CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/signup";
-    std::string json = "{\"email\":" + ShellQuote(email.c_str()) +
-                       ",\"password\":" + ShellQuote(password.c_str()) +
-                       ",\"data\":{\"callsign\":" + ShellQuote(callsign.c_str()) + "}}";
+    std::string json = "{\"email\":" + JsonQuote(email) +
+                       ",\"password\":" + JsonQuote(password) +
+                       ",\"data\":{\"callsign\":" + JsonQuote(callsign) + "}}";
 
-    std::string cmd = "curl -s -X POST " + ShellQuote(url.c_str()) +
-                      " -H \"apikey: " + kSupabaseKey + "\" " +
-                      "-H \"Content-Type: application/json\" " +
-                      "-d " + ShellQuote(json.c_str());
-
-    std::string resp = CurlCapture(cmd);
+    std::string resp = CurlJsonRequest("POST", url, json);
     if (resp.empty()) return false;
 
     // On success, Supabase returns the user including access_token and id.
     gCloudAccessToken = JsonStringValue(resp, "access_token");
     gCloudUserId = JsonStringValue(resp, "id");
     return !gCloudAccessToken.empty() && !gCloudUserId.empty();
-}
-
-// ---- Cloud load progress ----
-static bool CloudDoLoadProgress()
-{
-    if (gCloudUserId.empty()) return false;
-    std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
-    std::string cmd = "curl -s " + ShellQuote(url.c_str()) +
-                      " -H \"apikey: " + kSupabaseKey + "\" " +
-                      "-H \"Authorization: Bearer " + gCloudAccessToken + "\"";
-
-    std::string resp = CurlCapture(cmd);
-    if (resp.empty()) return false;
-
-    // Supabase returns a JSON array: [{...}] or []
-    size_t firstBrace = resp.find('{');
-    if (firstBrace == std::string::npos) return false;
-    std::string obj = resp.substr(firstBrace);
-
-    int metal = JsonIntValue(obj, "thunder_metal");
-    unsigned long long aircraft = JsonULLValue(obj, "unlocked_aircraft");
-    unsigned long long tanks = JsonULLValue(obj, "unlocked_tanks");
-    std::string upgrades = JsonStringValue(obj, "tank_upgrades");
-
-    // Apply to globals
-    // (caller passes references; here we set globals that the caller reads)
-    return true;
 }
 
 void CloudLogin(const std::string& callsign, const std::string& password)
@@ -262,21 +313,28 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
         for (int line = 0; line < 4; ++line)
             upgrades += static_cast<char>('0' + g_tankUpgrades[i][line]);
 
-    std::string url = std::string(kSupabaseUrl) + "/rest/v1/profiles?id=eq." + gCloudUserId;
-    std::string json = "{\"thunder_metal\":" + std::to_string(thunderMetal) +
-                       ",\"unlocked_aircraft\":" + std::to_string(unlockedMask) +
-                       ",\"unlocked_tanks\":" + std::to_string(tankMask) +
-                       ",\"tank_upgrades\":" + ShellQuote(upgrades.c_str()) + "}";
+    const std::string userId = gCloudUserId;
+    const std::string accessToken = gCloudAccessToken;
+    std::string progressJson = "\"thunder_metal\":" + std::to_string(thunderMetal) +
+                               ",\"unlocked_aircraft\":" + std::to_string(unlockedMask) +
+                               ",\"unlocked_tanks\":" + std::to_string(tankMask) +
+                               ",\"tank_upgrades\":" + JsonQuote(upgrades);
 
-    std::string cmd = "curl -s -X PATCH " + ShellQuote(url.c_str()) +
-                      " -H \"apikey: " + kSupabaseKey + "\" " +
-                      "-H \"Authorization: Bearer " + gCloudAccessToken + "\" " +
-                      "-H \"Content-Type: application/json\" " +
-                      "-d " + ShellQuote(json.c_str());
+    std::string patchUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles?id=eq." + userId;
+    std::string patchJson = "{" + progressJson + "}";
 
-    // Detached background thread: fire and forget.
-    std::thread([cmd]() {
-        CurlCapture(cmd);
+    // If the profile trigger is absent, PATCH matches zero rows. In that case
+    // upsert the row instead of silently losing a new player's first save.
+    std::string upsertUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles";
+    std::string upsertJson = "{\"id\":" + JsonQuote(userId) + "," + progressJson + "}";
+
+    std::thread([patchUrl, patchJson, upsertUrl, upsertJson, accessToken]() {
+        std::string response = CurlJsonRequest("PATCH", patchUrl, patchJson, accessToken, "return=representation");
+        size_t first = response.find_first_not_of(" \t\r\n");
+        size_t last = response.find_last_not_of(" \t\r\n");
+        std::string trimmed = first == std::string::npos ? "" : response.substr(first, last - first + 1);
+        if (trimmed.empty() || trimmed == "[]")
+            CurlJsonRequest("POST", upsertUrl, upsertJson, accessToken, "resolution=merge-duplicates");
     }).detach();
 }
 
@@ -644,11 +702,29 @@ int GetAircraftUnlockCost(const AircraftSpec& spec)
 
 
 
+unsigned long long FullUnlockMask(int count)
+{
+    if (count >= 64) return ~0ULL;
+    if (count <= 0) return 0ULL;
+    return (1ULL << count) - 1ULL;
+}
+
+
+
 bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask)
 {
-    if (kDevUnlockAll) return true;
+    if (DeveloperUnlockAll()) return true;
     if (GetAircraftSpec(specIndex).tier == 1) return true;
     return (unlockedMask & (1ULL << specIndex)) != 0;
+}
+
+
+
+bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
+{
+    if (DeveloperUnlockAll()) return true;
+    if (GetTankSpec(specIndex).tier == 1) return true;
+    return (tankMask & (1ULL << specIndex)) != 0;
 }
 
 

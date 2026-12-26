@@ -223,8 +223,11 @@ int main(int argc, char** argv)
     std::string loginPassword;
     int callsignCursor = 0;
     int passwordCursor = 0;
+    int pinCursor = 0;
     bool callsignFocused = true;
     bool passwordFocused = false;
+    bool pinFocused = false;
+    std::string pendingDevPin;
     float blinkTimer = 0.0f;
     bool gCloudLoadStarted = false;
 
@@ -804,6 +807,14 @@ int main(int argc, char** argv)
                             passwordCursor++;
                         }
                     }
+                    else if (pinFocused)
+                    {
+                        if (std::isdigit(static_cast<unsigned char>(key)) && gCloudDevPinInput.size() < 5)
+                        {
+                            gCloudDevPinInput.insert(gCloudDevPinInput.begin() + pinCursor, static_cast<char>(key));
+                            pinCursor++;
+                        }
+                    }
                 }
                 key = GetCharPressed();
             }
@@ -821,24 +832,59 @@ int main(int argc, char** argv)
                     loginPassword.erase(loginPassword.begin() + passwordCursor - 1);
                     passwordCursor--;
                 }
+                else if (pinFocused && pinCursor > 0)
+                {
+                    gCloudDevPinInput.erase(gCloudDevPinInput.begin() + pinCursor - 1);
+                    pinCursor--;
+                }
             }
 
-            // Tab switches focus between fields
+            // Tab cycles callsign -> password -> developer PIN -> callsign.
             if (IsKeyPressed(KEY_TAB))
             {
-                callsignFocused = !callsignFocused;
-                passwordFocused = !passwordFocused;
+                if (callsignFocused)
+                {
+                    callsignFocused = false;
+                    passwordFocused = true;
+                    pinFocused = false;
+                }
+                else if (passwordFocused)
+                {
+                    callsignFocused = false;
+                    passwordFocused = false;
+                    pinFocused = true;
+                }
+                else
+                {
+                    callsignFocused = true;
+                    passwordFocused = false;
+                    pinFocused = false;
+                }
             }
 
             // Mouse input
             Vector2 menuMouse = GetMousePosition();
             int w = GetScreenWidth();
             int h = GetScreenHeight();
-            Rectangle callsignField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.40f, 400.0f, 44.0f};
-            Rectangle passwordField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.48f, 400.0f, 44.0f};
-            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.58f, 260.0f, 52.0f};
-            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.66f, 260.0f, 52.0f};
-            Rectangle guestBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.74f, 260.0f, 52.0f};
+            Rectangle callsignField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.38f, 400.0f, 44.0f};
+            Rectangle passwordField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.46f, 400.0f, 44.0f};
+            Rectangle pinField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.54f, 400.0f, 44.0f};
+            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.64f, 260.0f, 52.0f};
+            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.72f, 260.0f, 52.0f};
+            Rectangle guestBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.80f, 260.0f, 52.0f};
+
+            auto beginAuth = [&](bool registering)
+            {
+                if (loginCallsign.empty() || loginPassword.empty()) return;
+                pendingDevPin = gCloudDevPinInput;
+                gCloudIsDeveloper = false;
+                gCloudDevPinEntered = false;
+                gCloudBusy = true;
+                std::thread([callsign = loginCallsign, password = loginPassword, registering]() {
+                    if (registering) CloudRegister(callsign, password);
+                    else CloudLogin(callsign, password);
+                }).detach();
+            };
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
@@ -846,33 +892,30 @@ int main(int argc, char** argv)
                 {
                     callsignFocused = true;
                     passwordFocused = false;
+                    pinFocused = false;
                     callsignCursor = static_cast<int>(loginCallsign.size());
                 }
                 else if (CheckCollisionPointRec(menuMouse, passwordField))
                 {
                     passwordFocused = true;
                     callsignFocused = false;
+                    pinFocused = false;
                     passwordCursor = static_cast<int>(loginPassword.size());
+                }
+                else if (CheckCollisionPointRec(menuMouse, pinField))
+                {
+                    pinFocused = true;
+                    callsignFocused = false;
+                    passwordFocused = false;
+                    pinCursor = static_cast<int>(gCloudDevPinInput.size());
                 }
                 else if (CheckCollisionPointRec(menuMouse, loginBtn) && !gCloudBusy)
                 {
-                    if (!loginCallsign.empty() && !loginPassword.empty())
-                    {
-                        gCloudBusy = true;
-                        std::thread([callsign = loginCallsign, password = loginPassword]() {
-                            CloudLogin(callsign, password);
-                        }).detach();
-                    }
+                    beginAuth(false);
                 }
                 else if (CheckCollisionPointRec(menuMouse, registerBtn) && !gCloudBusy)
                 {
-                    if (!loginCallsign.empty() && !loginPassword.empty())
-                    {
-                        gCloudBusy = true;
-                        std::thread([callsign = loginCallsign, password = loginPassword]() {
-                            CloudRegister(callsign, password);
-                        }).detach();
-                    }
+                    beginAuth(true);
                 }
                 else if (CheckCollisionPointRec(menuMouse, guestBtn))
                 {
@@ -883,37 +926,59 @@ int main(int argc, char** argv)
                 {
                     callsignFocused = false;
                     passwordFocused = false;
+                    pinFocused = false;
                 }
             }
 
             // Enter submits login
-            if (IsKeyPressed(KEY_ENTER) && !gCloudBusy)
+            if (IsKeyPressed(KEY_ENTER) && !gCloudBusy) beginAuth(false);
+
+            if (!gCloudLoggedIn && !gCloudBusy && !gCloudLoadStarted && !pendingDevPin.empty())
+                pendingDevPin.clear();
+
+            // Auth thread completed: validate the optional developer PIN before
+            // trusting the session, then load the cloud save on a background thread.
+            if (gCloudLoggedIn && !gCloudBusy && !gCloudLoadStarted)
             {
-                if (!loginCallsign.empty() && !loginPassword.empty())
+                bool pinAttempted = !pendingDevPin.empty();
+                bool pinAccepted = pinAttempted && pendingDevPin == kDevPin;
+                if (pinAttempted && !pinAccepted)
                 {
+                    gCloudLoggedIn = false;
+                    gCloudCallsign.clear();
+                    gCloudUserId.clear();
+                    gCloudAccessToken.clear();
+                    gCloudIsDeveloper = false;
+                    gCloudDevPinEntered = false;
+                    gCloudStatus = "Invalid developer PIN";
+                    pendingDevPin.clear();
+                }
+                else
+                {
+                    gCloudIsDeveloper = pinAccepted;
+                    gCloudDevPinEntered = pinAccepted;
+                    gCloudLoadStarted = true;
+                    gCloudLoadDone = false;
                     gCloudBusy = true;
-                    std::thread([callsign = loginCallsign, password = loginPassword]() {
-                        CloudLogin(callsign, password);
+                    std::thread([&]() {
+                        CloudLoadProgress(thunderMetal, unlockedMask, tankMask);
+                        gCloudLoadDone = true;
+                        gCloudBusy = false;
                     }).detach();
                 }
             }
 
-            // Auth thread completed: start cloud save load on a background thread
-            if (gCloudLoggedIn && !gCloudBusy && !gCloudLoadStarted)
-            {
-                gCloudLoadStarted = true;
-                gCloudLoadDone = false;
-                gCloudBusy = true;
-                std::thread([&]() {
-                    CloudLoadProgress(thunderMetal, unlockedMask, tankMask);
-                    gCloudLoadDone = true;
-                    gCloudBusy = false;
-                }).detach();
-            }
-
-            // Cloud save loaded: enter the game - go to tutorial first
+            // Cloud save loaded: a correct PIN permanently grants the account
+            // the full roster through the normal cloud progression fields.
             if (gCloudLoggedIn && !gCloudBusy && gCloudLoadStarted && gCloudLoadDone)
             {
+                if (gCloudIsDeveloper)
+                {
+                    unlockedMask = FullUnlockMask(kAircraftSpecCount);
+                    tankMask = FullUnlockMask(kTankSpecCount);
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    gCloudStatus = "Developer access granted — all vehicles unlocked";
+                }
                 screen = GameScreen::Tutorial;
                 continue;
             }
@@ -975,6 +1040,22 @@ int main(int argc, char** argv)
                 passDisplay.insert(passDisplay.begin() + passwordCursor, '_');
             DrawText(passDisplay.c_str(), static_cast<int>(pf.x + 12), static_cast<int>(pf.y + 10), 20, RAYWHITE);
 
+            // Optional developer PIN field. Normal players leave this blank and
+            // use the regular Thunder Metal grind.
+            Rectangle pinf = pinField;
+            Color pinColor = pinFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
+            DrawRectangleRounded(pinf, 0.15f, 8, Color{20, 24, 28, 255});
+            DrawRectangleRoundedLines(pinf, 0.15f, 2.0f, pinColor);
+            DrawText("DEVELOPER PIN (OPTIONAL)", static_cast<int>(pinf.x), static_cast<int>(pinf.y) - 24, 16, Color{180, 168, 170, 230});
+            std::string pinDisplay;
+            for (size_t i = 0; i < gCloudDevPinInput.size(); ++i) pinDisplay += '*';
+            if (pinFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
+                pinDisplay.insert(pinDisplay.begin() + pinCursor, '_');
+            if (!pinDisplay.empty())
+                DrawText(pinDisplay.c_str(), static_cast<int>(pinf.x + 12), static_cast<int>(pinf.y + 10), 20, RAYWHITE);
+            else if (!pinFocused)
+                DrawText("leave blank for a normal account", static_cast<int>(pinf.x + 12), static_cast<int>(pinf.y + 12), 16, Color{105, 112, 116, 220});
+
             // Buttons
             Color loginColor = gCloudBusy ? Color{80, 80, 80, 255} : Color{34, 50, 58, 245};
             DrawRectangleRounded(loginBtn, 0.2f, 8, loginColor);
@@ -1001,7 +1082,7 @@ int main(int argc, char** argv)
             {
                 Color statusColor = gCloudLoggedIn ? GOLD : Color{220, 100, 80, 255};
                 DrawText(gCloudStatus.c_str(), w/2 - MeasureText(gCloudStatus.c_str(), 16)/2,
-                         static_cast<int>(h*0.84f), 16, statusColor);
+                         static_cast<int>(h*0.89f), 16, statusColor);
             }
 
             // Hint
@@ -1300,7 +1381,7 @@ int main(int argc, char** argv)
                 // or join decided automatically by what the LAN already has.
                 Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
                 int mpSpec = base + selectedTankRow;
-                bool mpUnlocked = kDevUnlockAll || GetTankSpec(mpSpec).tier == 1 || (tankMask & (1ULL << mpSpec)) != 0;
+                bool mpUnlocked = IsTankUnlocked(mpSpec, tankMask);
                 if (CheckCollisionPointRec(menuMouse, mpBtn) && mpUnlocked)
                 {
                     lan = LanSession{};
@@ -1322,8 +1403,7 @@ int main(int argc, char** argv)
             }
 
             int specIndex = base + selectedTankRow;
-            const TankSpec& spec = GetTankSpec(specIndex);
-            bool unlocked = kDevUnlockAll || spec.tier == 1 || (tankMask & (1ULL << specIndex)) != 0;
+            bool unlocked = IsTankUnlocked(specIndex, tankMask);
 
             if (deploy && unlocked)
             {
