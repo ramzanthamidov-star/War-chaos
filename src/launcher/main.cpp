@@ -13,6 +13,7 @@
 #include <vector>
 #if !defined(_WIN32)
     #include <unistd.h>
+    #include <fcntl.h>
     #include <sys/types.h>
     #include <sys/wait.h>
     #include <sys/stat.h>
@@ -75,10 +76,14 @@ static std::string BinDir()
 #if defined(__APPLE__)
 // The executable lives at War Chaos Launcher.app/Contents/MacOS; the install
 // operation must move the bundle two levels above that, not a nonexistent
-// ".app" inside MacOS.
+// ".app" inside MacOS. Canonicalize so AppTranslocation (quarantined downloads)
+// and symlink cases resolve to the real on-disk location.
 static std::string MacAppBundlePath(const std::string& executableDir)
 {
-    std::filesystem::path bundle = std::filesystem::path(executableDir).parent_path().parent_path();
+    std::error_code ec;
+    std::filesystem::path bundle = std::filesystem::weakly_canonical(
+        std::filesystem::path(executableDir).parent_path().parent_path(), ec);
+    if (ec) bundle = std::filesystem::path(executableDir).parent_path().parent_path();
     if (bundle.extension() == ".app") return bundle.string();
     return "";
 }
@@ -828,6 +833,11 @@ int main(int argc, char** argv)
     float time = 0.0f;
     while (!WindowShouldClose())
     {
+        // Reap any exited child processes (e.g. the game client) so the
+        // launcher never accumulates zombie entries.
+#if !defined(_WIN32)
+        while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+#endif
         float dt = std::min(GetFrameTime(), 0.05f);
         time += dt;
         animTime += dt;
@@ -1003,8 +1013,14 @@ int main(int argc, char** argv)
             installPrompted = true;
 #if defined(__APPLE__)
             std::string bundlePath = MacAppBundlePath(binDir);
-            bool alreadyInApplications = !bundlePath.empty()
-                && std::filesystem::path(bundlePath).parent_path() == std::filesystem::path("/Applications");
+            bool alreadyInApplications = false;
+            if (!bundlePath.empty())
+            {
+                std::error_code ec;
+                auto bundleCanon = std::filesystem::weakly_canonical(bundlePath, ec);
+                auto appsCanon = std::filesystem::weakly_canonical(std::filesystem::path("/Applications"), ec);
+                if (!ec) alreadyInApplications = (bundleCanon.parent_path() == appsCanon);
+            }
             if (bundlePath.empty() || alreadyInApplications)
             {
                 state = AppState::Ready;
@@ -1067,20 +1083,36 @@ int main(int argc, char** argv)
                                 // Moving the bundle is a rename on the same volume, so even a
                                 // bundle containing the downloaded client installs immediately.
                                 std::string mvCmd = "mv -n " + ShellQuote(bundlePath) + " " + ShellQuote(destPath);
-                                std::system(mvCmd.c_str());
+                                if (std::system(mvCmd.c_str()) != 0)
+                                {
+                                    installError = "Could not move the app to /Applications. Check folder permissions, then try again.";
+                                }
+                                else if (FileExists(destPath))
+                                {
+                                    dragCompleted = true;
+                                    updateStatus = "installed — launching from Applications";
+                                    std::string openCmd = "open " + ShellQuote(destPath);
+                                    if (std::system(openCmd.c_str()) != 0)
+                                    {
+                                        installError = "App installed, but macOS could not open it. Launch it from /Applications manually.";
+                                    }
+                                    installedExitTimer = 1.4f;
+                                }
+                                else
+                                {
+                                    installError = "Could not move the app to /Applications. Check folder permissions, then try again.";
+                                }
                             }
-
-                            if (FileExists(destPath))
+                            else
                             {
                                 dragCompleted = true;
                                 updateStatus = "installed — launching from Applications";
                                 std::string openCmd = "open " + ShellQuote(destPath);
-                                std::system(openCmd.c_str());
+                                if (std::system(openCmd.c_str()) != 0)
+                                {
+                                    installError = "App already installed, but macOS could not open it. Launch it from /Applications manually.";
+                                }
                                 installedExitTimer = 1.4f;
-                            }
-                            else
-                            {
-                                installError = "Could not move the app to /Applications. Check folder permissions, then try again.";
                             }
                         }
                         else
@@ -1187,6 +1219,10 @@ int main(int argc, char** argv)
 
             if (launching)
             {
+                // Silence launcher audio while the game runs; the launcher
+                // window stays open and the user can relaunch later.
+                if (musicLoaded) PauseMusicStream(music);
+
 #if defined(_WIN32)
                 // Windows: spawn the game detached and non-blocking.
                 char* argv[] = {(char*)gameExe.c_str(), nullptr};
@@ -1195,12 +1231,30 @@ int main(int argc, char** argv)
                 pid_t pid = fork();
                 if (pid == 0)
                 {
+                    // Detach from the controlling terminal so the game keeps
+                    // running even if the launcher window is closed.
+                    setsid();
+                    // Redirect stdio to /dev/null: the game has no tty and
+                    // must not inherit the launcher's stdout/stderr.
+                    int devnull = open("/dev/null", O_RDWR);
+                    if (devnull >= 0)
+                    {
+                        dup2(devnull, STDIN_FILENO);
+                        dup2(devnull, STDOUT_FILENO);
+                        dup2(devnull, STDERR_FILENO);
+                        if (devnull > STDERR_FILENO) close(devnull);
+                    }
                     chdir(binDir.c_str());
                     execl(gameExe.c_str(), gameExe.c_str(), static_cast<char*>(nullptr));
                     _exit(1);
                 }
+                // Reap any previously-exited children (e.g. a game that quit)
+                // so we never accumulate zombie processes.
+                while (waitpid(-1, nullptr, WNOHANG) > 0) {}
 #endif
-                // Keep the launcher running; do not close the window or exit.
+                // Allow re-launch on the next Play click; do not close the
+                // window or exit the launcher loop.
+                launching = false;
             }
         }
 

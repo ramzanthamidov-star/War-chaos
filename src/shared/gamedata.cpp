@@ -4,6 +4,10 @@
 #include <filesystem>
 #include <system_error>
 
+// Header-only JSON parser (vendored at vendor/include/nlohmann/json.hpp).
+#include "nlohmann/json.hpp"
+using nlohmann::json;
+
 // raylib already provides GetApplicationDirectory() (the directory containing
 // the running executable). Client asset/config paths resolve against it so the
 // packaged client works from any working directory instead of a hardcoded
@@ -43,41 +47,6 @@ std::string ShellQuote(const char* s)
     out += "'";
     return out;
 #endif
-}
-
-// Quote a value as JSON. ShellQuote is only for the shell; using it inside a
-// JSON document produces single-quoted strings that Supabase correctly rejects.
-static std::string JsonQuote(const std::string& value)
-{
-    static constexpr char hex[] = "0123456789abcdef";
-    std::string out = "\"";
-    for (unsigned char c : value)
-    {
-        switch (c)
-        {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20)
-                {
-                    out += "\\u00";
-                    out += hex[c >> 4];
-                    out += hex[c & 0x0f];
-                }
-                else
-                {
-                    out += static_cast<char>(c);
-                }
-                break;
-        }
-    }
-    out += "\"";
-    return out;
 }
 
 // Run a shell command and capture stdout. Returns empty string on failure.
@@ -121,87 +90,65 @@ std::string CloudEmailForCallsign(const std::string& callsign)
     return email;
 }
 
-// ---- Tiny JSON value extraction (no external JSON dependency) ----
-static std::string JsonStringValue(const std::string& json, const std::string& key)
+// ---- JSON parsing with nlohmann::json (replaces fragile substring matchers) ----
+
+namespace
 {
-    std::string search = "\"" + key + "\"";
-    size_t pos = json.find(search);
-    if (pos == std::string::npos) return "";
-    pos = json.find(':', pos);
-    if (pos == std::string::npos) return "";
-    pos = json.find('"', pos);          // opening quote of value
-    if (pos == std::string::npos) return "";
-    size_t end = json.find('"', pos + 1); // closing quote
-    if (end == std::string::npos) return "";
-    return json.substr(pos + 1, end - pos - 1);
+// Extract the auth error message from a Supabase error response.
+std::string JsonAuthErrorMessage(const std::string& json)
+{
+    try
+    {
+        auto value = json::parse(json);
+        std::string message = value.value("msg", std::string{});
+        if (message.empty()) message = value.value("error_description", std::string{});
+        if (message.empty()) message = value.value("error", std::string{});
+        return message;
+    }
+    catch (...) {}
+    return "";
 }
 
-static int JsonIntValue(const std::string& json, const std::string& key)
+// Parse a Supabase profiles response (JSON object or single-element array) into
+// the progress out-parameters. Returns false if the payload is unusable.
+bool ParseProfilesPayload(const std::string& resp,
+                          int& thunderMetal,
+                          unsigned long long& unlockedMask,
+                          unsigned long long& tankMask,
+                          bool& isDeveloper)
 {
-    std::string search = "\"" + key + "\"";
-    size_t pos = json.find(search);
-    if (pos == std::string::npos) return 0;
-    pos = json.find(':', pos);
-    if (pos == std::string::npos) return 0;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
-    size_t end = pos;
-    while (end < json.size() && (json[end] == '-' || (json[end] >= '0' && json[end] <= '9'))) ++end;
-    if (end == pos) return 0;
-    return std::atoi(json.substr(pos, end - pos).c_str());
-}
+    try
+    {
+        auto value = json::parse(resp);
+        if (value.is_array())
+        {
+            if (value.empty()) return false;
+            value = value[0];
+        }
+        if (!value.is_object()) return false;
 
-static bool JsonBoolValue(const std::string& json, const std::string& key)
-{
-    std::string search = "\"" + key + "\"";
-    size_t pos = json.find(search);
-    if (pos == std::string::npos) return false;
-    pos = json.find(':', pos);
-    if (pos == std::string::npos) return false;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
-    return json.compare(pos, 4, "true") == 0;
-}
+        thunderMetal = value.value("thunder_metal", 0);
+        unlockedMask = static_cast<unsigned long long>(value.value("unlocked_aircraft", 0ULL));
+        tankMask = static_cast<unsigned long long>(value.value("unlocked_tanks", 0ULL));
+        isDeveloper = value.value("is_dev", false);
 
-static long long MaskToSignedBits(unsigned long long value)
-{
-    static_assert(sizeof(long long) == sizeof(unsigned long long), "progress masks need 64-bit integers");
-    long long signedValue = 0;
-    std::memcpy(&signedValue, &value, sizeof(signedValue));
-    return signedValue;
-}
+        // tank_upgrades is a 256-char string of digits 0-3: [spec][line].
+        if (value.contains("tank_upgrades") && value["tank_upgrades"].is_string())
+        {
+            const std::string& upgrades = value["tank_upgrades"].get<std::string>();
+            if (upgrades.size() >= 64 * 4)
+            {
+                for (int i = 0; i < 64 * 4; ++i)
+                    g_tankUpgrades[i / 4][i % 4] = static_cast<unsigned char>(std::min(3, upgrades[i] - '0'));
+            }
+        }
 
-static unsigned long long MaskFromSignedBits(long long value)
-{
-    unsigned long long mask = 0;
-    std::memcpy(&mask, &value, sizeof(mask));
-    return mask;
+        return true;
+    }
+    catch (...) {}
+    return false;
 }
-
-static unsigned long long JsonULLValue(const std::string& json, const std::string& key)
-{
-    std::string search = "\"" + key + "\"";
-    size_t pos = json.find(search);
-    if (pos == std::string::npos) return 0;
-    pos = json.find(':', pos);
-    if (pos == std::string::npos) return 0;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
-    bool negative = json[pos] == '-';
-    size_t end = pos + (negative ? 1 : 0);
-    while (end < json.size() && json[end] >= '0' && json[end] <= '9') ++end;
-    if (end == pos + (negative ? 1 : 0)) return 0;
-    std::string token = json.substr(pos, end - pos);
-    return negative ? MaskFromSignedBits(std::strtoll(token.c_str(), nullptr, 10))
-                    : std::strtoull(token.c_str(), nullptr, 10);
-}
-
-static std::string JsonAuthErrorMessage(const std::string& json)
-{
-    std::string message = JsonStringValue(json, "msg");
-    if (message.empty()) message = JsonStringValue(json, "error_description");
-    return message;
-}
+} // namespace
 
 // Build the Supabase REST URL with the apikey query param.
 static std::string SupabaseUrl(const std::string& path)
@@ -244,49 +191,129 @@ static std::string CurlJsonRequest(const char* method, const std::string& url, c
     return response;
 }
 
+// Validate a callsign before sending it to Supabase: non-empty, length-limited,
+// and restricted to alphanumeric plus underscore/dash so the derived email is
+// always a valid address.
+static bool CallsignValid(const std::string& callsign)
+{
+    if (callsign.empty() || callsign.size() > 24) return false;
+    for (char c : callsign)
+    {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+
 // ---- Cloud login (background thread friendly; caller must run on std::thread) ----
 static bool CloudDoLogin(const std::string& callsign, const std::string& password, std::string& errorMessage)
 {
+    if (!CallsignValid(callsign))
+    {
+        errorMessage = "Invalid callsign (use letters, numbers, _ or -, max 24 chars)";
+        return false;
+    }
+    if (password.empty())
+    {
+        errorMessage = "Password is required";
+        return false;
+    }
+
     std::string email = CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=password";
-    std::string json = "{\"email\":" + JsonQuote(email) +
-                       ",\"password\":" + JsonQuote(password) + "}";
 
-    std::string resp = CurlJsonRequest("POST", url, json);
+    json body;
+    body["email"] = email;
+    body["password"] = password;
+    std::string jsonStr = body.dump();
+
+    std::string resp = CurlJsonRequest("POST", url, jsonStr);
     if (resp.empty())
     {
         errorMessage = "Login failed: no response from server";
         return false;
     }
 
-    gCloudAccessToken = JsonStringValue(resp, "access_token");
-    gCloudUserId = JsonStringValue(resp, "id");
+    try
+    {
+        auto value = json::parse(resp);
+        gCloudAccessToken = value.value("access_token", std::string{});
+        // Supabase nests the auth user id under "user.id".
+        if (value.contains("user") && value["user"].contains("id"))
+            gCloudUserId = value["user"]["id"].get<std::string>();
+        else
+            gCloudUserId = value.value("id", std::string{});
+    }
+    catch (...)
+    {
+        gCloudAccessToken.clear();
+        gCloudUserId.clear();
+    }
+
     if (!gCloudAccessToken.empty() && !gCloudUserId.empty()) return true;
     errorMessage = JsonAuthErrorMessage(resp);
+    if (errorMessage.empty()) errorMessage = "Invalid login";
     return false;
 }
 
 // ---- Cloud register ----
 static bool CloudDoRegister(const std::string& callsign, const std::string& password, std::string& errorMessage)
 {
+    if (!CallsignValid(callsign))
+    {
+        errorMessage = "Invalid callsign (use letters, numbers, _ or -, max 24 chars)";
+        return false;
+    }
+    if (password.empty())
+    {
+        errorMessage = "Password is required";
+        return false;
+    }
+
     std::string email = CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/signup";
-    std::string json = "{\"email\":" + JsonQuote(email) +
-                       ",\"password\":" + JsonQuote(password) +
-                       ",\"data\":{\"callsign\":" + JsonQuote(callsign) + "}}";
 
-    std::string resp = CurlJsonRequest("POST", url, json);
+    json body;
+    body["email"] = email;
+    body["password"] = password;
+    json data;
+    data["callsign"] = callsign;
+    body["data"] = data;
+    std::string jsonStr = body.dump();
+
+    std::string resp = CurlJsonRequest("POST", url, jsonStr);
     if (resp.empty())
     {
         errorMessage = "Registration failed: no response from server";
         return false;
     }
 
-    // On success, Supabase returns the user including access_token and id.
-    gCloudAccessToken = JsonStringValue(resp, "access_token");
-    gCloudUserId = JsonStringValue(resp, "id");
+    try
+    {
+        auto value = json::parse(resp);
+        gCloudAccessToken = value.value("access_token", std::string{});
+        if (value.contains("user") && value["user"].contains("id"))
+            gCloudUserId = value["user"]["id"].get<std::string>();
+        else
+            gCloudUserId = value.value("id", std::string{});
+    }
+    catch (...)
+    {
+        gCloudAccessToken.clear();
+        gCloudUserId.clear();
+    }
+
+    // If Supabase requires email confirmation, signup returns a user row but no
+    // access_token. The account exists; the player must confirm their email
+    // before logging in. Report that clearly instead of a generic failure.
     if (!gCloudAccessToken.empty() && !gCloudUserId.empty()) return true;
+    if (!gCloudUserId.empty())
+    {
+        errorMessage = "Account created — check your email (" + CloudEmailForCallsign(callsign) +
+                       ") to confirm, then log in.";
+        return false;
+    }
     errorMessage = JsonAuthErrorMessage(resp);
+    if (errorMessage.empty()) errorMessage = "Registration failed";
     return false;
 }
 
@@ -338,26 +365,17 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     std::string resp = CurlCapture(cmd);
     if (resp.empty()) return;
 
-    size_t firstBrace = resp.find('{');
-    if (firstBrace == std::string::npos) return;
-    std::string obj = resp.substr(firstBrace);
+    bool isDeveloper = false;
+    if (!ParseProfilesPayload(resp, thunderMetal, unlockedMask, tankMask, isDeveloper)) return;
+    gCloudIsDeveloper = isDeveloper;
 
-    thunderMetal = JsonIntValue(obj, "thunder_metal");
-    unlockedMask = JsonULLValue(obj, "unlocked_aircraft");
-    tankMask = JsonULLValue(obj, "unlocked_tanks");
-    gCloudIsDeveloper = JsonBoolValue(obj, "is_dev");
-    std::string upgrades = JsonStringValue(obj, "tank_upgrades");
-    if (upgrades.size() >= 64 * 4)
-    {
-        for (int i = 0; i < 64 * 4; ++i)
-            g_tankUpgrades[i / 4][i % 4] = static_cast<unsigned char>(std::min(3, upgrades[i] - '0'));
-    }
     gCloudStatus = "Cloud save loaded";
 }
 
 void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask)
 {
     if (!gCloudLoggedIn || gCloudUserId.empty()) return;
+
     std::string upgrades;
     upgrades.reserve(256);
     for (int i = 0; i < 64; ++i)
@@ -366,18 +384,26 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
 
     const std::string userId = gCloudUserId;
     const std::string accessToken = gCloudAccessToken;
-    std::string progressJson = "\"thunder_metal\":" + std::to_string(thunderMetal) +
-                               ",\"unlocked_aircraft\":" + std::to_string(MaskToSignedBits(unlockedMask)) +
-                               ",\"unlocked_tanks\":" + std::to_string(MaskToSignedBits(tankMask)) +
-                               ",\"tank_upgrades\":" + JsonQuote(upgrades);
+
+    // Build the patch body with nlohmann::json (correct escaping, no manual string concat).
+    json patchBody;
+    patchBody["thunder_metal"] = thunderMetal;
+    patchBody["unlocked_aircraft"] = unlockedMask;
+    patchBody["unlocked_tanks"] = tankMask;
+    patchBody["tank_upgrades"] = upgrades;
+    std::string patchJson = patchBody.dump();
 
     std::string patchUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles?id=eq." + userId;
-    std::string patchJson = "{" + progressJson + "}";
 
-    // If the profile trigger is absent, PATCH matches zero rows. In that case
-    // upsert the row instead of silently losing a new player's first save.
+    // Upsert body (used when PATCH matches zero rows, e.g. no profile trigger).
+    json upsertBody;
+    upsertBody["id"] = userId;
+    upsertBody["thunder_metal"] = thunderMetal;
+    upsertBody["unlocked_aircraft"] = unlockedMask;
+    upsertBody["unlocked_tanks"] = tankMask;
+    upsertBody["tank_upgrades"] = upgrades;
+    std::string upsertJson = upsertBody.dump();
     std::string upsertUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles";
-    std::string upsertJson = "{\"id\":" + JsonQuote(userId) + "," + progressJson + "}";
 
     std::thread([patchUrl, patchJson, upsertUrl, upsertJson, accessToken]() {
         std::string response = CurlJsonRequest("PATCH", patchUrl, patchJson, accessToken, "return=representation");

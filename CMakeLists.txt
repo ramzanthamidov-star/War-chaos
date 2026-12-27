@@ -14,6 +14,8 @@ endif()
 find_package(raylib CONFIG REQUIRED)
 
 function(link_raylib_library target_name)
+    # nlohmann/json.hpp is a header-only JSON parser vendored under vendor/include.
+    target_include_directories(${target_name} PRIVATE "${CMAKE_SOURCE_DIR}/vendor/include")
     if(APPLE AND EXISTS "/opt/homebrew/opt/raylib/lib/libraylib.a")
         target_include_directories(${target_name} PRIVATE "/opt/homebrew/opt/raylib/include")
         target_compile_definitions(${target_name} PRIVATE PLATFORM_DESKTOP GRAPHICS_API_OPENGL_33)
