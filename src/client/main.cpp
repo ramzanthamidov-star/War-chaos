@@ -809,6 +809,7 @@ int main(int argc, char** argv)
                             HasEnergyShield(GetAircraftSpec(craft.specIndex)) && craft.shield > 0.0f)
                         {
                             craft.shieldHitTimer = std::max(craft.shieldHitTimer, 0.45f);
+                            craft.shieldHitLocal = SafeNormalize(Vector3{hit.hx, hit.hy, hit.hz} - craft.position, {0.0f, 1.0f, 0.0f});
                             for (int i = 0; i < 3; ++i)
                             {
                                 effects.SpawnParticle({hit.hx, hit.hy, hit.hz},

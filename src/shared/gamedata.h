@@ -806,6 +806,7 @@ struct Aircraft
     float shield = 0.0f;          // 2040s regenerative energy-shield hit points
     float shieldRegenDelay = 0.0f; // counts down from 4 s after the last shield impact
     float shieldHitTimer = 0.0f;   // impact flash envelope for the blue shield bubble
+    Vector3 shieldHitLocal = {0.0f, 1.0f, 0.0f};  // normalized direction of the last shield impact
 
     Vector3 position = {0.0f, 0.0f, 0.0f};
     Vector3 velocity = {0.0f, 0.0f, 0.0f};
@@ -838,6 +839,7 @@ struct Aircraft
     float vaporAccumulator = 0.0f;
     float fireEffectAccumulator = 0.0f;
     float exhaustAccumulator = 0.0f;
+    float vortexAccumulator = 0.0f;
     float aiPhase = 0.0f;
     float aiSkill = 0.65f;
     ShellType shellType = ShellType::HE;
@@ -905,6 +907,16 @@ struct EffectSystem
                       RandomFloat(0.18f, 0.36f), -0.1f, 0.2f, -kGravity*0.7f, true);
     }
 
+    struct Shockwave
+    {
+        Vector3 position;
+        float radius = 1.0f;
+        float maxRadius = 30.0f;
+        float life = 0.6f;
+        float maxLife = 0.6f;
+    };
+    std::vector<Shockwave> shockwaves;
+
     void SpawnDebris(Vector3 position, Vector3 velocity, Vector3 size, Color color, bool smoking)
     {
         debris.push_back({
@@ -946,6 +958,19 @@ struct EffectSystem
                         {RandomFloat(0.3f, 1.5f), RandomFloat(0.08f, 0.3f), RandomFloat(0.4f, 1.8f)},
                         DARKGRAY, true);
         }
+
+        // Expanding pressure ring — the fast white halo that sells a real
+        // shockwave before the fireball even finishes forming.
+        if (intensity >= 0.7f)
+        {
+            shockwaves.push_back({
+                position + Vector3{0.0f, 0.8f, 0.0f},
+                1.5f,
+                (18.0f + 26.0f*intensity),
+                0.55f + 0.25f*intensity,
+                0.55f + 0.25f*intensity
+            });
+        }
     }
 
     void Update(float dt)
@@ -962,6 +987,17 @@ struct EffectSystem
         particles.erase(std::remove_if(particles.begin(), particles.end(), [](const Particle& particle) {
             return particle.life <= 0.0f;
         }), particles.end());
+
+        for (Shockwave& wave : shockwaves)
+        {
+            wave.life -= dt;
+            float t = 1.0f - std::clamp(wave.life/wave.maxLife, 0.0f, 1.0f);
+            // Ease-out expansion: fast initial crack, slowing as it dissolves.
+            wave.radius = wave.maxRadius*(1.0f - (1.0f - t)*(1.0f - t));
+        }
+        shockwaves.erase(std::remove_if(shockwaves.begin(), shockwaves.end(), [](const Shockwave& wave) {
+            return wave.life <= 0.0f;
+        }), shockwaves.end());
 
         for (DebrisPiece& piece : debris)
         {
@@ -1039,6 +1075,7 @@ struct Missile
     float damage = 90.0f;
     float life = 10.0f;
     float smokeAccumulator = 0.0f;
+    float spiralPhase = 0.0f;
     int ownerId = -1;
     int faction = 0;
     int targetId = -1;

@@ -496,22 +496,41 @@ void DrawAircraft(const Aircraft& aircraft)
                 if (!aircraft.wreck)
                 {
                     float throttleGlow = std::clamp(aircraft.throttle, 0.25f, 1.0f);
-                    float flameLength = 0.38f + throttleGlow*1.15f;
-                    Color plasma = side < 0.0f ? Color{45, 220, 255, 135} : Color{150, 88, 255, 130};
+                    // Live plasma: the cone breathes and crackles at a few
+                    // incommensurate rates so it never reads as a static mesh.
+                    float t = static_cast<float>(GetTime());
+                    float flicker = 1.0f + 0.10f*sinf(t*31.0f + side*2.1f) + 0.06f*sinf(t*57.0f + aircraft.position.x);
+                    float flameLength = (0.38f + throttleGlow*1.15f)*flicker;
+                    Color plasma = side < 0.0f ? Color{45, 220, 255, 120} : Color{150, 88, 255, 115};
+                    // Wide translucent halo, saturated mid cone, white-hot core.
+                    DrawCylinderEx({x, 0.0f, exhaustEnd}, {x, 0.0f, exhaustEnd + flameLength*1.15f}, 0.20f*throttleGlow, 0.012f, 12,
+                                   side < 0.0f ? Color{45, 200, 255, 44} : Color{140, 78, 255, 42});
                     DrawCylinderEx({x, 0.0f, exhaustEnd}, {x, 0.0f, exhaustEnd + flameLength}, 0.13f*throttleGlow, 0.018f, 12, plasma);
                     DrawCylinderEx({x, 0.0f, exhaustEnd}, {x, 0.0f, exhaustEnd + flameLength*0.58f}, 0.065f*throttleGlow, 0.01f, 10,
-                                   {230, 250, 255, 115});
+                                   {230, 250, 255, 135});
                 }
             }
         }
         else
         {
             DrawCylinderEx({0.0f, 0.0f, exhaustZ}, {0.0f, 0.0f, exhaustEnd}, 0.3f, 0.22f, 14, darkColor);
-            if (aircraft.throttle > 0.68f && !aircraft.wreck)
+            if (!aircraft.wreck && aircraft.throttle > 0.15f)
             {
-                float flameLength = aircraft.throttle > 0.9f ? 1.25f : 0.65f;
-                DrawCylinderEx({0.0f, 0.0f, exhaustEnd - 0.04f}, {0.0f, 0.0f, exhaustEnd - 0.04f + flameLength}, 0.2f, 0.03f, 12,
-                               aircraft.throttle > 0.9f ? Color{255, 126, 30, 135} : Color{255, 170, 58, 85});
+                // Turbojet flame: present whenever the engine is lit, growing
+                // into a long afterburner spear at full military power. The
+                // two-rate flicker keeps it alive; blue core inside orange.
+                float t = static_cast<float>(GetTime());
+                float power = std::clamp((aircraft.throttle - 0.15f)/0.85f, 0.0f, 1.0f);
+                float flicker = 1.0f + 0.13f*sinf(t*37.0f) + 0.07f*sinf(t*61.0f + 1.7f);
+                bool burner = aircraft.throttle > 0.9f;
+                float flameLength = (0.22f + power*(burner ? 1.5f : 0.7f))*flicker;
+                unsigned char haloA = static_cast<unsigned char>(26 + power*40);
+                DrawCylinderEx({0.0f, 0.0f, exhaustEnd - 0.04f}, {0.0f, 0.0f, exhaustEnd - 0.04f + flameLength*1.1f},
+                               0.24f, 0.02f, 12, Color{255, 120, 30, haloA});
+                DrawCylinderEx({0.0f, 0.0f, exhaustEnd - 0.04f}, {0.0f, 0.0f, exhaustEnd - 0.04f + flameLength},
+                               0.17f, 0.025f, 12, burner ? Color{255, 126, 30, 150} : Color{255, 170, 58, 100});
+                DrawCylinderEx({0.0f, 0.0f, exhaustEnd - 0.04f}, {0.0f, 0.0f, exhaustEnd - 0.04f + flameLength*0.55f},
+                               0.08f, 0.012f, 10, Color{160, 200, 255, 120});
             }
         }
     }
@@ -559,16 +578,48 @@ void DrawAircraft(const Aircraft& aircraft)
 
     // The shield is completely absent visually until an impact. On a hit it
     // appears as a faceted blue hex-bubble, brightest at the instant of impact
-    // and fading back to nothing over 0.45 seconds.
-    if (HasEnergyShield(spec) && aircraft.shieldHitTimer > 0.0f)
+    // and fading back to nothing over 0.45 seconds, with a white-cyan flare
+    // localized at the impact point. While regenerating, the lattice breathes
+    // with a soft periodic shimmer — barely there, but alive.
+    if (HasEnergyShield(spec))
     {
         float envelope = std::clamp(aircraft.shieldHitTimer/0.45f, 0.0f, 1.0f);
-        unsigned char fillAlpha = static_cast<unsigned char>(10.0f + 58.0f*envelope);
-        unsigned char wireAlpha = static_cast<unsigned char>(28.0f + 150.0f*envelope);
-        rlDisableDepthMask();
-        DrawSphereEx(aircraft.position, 6.1f, 7, 14, {60, 170, 255, fillAlpha});
-        DrawSphereWires(aircraft.position, 6.12f, 7, 14, {95, 205, 255, wireAlpha});
-        rlEnableDepthMask();
+        bool recharging = !aircraft.wreck && aircraft.shield < kEnergyShieldMax - 0.5f && aircraft.shieldRegenDelay <= 0.0f && aircraft.shield > 0.0f;
+        if (envelope > 0.0f)
+        {
+            float t = static_cast<float>(GetTime());
+            unsigned char fillAlpha = static_cast<unsigned char>(10.0f + 58.0f*envelope);
+            unsigned char wireAlpha = static_cast<unsigned char>(28.0f + 150.0f*envelope);
+            rlDisableDepthMask();
+            DrawSphereEx(aircraft.position, 6.1f, 7, 14, {60, 170, 255, fillAlpha});
+            // Two counter-rotating lattice shells read as a shifting hex field
+            // rather than a static cage.
+            rlPushMatrix();
+            rlTranslatef(aircraft.position.x, aircraft.position.y, aircraft.position.z);
+            rlRotatef(t*22.0f, 0.0f, 1.0f, 0.0f);
+            DrawSphereWires({0.0f, 0.0f, 0.0f}, 6.12f, 7, 14, {95, 205, 255, wireAlpha});
+            rlPopMatrix();
+            rlPushMatrix();
+            rlTranslatef(aircraft.position.x, aircraft.position.y, aircraft.position.z);
+            rlRotatef(-t*15.0f, 0.3f, 1.0f, 0.0f);
+            DrawSphereWires({0.0f, 0.0f, 0.0f}, 6.16f, 5, 10, {120, 220, 255, static_cast<unsigned char>(wireAlpha*0.55f)});
+            rlPopMatrix();
+            // Impact flare: a hot white-cyan knot on the bubble surface where
+            // the blow landed, intense at the flash and gone with it.
+            Vector3 flarePos = aircraft.position + aircraft.shieldHitLocal*6.1f;
+            float flareScale = 0.9f + 1.6f*envelope;
+            DrawSphere(flarePos, 0.55f*flareScale, {150, 235, 255, static_cast<unsigned char>(120.0f*envelope)});
+            DrawSphere(flarePos, 0.28f*flareScale, {240, 255, 255, static_cast<unsigned char>(220.0f*envelope)});
+            rlEnableDepthMask();
+        }
+        else if (recharging)
+        {
+            float pulse = 0.5f + 0.5f*sinf(static_cast<float>(GetTime())*5.2f);
+            unsigned char wireAlpha = static_cast<unsigned char>(14.0f + 26.0f*pulse);
+            rlDisableDepthMask();
+            DrawSphereWires(aircraft.position, 6.12f, 7, 14, {95, 205, 255, wireAlpha});
+            rlEnableDepthMask();
+        }
     }
 }
 
@@ -1084,24 +1135,33 @@ void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D par
 
 void DrawBullets(const std::vector<Bullet>& bullets)
 {
+    // Tracers as glowing directional streaks: a slim self-lit cylinder core
+    // that stays visible at combat range, wrapped in a softer outer glow,
+    // with a hot head bead. Colours keep the faction/shell language.
+    rlDisableDepthMask();
     for (const Bullet& bullet : bullets)
     {
         if (!bullet.tracer) continue;
         Vector3 direction = SafeNormalize(bullet.velocity);
-        float tailLen = bullet.isHeavy ? 10.0f : 7.0f;
+        float tailLen = bullet.isHeavy ? 11.0f : 7.5f;
         Vector3 tail = bullet.position - direction*tailLen;
         Color color;
         if (bullet.faction == 0)
         {
-            color = bullet.shellType == ShellType::HE ? Color{255, 160, 50, 255} : Color{240, 235, 200, 255};
+            color = bullet.shellType == ShellType::HE ? Color{255, 160, 50, 255} : Color{250, 240, 205, 255};
         }
         else
         {
-            color = bullet.shellType == ShellType::HE ? Color{255, 70, 45, 255} : Color{200, 110, 90, 255};
+            color = bullet.shellType == ShellType::HE ? Color{255, 70, 45, 255} : Color{215, 120, 95, 255};
         }
-        DrawLine3D(tail, bullet.position, color);
-        if (bullet.isHeavy) DrawSphere(bullet.position, 0.055f, color);
+        Color glow = {color.r, color.g, color.b, 70};
+        float coreRadius = bullet.isHeavy ? 0.075f : 0.045f;
+        // Outer halo tube, inner hot core, bright head bead.
+        DrawCylinderEx(tail, bullet.position, coreRadius*2.6f, coreRadius*1.5f, 5, glow);
+        DrawCylinderEx(tail, bullet.position, coreRadius, coreRadius*0.55f, 5, color);
+        DrawSphere(bullet.position, coreRadius*1.7f, {255, 250, 235, 200});
     }
+    rlEnableDepthMask();
 }
 
 
@@ -1116,7 +1176,11 @@ void DrawMissiles(const std::vector<Missile>& missiles)
         Vector3 tail = missile.position - direction*2.2f;
         DrawCylinderEx(tail, nose, 0.11f, 0.07f, 8, {205, 207, 198, 255});
         DrawSphere(nose, 0.11f, {120, 125, 118, 255});
+        // Rocket motor flare: saturated orange envelope around a white core,
+        // bright enough to track the weapon across the map.
+        DrawSphere(tail, 0.30f, {255, 100, 25, 90});
         DrawSphere(tail, 0.18f, {255, 112, 35, 210});
+        DrawSphere(tail, 0.09f, {255, 240, 210, 235});
     }
 }
 
@@ -1154,6 +1218,41 @@ void DrawEffects(const EffectSystem& effects, Camera3D camera, Texture2D particl
         rlRotatef(piece.angle, piece.axis.x, piece.axis.y, piece.axis.z);
         DrawCubeV({0.0f, 0.0f, 0.0f}, piece.size, piece.color);
         rlPopMatrix();
+    }
+
+    // Shockwave pressure rings: flat expanding annuli with a hot white-orange
+    // rim that fades as the ring outruns its energy. Drawn additively so the
+    // ring lights whatever it crosses rather than painting over it.
+    if (!effects.shockwaves.empty())
+    {
+        BeginBlendMode(BLEND_ADDITIVE);
+        rlDisableDepthMask();
+        constexpr int ringSegments = 40;
+        for (const EffectSystem::Shockwave& wave : effects.shockwaves)
+        {
+            float normalizedLife = std::clamp(wave.life/wave.maxLife, 0.0f, 1.0f);
+            unsigned char alpha = static_cast<unsigned char>(150.0f*normalizedLife*normalizedLife);
+            float inner = wave.radius*0.86f;
+            float outer = wave.radius;
+            rlBegin(RL_QUADS);
+            for (int seg = 0; seg < ringSegments; ++seg)
+            {
+                float a0 = static_cast<float>(seg)/ringSegments*2.0f*PI;
+                float a1 = static_cast<float>(seg + 1)/ringSegments*2.0f*PI;
+                Vector3 i0 = {wave.position.x + cosf(a0)*inner, wave.position.y, wave.position.z + sinf(a0)*inner};
+                Vector3 i1 = {wave.position.x + cosf(a1)*inner, wave.position.y, wave.position.z + sinf(a1)*inner};
+                Vector3 o0 = {wave.position.x + cosf(a0)*outer, wave.position.y, wave.position.z + sinf(a0)*outer};
+                Vector3 o1 = {wave.position.x + cosf(a1)*outer, wave.position.y, wave.position.z + sinf(a1)*outer};
+                rlColor4ub(255, 220, 170, alpha);
+                rlVertex3f(i0.x, i0.y, i0.z);
+                rlVertex3f(i1.x, i1.y, i1.z);
+                rlVertex3f(o1.x, o1.y, o1.z);
+                rlVertex3f(o0.x, o0.y, o0.z);
+            }
+            rlEnd();
+        }
+        rlEnableDepthMask();
+        EndBlendMode();
     }
 }
 

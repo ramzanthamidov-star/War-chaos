@@ -478,6 +478,7 @@ float ApplyEnergyShieldAbsorption(Aircraft& aircraft, float baseDamage, Aircraft
     aircraft.shield = std::max(0.0f, aircraft.shield - absorbed);
     aircraft.shieldRegenDelay = kEnergyShieldRegenDelay;
     aircraft.shieldHitTimer = 0.45f;
+    aircraft.shieldHitLocal = SafeNormalize(hitPosition - aircraft.position, {0.0f, 1.0f, 0.0f});
 
     for (int i = 0; i < 4; ++i)
     {
@@ -655,16 +656,26 @@ void UpdateAircraftEffects(Aircraft& aircraft, EffectSystem& effects, float dt)
         }
     }
 
+    // Wingtip condensation: continuous ribbons while the airframe is pulling
+    // hard, dense enough to read as crisp white streamers against the sky.
+    // Vortex strength scales with the square of the pull, like the real thing.
     float maneuvering = std::fabs(aircraft.angularRates.x) + std::fabs(aircraft.angularRates.z)*0.45f;
-    if (!aircraft.wreck && speed > 52.0f && maneuvering > 0.9f && GetRandomValue(0, 100) < 34)
+    if (!aircraft.wreck && speed > 52.0f && maneuvering > 0.8f)
     {
-        for (float side : {-1.0f, 1.0f})
+        aircraft.vortexAccumulator += dt*std::min(34.0f, 14.0f + maneuvering*13.0f);
+        while (aircraft.vortexAccumulator >= 1.0f)
         {
-            Vector3 tip = LocalToWorld(aircraft, {side*4.35f, 0.0f, 0.0f});
-            Color vaporColor = {235, 240, 245, 34};
-            effects.SpawnSmoke(tip, aircraft.velocity*0.15f, 0.5f, 0.8f, vaporColor);
+            aircraft.vortexAccumulator -= 1.0f;
+            for (float side : {-1.0f, 1.0f})
+            {
+                Vector3 tip = LocalToWorld(aircraft, {side*4.35f, 0.0f, 0.0f});
+                float density = std::min(1.0f, (maneuvering - 0.7f)*1.6f);
+                Color vaporColor = {238, 243, 248, static_cast<unsigned char>(30 + density*52)};
+                effects.SpawnSmoke(tip, aircraft.velocity*0.06f, RandomFloat(0.8f, 1.6f), 0.55f, vaporColor);
+            }
         }
     }
+    else aircraft.vortexAccumulator = 0.0f;
 }
 
 
@@ -1067,12 +1078,19 @@ void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircr
         missile.position += missile.velocity*dt;
         missile.life -= dt;
 
-        missile.smokeAccumulator += dt*30.0f;
+        // Thick corkscrewing missile ribbon: dense long-lived puffs emitted
+        // slightly off-axis in a rotating pattern, so the trail reads as a
+        // spiralling column rather than a ruler-straight dotted line.
+        missile.smokeAccumulator += dt*38.0f;
         while (missile.smokeAccumulator >= 1.0f)
         {
             missile.smokeAccumulator -= 1.0f;
-            Color smokeColor = {225, 225, 218, 54};
-            effects.SpawnSmoke(missile.position - direction*2.0f, missile.velocity*0.12f, 0.45f, 1.25f, smokeColor);
+            missile.spiralPhase += 1.9f;
+            Vector3 spiralUp = SafeNormalize(Vector3CrossProduct(direction, {0.0f, 1.0f, 0.0f}), {0.0f, 1.0f, 0.0f});
+            Vector3 spiralSide = SafeNormalize(Vector3CrossProduct(direction, spiralUp), {1.0f, 0.0f, 0.0f});
+            Vector3 spiral = spiralUp*cosf(missile.spiralPhase) + spiralSide*sinf(missile.spiralPhase);
+            Color smokeColor = {228, 228, 220, 62};
+            effects.SpawnSmoke(missile.position - direction*2.0f + spiral*0.35f, missile.velocity*0.08f, 0.8f, 1.6f, smokeColor);
         }
         if (GetRandomValue(0, 100) < 35)
         {
