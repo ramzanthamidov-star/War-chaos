@@ -1,0 +1,4 @@
+[ 18%] Built target WarChaosLauncher
+[ 27%] Building CXX object CMakeFiles/WarChaos.dir/src/client/main.cpp.o
+[ 36%] Linking CXX executable WarChaos
+[100%] Built target WarChaos

@@ -1,0 +1,4 @@
+/Applications/ww2-dogfight/build-release-mac/CMakeFiles/WarChaos.dir
+/Applications/ww2-dogfight/build-release-mac/CMakeFiles/WarChaosLauncher.dir
+/Applications/ww2-dogfight/build-release-mac/CMakeFiles/edit_cache.dir
+/Applications/ww2-dogfight/build-release-mac/CMakeFiles/rebuild_cache.dir

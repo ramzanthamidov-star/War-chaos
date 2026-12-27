@@ -1,0 +1,3 @@
+[ 11%] Building CXX object CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.o
+[ 22%] Linking CXX executable WarChaos
+[100%] Built target WarChaos

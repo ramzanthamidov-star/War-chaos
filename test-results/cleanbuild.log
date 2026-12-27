@@ -1,0 +1,26 @@
+-- Configuring done (0.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Applications/ww2-dogfight/build
+[ 11%] Building CXX object CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.o
+[ 22%] Building CXX object CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.o
+[ 33%] Building CXX object CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.o
+[ 44%] Building CXX object CMakeFiles/WarChaos.dir/src/game/net.cpp.o
+[ 55%] Building CXX object CMakeFiles/WarChaos.dir/src/client/render.cpp.o
+[ 66%] Building CXX object CMakeFiles/WarChaos.dir/src/client/menus.cpp.o
+[ 77%] Building CXX object CMakeFiles/WarChaos.dir/src/client/audio.cpp.o
+[ 88%] Building CXX object CMakeFiles/WarChaos.dir/src/client/main.cpp.o
+/Applications/ww2-dogfight/src/client/main.cpp:413:17: warning: unused variable 'tankMpStage' [-Wunused-variable]
+  413 |     TankMpStage tankMpStage = TankMpStage::Off;
+      |                 ^~~~~~~~~~~
+/Applications/ww2-dogfight/src/client/main.cpp:414:11: warning: unused variable 'mpListenTimer' [-Wunused-variable]
+  414 |     float mpListenTimer = 0.0f;
+      |           ^~~~~~~~~~~~~
+/Applications/ww2-dogfight/src/client/main.cpp:415:11: warning: unused variable 'mpBeaconTimer' [-Wunused-variable]
+  415 |     float mpBeaconTimer = 0.0f;
+      |           ^~~~~~~~~~~~~
+3 warnings generated.
+[100%] Linking CXX executable WarChaos
+[100%] Built target WarChaos
+[ 50%] Building CXX object CMakeFiles/WarChaosLauncher.dir/src/launcher/main.cpp.o
+[100%] Linking CXX executable WarChaosLauncher
+[100%] Built target WarChaosLauncher

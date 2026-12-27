@@ -1,0 +1,11 @@
+[ 18%] Built target WarChaosLauncher
+[ 45%] Building CXX object CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.o
+[ 54%] Building CXX object CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.o
+[ 54%] Building CXX object CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.o
+[ 54%] Building CXX object CMakeFiles/WarChaos.dir/src/game/net.cpp.o
+[ 63%] Building CXX object CMakeFiles/WarChaos.dir/src/client/render.cpp.o
+[ 72%] Building CXX object CMakeFiles/WarChaos.dir/src/client/menus.cpp.o
+[ 81%] Building CXX object CMakeFiles/WarChaos.dir/src/client/audio.cpp.o
+[ 90%] Building CXX object CMakeFiles/WarChaos.dir/src/client/main.cpp.o
+[100%] Linking CXX executable WarChaos
+[100%] Built target WarChaos

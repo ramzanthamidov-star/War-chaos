@@ -236,7 +236,7 @@ static std::string CurlJsonRequest(const char* method, const std::string& url, c
     if (!bearerToken.empty()) cmd += "-H \"Authorization: Bearer " + bearerToken + "\" ";
     cmd += "-H \"Content-Type: application/json\" ";
     if (!prefer.empty()) cmd += "-H \"Prefer: " + prefer + "\" ";
-    cmd += "--data-binary " + ShellQuote(tempString.c_str());
+    cmd += "--data-binary @" + ShellQuote(tempString.c_str());
 
     std::string response = CurlCapture(cmd);
     std::error_code ec;

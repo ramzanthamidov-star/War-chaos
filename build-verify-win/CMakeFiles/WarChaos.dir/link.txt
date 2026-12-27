@@ -1,0 +1,3 @@
+/opt/homebrew/bin/cmake -E rm -f CMakeFiles/WarChaos.dir/objects.a
+/opt/homebrew/bin/x86_64-w64-mingw32-ar qc CMakeFiles/WarChaos.dir/objects.a @CMakeFiles/WarChaos.dir/objects1.rsp
+/opt/homebrew/bin/x86_64-w64-mingw32-g++ -O2 -DNDEBUG -mwindows -static-libgcc -static-libstdc++ -Wl,--whole-archive CMakeFiles/WarChaos.dir/objects.a -Wl,--no-whole-archive -o WarChaos.exe -Wl,--out-implib,libWarChaos.dll.a -Wl,--major-image-version,0,--minor-image-version,0 @CMakeFiles/WarChaos.dir/linkLibs.rsp

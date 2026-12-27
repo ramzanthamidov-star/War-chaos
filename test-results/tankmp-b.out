@@ -1,0 +1,602 @@
+INFO: Initializing raylib 6.2
+INFO: Platform backend: DESKTOP (GLFW)
+INFO: Supported raylib modules:
+INFO:     > rcore:..... loaded (mandatory)
+INFO:     > rlgl:...... loaded (mandatory)
+INFO:     > rshapes:... loaded (optional)
+INFO:     > rtextures:. loaded (optional)
+INFO:     > rtext:..... loaded (optional)
+INFO:     > rmodels:... loaded (optional)
+INFO:     > raudio:.... loaded (optional)
+INFO: DISPLAY: Trying to enable MSAA x4
+INFO: DISPLAY: Device initialized successfully 
+INFO:     > Display size: 1680 x 1050
+INFO:     > Screen size:  1440 x 900
+INFO:     > Render size:  1440 x 900
+INFO:     > Viewport offsets: 0, 0
+INFO: GLAD: OpenGL extensions loaded successfully
+INFO: GL: Supported extensions count: 43
+INFO: GL: OpenGL device information:
+INFO:     > Vendor:   Apple
+INFO:     > Renderer: Apple M2
+INFO:     > Version:  4.1 Metal - 91.7
+INFO:     > GLSL:     4.10
+INFO: GL: VAO extension detected, VAO functions loaded successfully
+INFO: GL: NPOT textures extension detected, full NPOT textures supported
+INFO: GL: DXT compressed textures supported
+INFO: PLATFORM: DESKTOP (GLFW - Cocoa): Initialized successfully
+INFO: TEXTURE: [ID 1] Texture loaded successfully (1x1 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 1] Default texture loaded successfully
+INFO: SHADER: [ID 1] Vertex shader compiled successfully
+INFO: SHADER: [ID 2] Fragment shader compiled successfully
+INFO: SHADER: [ID 3] Program shader loaded successfully
+INFO: SHADER: [ID 3] Default shader loaded successfully
+INFO: RLGL: Render batch vertex buffers loaded successfully in RAM (CPU)
+INFO: RLGL: Render batch vertex buffers loaded successfully in VRAM (GPU)
+INFO: RLGL: Default OpenGL state initialized successfully
+INFO: TEXTURE: [ID 2] Texture loaded successfully (128x128 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Default font loaded successfully (224 glyphs)
+INFO: SYSTEM: Working Directory: /Applications/ww2-dogfight
+INFO: TIMER: Target time per frame: 16.667 milliseconds
+INFO: AUDIO: Device initialized successfully
+INFO:     > Backend:       miniaudio | Core Audio
+INFO:     > Format:        32-bit IEEE Floating Point -> 32-bit IEEE Floating Point
+INFO:     > Channels:      2 -> 2
+INFO:     > Sample rate:   48000 -> 48000
+INFO:     > Periods size:  1440
+INFO: TEXTURE: [ID 3] Texture loaded successfully (64x64 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/shaders/warchaos.vs] Text file loaded successfully
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/shaders/warchaos.fs] Text file loaded successfully
+INFO: SHADER: [ID 4] Vertex shader compiled successfully
+INFO: SHADER: [ID 5] Fragment shader compiled successfully
+INFO: SHADER: [ID 6] Program shader loaded successfully
+INFO: STREAM: Initialized successfully (22050 Hz, 16 bit, Mono)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/textures/grass_4k.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (4096x4096 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 4] Texture loaded successfully (4096x4096 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 4] Mipmaps generated automatically, total: 13
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/textures/farm_soil_diff_1k.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1024x1024 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 5] Texture loaded successfully (1024x1024 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 5] Mipmaps generated automatically, total: 11
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/textures/asphalt_02_diff_1k.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1024x1024 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 6] Texture loaded successfully (1024x1024 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 6] Mipmaps generated automatically, total: 11
+INFO: VAO: [ID 2] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 3] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 4] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 5] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 6] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 7] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 8] Mesh uploaded successfully to VRAM (GPU)
+INFO: VAO: [ID 9] Mesh uploaded successfully to VRAM (GPU)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/hangar.glb] File loaded successfully
+INFO: MODEL: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/hangar.glb] Model basic data (glb) loaded successfully
+INFO:     > Meshes count: 1
+INFO:     > Materials count: 0 (+1 default)
+INFO: VAO: [ID 10] Mesh uploaded successfully to VRAM (GPU)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/radar_tower.glb] File loaded successfully
+INFO: MODEL: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/radar_tower.glb] Model basic data (glb) loaded successfully
+INFO:     > Meshes count: 1
+INFO:     > Materials count: 0 (+1 default)
+INFO: VAO: [ID 11] Mesh uploaded successfully to VRAM (GPU)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/bunker.glb] File loaded successfully
+INFO: MODEL: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/bunker.glb] Model basic data (glb) loaded successfully
+INFO:     > Meshes count: 1
+INFO:     > Materials count: 0 (+1 default)
+INFO: VAO: [ID 12] Mesh uploaded successfully to VRAM (GPU)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/city_block.glb] File loaded successfully
+INFO: MODEL: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/city_block.glb] Model basic data (glb) loaded successfully
+INFO:     > Meshes count: 1
+INFO:     > Materials count: 0 (+1 default)
+INFO: VAO: [ID 13] Mesh uploaded successfully to VRAM (GPU)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/factory.glb] File loaded successfully
+INFO: MODEL: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/models/buildings/factory.glb] Model basic data (glb) loaded successfully
+INFO:     > Meshes count: 1
+INFO:     > Materials count: 0 (+1 default)
+INFO: VAO: [ID 14] Mesh uploaded successfully to VRAM (GPU)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/textures/grass_ground_diff_1k.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1024x1024 | R8G8B8 | 1 mipmaps)
+INFO: FILEIO: [/Users/rhamidov/Projects/ww2-dogfight/build/assets/textures/farm_soil_diff_1k.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1024x1024 | R8G8B8 | 1 mipmaps)
+INFO: TEXTURE: [ID 7] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 7] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 15] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 8] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 8] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 16] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 9] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 9] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 17] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 10] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 10] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 18] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 11] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 11] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 19] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 12] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 12] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 20] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 13] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 13] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 21] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 14] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 14] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 22] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 15] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 15] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 23] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 16] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 16] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 24] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 17] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 17] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 25] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 18] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 18] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 26] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 19] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 19] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 27] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 20] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 20] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 28] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 21] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 21] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 29] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 22] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 22] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 30] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 23] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 23] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 31] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 24] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 24] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 32] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 25] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 25] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 33] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 26] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 26] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 34] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 27] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 27] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 35] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 28] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 28] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 36] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 29] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 29] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 37] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 30] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 30] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 38] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 31] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 31] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 39] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 32] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 32] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 40] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 33] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 33] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 41] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 34] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 34] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 42] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 35] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 35] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 43] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 36] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 36] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 44] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 37] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 37] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 45] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 38] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 38] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 46] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 39] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 39] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 47] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 40] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 40] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 48] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 41] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 41] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 49] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 42] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 42] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 50] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 43] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 43] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 51] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 44] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 44] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 52] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 45] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 45] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 53] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 46] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 46] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 54] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 47] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 47] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 55] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 48] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 48] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 56] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 49] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 49] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 57] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 50] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 50] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 58] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 51] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 51] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 59] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 52] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 52] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 60] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 53] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 53] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 61] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 54] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 54] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 62] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 55] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 55] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 63] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 56] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 56] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 64] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 57] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 57] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 65] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 58] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 58] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 66] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 59] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 59] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 67] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 60] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 60] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 68] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 61] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 61] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 69] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 62] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 62] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 70] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 63] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 63] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 71] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 64] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 64] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 72] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 65] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 65] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 73] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 66] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 66] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 74] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 67] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 67] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 75] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 68] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 68] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 76] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 69] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 69] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 77] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 70] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 70] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 78] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 71] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 71] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 79] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 72] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 72] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 80] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 73] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 73] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 81] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 74] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 74] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 82] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 75] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 75] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 83] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 76] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 76] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 84] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 77] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 77] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 85] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 78] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 78] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 86] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 79] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 79] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 87] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 80] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 80] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 88] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 81] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 81] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 89] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 82] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 82] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 90] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 83] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 83] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 91] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 84] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 84] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 92] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 85] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 85] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 93] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 86] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 86] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 94] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 87] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 87] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 95] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 88] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 88] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 96] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 89] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 89] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 97] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 90] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 90] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 98] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 91] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 91] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 99] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 92] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 92] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 100] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 93] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 93] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 101] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 94] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 94] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 102] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 95] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 95] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 103] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 96] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 96] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 104] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 97] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 97] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 105] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 98] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 98] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 106] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 99] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 99] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 107] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 100] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 100] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 108] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 101] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 101] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 109] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 102] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 102] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 110] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 103] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 103] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 111] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 104] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 104] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 112] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 105] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 105] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 113] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 106] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 106] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 114] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 107] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 107] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 115] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 108] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 108] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 116] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 109] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 109] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 117] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 110] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 110] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 118] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 111] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 111] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 119] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 112] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 112] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 120] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 113] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 113] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 121] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 114] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 114] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 122] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 115] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 115] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 123] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 116] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 116] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 124] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 117] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 117] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 125] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 118] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 118] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 126] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 119] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 119] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 127] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 120] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 120] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 128] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 121] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 121] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 129] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 122] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 122] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 130] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 123] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 123] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 131] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 124] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 124] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 132] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 125] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 125] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 133] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 126] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 126] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 134] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 127] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 127] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 135] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 128] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 128] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 136] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 129] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 129] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 137] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 130] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 130] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 138] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 131] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 131] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 139] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 132] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 132] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 140] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 133] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 133] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 141] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 134] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 134] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 142] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 135] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 135] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 143] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 136] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 136] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 144] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 137] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 137] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 145] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 138] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 138] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 146] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 139] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 139] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 147] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 140] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 140] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 148] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 141] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 141] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 149] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 142] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 142] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 150] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 143] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 143] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 151] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 144] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 144] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 152] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 145] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 145] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 153] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 146] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 146] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 154] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 147] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 147] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 155] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 148] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 148] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 156] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 149] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 149] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 157] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 150] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 150] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 158] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 151] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 151] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 159] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 152] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 152] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 160] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 153] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 153] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 161] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 154] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 154] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 162] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 155] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 155] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 163] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 156] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 156] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 164] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 157] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 157] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 165] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 158] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 158] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 166] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 159] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 159] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 167] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 160] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 160] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 168] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 161] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 161] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 169] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 162] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 162] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 170] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 163] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 163] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 171] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 164] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 164] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 172] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 165] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 165] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 173] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 166] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 166] Mipmaps generated automatically, total: 9
+INFO: VAO: [ID 174] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 167] Texture loaded successfully (560x330 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 1] Depth renderbuffer loaded successfully (32 bits)
+INFO: FBO: [ID 1] Framebuffer object created successfully
+INFO: TEXTURE: [ID 168] Texture loaded successfully (32x48 | R8G8B8A8 | 1 mipmaps)
+mp-test: entering discovery netId=141
+mp-test: role=HOST netId=1
+mp-test: roster=1
+mp-test: RX type=2 len=64
+mp-test: YIELDED to stronger host
+mp-test: RX type=1 len=8
+mp-test: RX type=3 len=4
+mp-test: RX type=8 len=52
+mp-test: roster=2
+mp-test: ENTERING BATTLE players=2 faction=56
+mp-test: role=CLIENT netId=56
+mp-test: roster=2
+INFO: TEXTURE: [ID 169] Texture loaded successfully (128x128 | R8G8B8A8 | 1 mipmaps)
+INFO: VAO: [ID 175] Mesh uploaded successfully to VRAM (GPU)
+INFO: TEXTURE: [ID 170] Texture loaded successfully (256x256 | R8G8B8A8 | 1 mipmaps)
+mp-test: REMOTE TANK P1 APPEARED

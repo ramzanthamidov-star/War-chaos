@@ -1200,10 +1200,7 @@ int main(int argc, char** argv)
                     _exit(1);
                 }
 #endif
-                if (musicLoaded) UnloadMusicStream(music);
-                CloseAudioDevice();
-                CloseWindow();
-                return 0;
+                // Keep the launcher running; do not close the window or exit.
             }
         }
 

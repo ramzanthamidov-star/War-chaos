@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/Applications/ww2-dogfight/build-verify-win/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

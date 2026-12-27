@@ -992,9 +992,8 @@ int main(int argc, char** argv)
             int h = GetScreenHeight();
             Rectangle callsignField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.40f, 400.0f, 44.0f};
             Rectangle passwordField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.48f, 400.0f, 44.0f};
-            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.58f, 260.0f, 52.0f};
-            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.66f, 260.0f, 52.0f};
-            Rectangle guestBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.74f, 260.0f, 52.0f};
+            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.52f, 260.0f, 52.0f};
+            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.62f, 260.0f, 52.0f};
 
             auto beginAuth = [&](bool registering)
             {
@@ -1028,11 +1027,6 @@ int main(int argc, char** argv)
                 else if (CheckCollisionPointRec(menuMouse, registerBtn) && !gCloudBusy)
                 {
                     beginAuth(true);
-                }
-                else if (CheckCollisionPointRec(menuMouse, guestBtn))
-                {
-                    // Guest play removed — login is required to enter the game.
-                    gCloudStatus = "Login or register to play";
                 }
                 else
                 {
@@ -1137,12 +1131,6 @@ int main(int argc, char** argv)
             DrawText(gCloudBusy ? "CREATING..." : "REGISTER",
                      static_cast<int>(registerBtn.x + registerBtn.width/2 - MeasureText(gCloudBusy ? "CREATING..." : "REGISTER", 20)/2),
                      static_cast<int>(registerBtn.y + 14), 20, RAYWHITE);
-
-            DrawRectangleRounded(guestBtn, 0.2f, 8, Color{34, 50, 58, 180});
-            DrawRectangleRoundedLines(guestBtn, 0.2f, 2.0f, Color{150, 160, 170, 255});
-            DrawText("PLAY OFFLINE (GUEST)",
-                     static_cast<int>(guestBtn.x + guestBtn.width/2 - MeasureText("PLAY OFFLINE (GUEST)", 18)/2),
-                     static_cast<int>(guestBtn.y + 14), 18, RAYWHITE);
 
             // Status message
             if (!gCloudStatus.empty())
