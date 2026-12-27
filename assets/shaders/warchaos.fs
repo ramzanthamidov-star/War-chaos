@@ -21,6 +21,7 @@ uniform float detailAmount;   // 1 on armour — zimmerit grain, cast texture
 uniform float uvOffL;         // tread UV scroll, left track — odometer driven
 uniform float uvOffR;         // tread UV scroll, right track
 uniform float treadActive;    // 1 while drawing a tank — gates the tread branch
+uniform float groundAdjust;   // 1 on open terrain — asphalt and concrete skip the pasture toning
 
 out vec4 finalColor;
 
@@ -82,16 +83,38 @@ void main()
     vec4 albedo = texel*fragColor*colDiffuse;
     if (isTread) albedo = texel*colDiffuse;
 
+    // Anti-directional second tap: the grass scan has visible directional rows
+    // that moire into ugly stripes at grazing angles. A rotated, rescaled copy
+    // of the same texture cancels the alignment — the repetition stops reading
+    // as furrows while close-up detail survives untouched. Ground surfaces
+    // only: vehicles sample tiny or white textures where this is a no-op.
+    float upnessPre = clamp(fragNormal.y, 0.0, 1.0);
+    if (upnessPre > 0.55 && treadActive < 0.5 && groundAdjust > 0.5)
+    {
+        float csT = 0.8192, snT = 0.5736;   // rotate UVs ~35 degrees
+        vec2 ruv = vec2(fragTexCoord.x*csT - fragTexCoord.y*snT,
+                        fragTexCoord.x*snT + fragTexCoord.y*csT)*1.73;
+        vec4 texel2 = texture(texture0, ruv);
+        float blendNoise = fract(sin(dot(floor(fragWorldPos.xz*0.5), vec2(12.9898, 78.233)))*43758.5453);
+        albedo.rgb = mix(albedo.rgb, texel2.rgb*fragColor.rgb*colDiffuse.rgb, 0.42 + 0.18f*blendNoise);
+    }
+
+    float dist0 = length(viewPos - fragWorldPos);
+
     // Surface detail noise — subtle brightness variation at two scales.
+    // Point-sampled cell noise aliases into long radial streaks at grazing
+    // angles once a cell shrinks below a pixel, so the modulation fades out
+    // with distance instead of smearing across the midfield.
     float n = hash(floor(fragWorldPos*14.0));
     float n2 = hash(floor(fragWorldPos*2.3));
-    albedo.rgb *= 0.94f + 0.09f*n + 0.05f*n2;
+    float grainFade = clamp(1.0 - dist0/230.0, 0.0, 1.0);
+    float grain = 0.94f + 0.09f*n + 0.05f*n2;
+    albedo.rgb *= mix(1.0, grain, grainFade);
 
     // Armour surface — object-space procedural zimmerit and cast grain.
     // Computed in object space so the texture is welded to the steel: it
     // never swims as the machine moves, and being procedural it is crisp at
     // every magnification — no photo stretching, no UV seams, infinite res.
-    float dist0 = length(viewPos - fragWorldPos);
     if (detailAmount > 0.01)
     {
         float fade = detailAmount*clamp(1.0 - dist0/110.0, 0.0, 1.0);
@@ -120,7 +143,7 @@ void main()
     // battlefield in smooth aperiodic blotches. Upward-facing surfaces only —
     // armour plates keep their proper paint.
     float upness = clamp(fragNormal.y, 0.0, 1.0);
-    if (upness > 0.55)
+    if (upness > 0.55 && groundAdjust > 0.5)
     {
         // Rotate the noise domain ~32 degrees and skew it — axis-aligned
         // value noise otherwise reads as square patches on the ground.

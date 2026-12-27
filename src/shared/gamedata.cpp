@@ -499,6 +499,7 @@ Shader g_worldShader = {};
 int g_tankNetLocalId = 0;
 bool g_tankNetActive = false;
 int g_locDetailAmount = -1;
+int g_locGroundAdjust = -1;
 int g_locTreadActive = -1;
 int g_locUvOffL = -1;
 int g_locUvOffR = -1;

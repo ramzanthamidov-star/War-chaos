@@ -746,6 +746,173 @@ void UnloadTerrainVisuals(TerrainVisuals& terrain)
 
 
 
+// Camera-centred gradient sky dome, drawn in the default shader before the
+// lit world pass. Vertex colours carry the whole atmosphere model: deep
+// zenith blue melting through mid-day blue into a warm horizon haze, with a
+// subtle warm bloom on the sun's side of the sky and a ground-haze band below
+// the horizon so terrain fog has something seamless to dissolve into.
+void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
+{
+    constexpr float radius = 20000.0f;
+    constexpr int segments = 48;
+    // Elevation rings in degrees, horizon at index 2. Denser bands near the
+    // horizon where the gradient turns fastest.
+    constexpr float bandDegrees[] = {-10.0f, -2.0f, 0.0f, 4.0f, 10.0f, 20.0f, 34.0f, 52.0f, 72.0f, 90.0f};
+    constexpr int bandCount = sizeof(bandDegrees)/sizeof(bandDegrees[0]);
+
+    auto lerpColor = [](Color a, Color b, float t) {
+        return Color{
+            static_cast<unsigned char>(a.r + (b.r - a.r)*t),
+            static_cast<unsigned char>(a.g + (b.g - a.g)*t),
+            static_cast<unsigned char>(a.b + (b.b - a.b)*t), 255};
+    };
+    // Key sky tones: pale warm haze at the horizon through summer blue to a
+    // deep atmospheric zenith, plus the ground-haze band below the horizon.
+    const Color groundHaze = {172, 168, 152, 255};
+    const Color horizonHaze = {205, 206, 198, 255};
+    const Color lowBlue = {156, 184, 216, 255};
+    const Color midBlue = {96, 148, 205, 255};
+    const Color zenithBlue = {42, 92, 168, 255};
+    const Color sunWarm = {232, 199, 152, 255};
+
+    float sunAzimuth = atan2f(sunDirection.x, sunDirection.z);
+
+    auto bandColor = [&](int band, float azimuth) {
+        float elev = bandDegrees[band];
+        Color base;
+        if (elev < 0.0f) base = lerpColor(horizonHaze, groundHaze, std::min(1.0f, -elev/10.0f));
+        else if (elev < 10.0f) base = lerpColor(horizonHaze, lowBlue, elev/10.0f);
+        else if (elev < 34.0f) base = lerpColor(lowBlue, midBlue, (elev - 10.0f)/24.0f);
+        else base = lerpColor(midBlue, zenithBlue, std::min(1.0f, (elev - 34.0f)/48.0f));
+        // Warm bloom around the sun's azimuth, strongest at the horizon and
+        // gone by the zenith: dawn-or-evening warmth without a painted sun.
+        float azDelta = azimuth - sunAzimuth;
+        while (azDelta > PI) azDelta -= 2.0f*PI;
+        while (azDelta < -PI) azDelta += 2.0f*PI;
+        float sunAmt = cosf(azDelta)*0.5f + 0.5f;
+        sunAmt = sunAmt*sunAmt;
+        float heightFade = std::max(0.0f, 1.0f - std::fabs(elev)/42.0f);
+        float warmth = sunAmt*heightFade*0.55f;
+        return lerpColor(base, sunWarm, warmth);
+    };
+
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    for (int band = 0; band < bandCount - 1; ++band)
+    {
+        float elev0 = bandDegrees[band]*DEG2RAD;
+        float elev1 = bandDegrees[band + 1]*DEG2RAD;
+        float y0 = sinf(elev0)*radius;
+        float y1 = sinf(elev1)*radius;
+        float r0 = cosf(elev0)*radius;
+        float r1 = cosf(elev1)*radius;
+        rlBegin(RL_QUADS);
+        for (int seg = 0; seg < segments; ++seg)
+        {
+            float az0 = static_cast<float>(seg)/segments*2.0f*PI;
+            float az1 = static_cast<float>(seg + 1)/segments*2.0f*PI;
+            Color c00 = bandColor(band, az0);
+            Color c01 = bandColor(band, az1);
+            Color c10 = bandColor(band + 1, az0);
+            Color c11 = bandColor(band + 1, az1);
+            Vector3 v00 = {cameraPosition.x + cosf(az0)*r0, cameraPosition.y + y0, cameraPosition.z + sinf(az0)*r0};
+            Vector3 v01 = {cameraPosition.x + cosf(az1)*r0, cameraPosition.y + y0, cameraPosition.z + sinf(az1)*r0};
+            Vector3 v10 = {cameraPosition.x + cosf(az0)*r1, cameraPosition.y + y1, cameraPosition.z + sinf(az0)*r1};
+            Vector3 v11 = {cameraPosition.x + cosf(az1)*r1, cameraPosition.y + y1, cameraPosition.z + sinf(az1)*r1};
+            rlColor4ub(c00.r, c00.g, c00.b, 255); rlVertex3f(v00.x, v00.y, v00.z);
+            rlColor4ub(c01.r, c01.g, c01.b, 255); rlVertex3f(v01.x, v01.y, v01.z);
+            rlColor4ub(c11.r, c11.g, c11.b, 255); rlVertex3f(v11.x, v11.y, v11.z);
+            rlColor4ub(c10.r, c10.g, c10.b, 255); rlVertex3f(v10.x, v10.y, v10.z);
+        }
+        rlEnd();
+    }
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+    rlEnableDepthTest();
+}
+
+
+
+// Persistent battle damage for a scarred airfield: scorch rings on the
+// apron, flickering fires, and columns of drifting smoke whose density tracks
+// structural HP. Positions are deterministic per airfield so the scars stay
+// put frame to frame; only the flames and smoke breathe.
+void DrawAirfieldDamage(const Airfield& field, float time)
+{
+    if (field.maxHp <= 0.0f) return;
+    float damage = 1.0f - std::clamp(field.hp/field.maxHp, 0.0f, 1.0f);
+    if (damage < 0.03f) return;
+
+    auto hash01 = [](int seed) {
+        unsigned h = static_cast<unsigned>(seed)*2654435761u;
+        h ^= h >> 13;
+        h *= 2246822519u;
+        return static_cast<float>((h >> 8) & 0xFFFF)/65535.0f;
+    };
+    int seedBase = static_cast<int>(field.position.x*7 + field.position.z*13) & 0xFFFF;
+
+    // Scorch rings: flattened dark cylinders bleeding into the apron.
+    int scorchCount = 2 + static_cast<int>(damage*4.0f);
+    rlDisableDepthMask();
+    for (int i = 0; i < scorchCount; ++i)
+    {
+        float angle = hash01(seedBase + i*31)*2.0f*PI;
+        float dist = hash01(seedBase + i*47 + 5)*field.radius*0.55f;
+        Vector3 scorch = {field.position.x + cosf(angle)*dist, 0.10f + i*0.012f, field.position.z + sinf(angle)*dist};
+        float scorchRadius = 9.0f + hash01(seedBase + i*17)*16.0f + damage*12.0f;
+        unsigned char alpha = static_cast<unsigned char>(std::min(170.0f, 60.0f + damage*130.0f));
+        DrawCylinder(scorch, scorchRadius, scorchRadius*0.82f, 0.10f, 14, Color{22, 19, 16, alpha});
+    }
+
+    // Fires: flickering orange cores inside brighter flame envelopes, one per
+    // scorch while damage is moderate, more when the field is burning down.
+    int fireCount = static_cast<int>(damage*scorchCount + 0.5f);
+    for (int i = 0; i < fireCount; ++i)
+    {
+        float angle = hash01(seedBase + i*31)*2.0f*PI;
+        float dist = hash01(seedBase + i*47 + 5)*field.radius*0.55f;
+        Vector3 base = {field.position.x + cosf(angle)*dist, 0.0f, field.position.z + sinf(angle)*dist};
+        float flicker = 0.72f + 0.28f*sinf(time*(9.0f + i*1.7f) + i*2.3f);
+        float flame = (1.6f + damage*2.6f)*flicker;
+        DrawSphere(base + Vector3{0.0f, flame*0.8f, 0.0f}, flame*1.35f, Color{255, 120, 30, 90});
+        DrawSphere(base + Vector3{0.0f, flame*0.6f, 0.0f}, flame*0.72f, Color{255, 190, 60, 150});
+        DrawSphere(base + Vector3{0.0f, flame*0.45f, 0.0f}, flame*0.38f, Color{255, 236, 170, 200});
+    }
+
+    // Smoke columns: stacked spheres climbing and drifting downwind, born at
+    // the fires, thickening as the structure collapses. Drawn after the fires
+    // so the plumes read as their exhaust.
+    int columnCount = 1 + static_cast<int>(damage*3.0f);
+    for (int c = 0; c < columnCount; ++c)
+    {
+        float angle = hash01(seedBase + c*31)*2.0f*PI;
+        float dist = hash01(seedBase + c*47 + 5)*field.radius*0.55f;
+        Vector3 base = {field.position.x + cosf(angle)*dist, 0.0f, field.position.z + sinf(angle)*dist};
+        float plumeHeight = (30.0f + damage*90.0f)*(field.destroyed ? 1.5f : 1.0f);
+        int puffs = 9;
+        for (int p = 0; p < puffs; ++p)
+        {
+            float t = static_cast<float>(p)/(puffs - 1);
+            // Each puff loops slowly upward: the column breathes rather than
+            // sitting as a static stack of balls.
+            float cycle = fmodf(time*0.09f + t + c*0.37f, 1.0f);
+            float height = cycle*plumeHeight + 4.0f;
+            float drift = cycle*cycle*(22.0f + damage*18.0f);
+            float spread = 3.0f + cycle*(14.0f + damage*10.0f);
+            unsigned char alpha = static_cast<unsigned char>((1.0f - cycle)*(70.0f + damage*90.0f));
+            Vector3 puffPos = base + Vector3{drift*0.8f, height, -drift*0.45f};
+            Color smokeColor = cycle < 0.25f
+                ? Color{70, 60, 52, alpha}
+                : Color{52, 50, 48, alpha};
+            DrawSphere(puffPos, spread, smokeColor);
+        }
+    }
+    rlEnableDepthMask();
+}
+
+
+
 void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, bool includeBuildings)
 {
     if (terrain.loaded)
@@ -776,6 +943,9 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
                         hedge.rotation, {0.85f, 0.68f, hedge.length}, {31, 72, 34, 255});
         }
 
+        float groundOff = 0.0f;
+        float groundOn = 1.0f;
+        if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOff, SHADER_UNIFORM_FLOAT);
         DrawModel(terrain.runwayModel, {0.0f, -0.025f, 250.0f}, 1.0f, Color{190, 190, 184, 255});
         // Three dispersal strips give the enlarged air war meaningful distant
         // airfield targets instead of one lone runway in an empty plain.
@@ -785,6 +955,7 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
                     {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
         DrawModelEx(terrain.runwayModel, {300.0f, -0.025f, 11200.0f}, {0.0f, 1.0f, 0.0f}, 8.0f,
                     {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
+        if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOn, SHADER_UNIFORM_FLOAT);
 
         if (includeBuildings)
         {
@@ -837,18 +1008,46 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
             rlEnableBackfaceCulling();
         }
 
-        // Dashed centreline and threshold markings instead of one continuous strip.
-        for (float z = -285.0f; z <= 785.0f; z += 68.0f)
+        // Runway dressing at every strip: dashed centreline, threshold bars,
+        // and taxiway edge lights, all rotated with the strip. The hedge cube
+        // mesh doubles as the marking tile so rotation comes free.
+        struct StripSite { float x, z, yaw; };
+        constexpr StripSite strips[] = {
+            {0.0f, 250.0f, 0.0f}, {-6800.0f, -5200.0f, 28.0f},
+            {7200.0f, 6400.0f, -42.0f}, {300.0f, 11200.0f, 8.0f},
+        };
+        for (const StripSite& strip : strips)
         {
-            DrawCubeV({0.0f, 0.018f, z}, {1.1f, 0.025f, 28.0f}, {226, 220, 184, 255});
-        }
-        for (float x : {-10.5f, -7.0f, 7.0f, 10.5f})
-        {
-            DrawCubeV({x, 0.02f, -280.0f}, {1.6f, 0.025f, 34.0f}, {222, 217, 190, 255});
-            DrawCubeV({x, 0.02f, 780.0f}, {1.6f, 0.025f, 34.0f}, {222, 217, 190, 255});
+            float radians = strip.yaw*DEG2RAD;
+            float c = cosf(radians), sn = sinf(radians);
+            auto tile = [&](float lx, float lz, float w, float h, float len, Color color) {
+                Vector3 pos = {strip.x + c*lx + sn*lz, h*0.5f + 0.015f, strip.z - sn*lx + c*lz};
+                DrawModelEx(terrain.hedgeModel, pos, {0.0f, 1.0f, 0.0f}, strip.yaw,
+                            {w, h, len}, color);
+            };
+            // Centreline dashes run the length of the 1100 m strip.
+            for (float lz = -520.0f; lz <= 520.0f; lz += 68.0f)
+                tile(0.0f, lz, 1.1f, 0.03f, 28.0f, {226, 220, 184, 255});
+            // Threshold piano bars at both ends.
+            for (float endZ : {-505.0f, 505.0f})
+                for (float x : {-10.5f, -7.0f, 7.0f, 10.5f})
+                    tile(x, endZ, 1.6f, 0.03f, 30.0f, {222, 217, 190, 255});
+            // Taxiway edge lights: small warm lamps hugging both edges of the
+            // runway, bright enough to read as lit points from the air.
+            for (float lz = -500.0f; lz <= 500.0f; lz += 62.0f)
+            {
+                tile(-14.8f, lz, 0.9f, 0.9f, 0.9f, {255, 226, 150, 255});
+                tile(14.8f, lz + 31.0f, 0.9f, 0.9f, 0.9f, {255, 226, 150, 255});
+            }
+            // Green threshold/endpoint markers.
+            for (float endZ : {-538.0f, 538.0f})
+            {
+                tile(-14.8f, endZ, 1.1f, 1.1f, 1.1f, {120, 255, 160, 255});
+                tile(14.8f, endZ, 1.1f, 1.1f, 1.1f, {120, 255, 160, 255});
+            }
         }
 
-        // Small airfield beside the runway: two hangars, a hut, and a taxi strip.
+        // Small airfield beside the home runway: two hangars, a hut, and a taxi strip.
         DrawCubeV({62.0f, 0.02f, 420.0f}, {72.0f, 0.05f, 8.0f}, {105, 105, 98, 255});
         DrawCubeV({66.0f, 2.0f, 430.0f}, {10.0f, 4.0f, 8.0f}, {103, 87, 64, 255});
     }

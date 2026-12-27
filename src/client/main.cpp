@@ -15,6 +15,7 @@ int main(int argc, char** argv)
     bool gunneryTestMode = false;
     bool shieldTestMode = false;
     bool ordnanceTestMode = false;
+    bool airfieldDamageTestMode = false;
     bool tutorialTestMode = false;
     bool tutorialFlightOnlyTestMode = false;
     bool rollTestMode = false;
@@ -97,6 +98,8 @@ int main(int argc, char** argv)
             chaseViewTestMode = true;
             shieldTestMode = true;
         }
+        if (argument == "--airfield-damage-test")
+            airfieldDamageTestMode = true;
         if (argument == "--ordnance-test")
         {
             screenshotMode = true;
@@ -302,6 +305,8 @@ int main(int argc, char** argv)
     int locFogColor = GetShaderLocation(worldShader, "fogColor");
     int locFogDensity = GetShaderLocation(worldShader, "fogDensity");
     int locSpec = GetShaderLocation(worldShader, "specStrength");
+    int locGroundAdjust = GetShaderLocation(worldShader, "groundAdjust");
+    g_locGroundAdjust = locGroundAdjust;
     Vector3 sunDirection = SafeNormalize({0.45f, 0.75f, 0.35f}, {0.0f, 1.0f, 0.0f});
     Vector3 sunCol = {0.55f, 0.52f, 0.46f};
     Vector3 skyAmb = {0.54f, 0.58f, 0.64f};
@@ -322,6 +327,8 @@ int main(int argc, char** argv)
     g_locUvOffL = GetShaderLocation(worldShader, "uvOffL");
     g_locUvOffR = GetShaderLocation(worldShader, "uvOffR");
     {
+        float one = 1.0f;
+        SetShaderValue(worldShader, locGroundAdjust, &one, SHADER_UNIFORM_FLOAT);
         float zero = 0.0f;
         SetShaderValue(worldShader, g_locDetailAmount, &zero, SHADER_UNIFORM_FLOAT);
         SetShaderValue(worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
@@ -2744,7 +2751,9 @@ int main(int argc, char** argv)
             // --- Render ---
             BeginDrawing();
             ClearBackground({112, 169, 214, 255});
-            DrawRectangleGradientV(0, 0, screenWidth, screenHeight, {96, 142, 196, 255}, {176, 190, 200, 255});
+            BeginMode3D(camera);
+            DrawSkyDome(camera.position, sunDirection);
+            EndMode3D();
             float tankFogDensity = 0.00042f;
             SetShaderValue(worldShader, locFogDensity, &tankFogDensity, SHADER_UNIFORM_FLOAT);
             SetShaderValue(worldShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
@@ -3953,9 +3962,12 @@ int main(int argc, char** argv)
 
         BeginDrawing();
         ClearBackground({112, 169, 214, 255});
-        // Gradient sky: zenith blue melting into hazy horizon — the flat painted
-        // sky is gone, and the haze tone matches the distance fog.
-        DrawRectangleGradientV(0, 0, screenWidth, screenHeight, {88, 145, 205, 255}, {168, 190, 214, 255});
+        // True 3D sky dome: a camera-centred gradient sphere drawn in the
+        // default shader ahead of the lit world pass. The horizon haze tone
+        // matches the distance fog exactly, so terrain melts into sky.
+        BeginMode3D(camera);
+        DrawSkyDome(camera.position, sunDirection);
+        EndMode3D();
 
         float airFogDensity = 0.000055f;
         SetShaderValue(worldShader, locFogDensity, &airFogDensity, SHADER_UNIFORM_FLOAT);
@@ -3965,6 +3977,12 @@ int main(int argc, char** argv)
         BeginMode3D(camera);
         DrawTerrain(trees, terrain);
         DrawClouds(clouds, camera, particleTexture);
+        if (airfieldDamageTestMode)
+        {
+            airfields[1].hp = airfields[1].maxHp*0.35f;
+            airfields[0].hp = airfields[0].maxHp*0.75f;
+        }
+        for (const Airfield& field : airfields) DrawAirfieldDamage(field, (float)GetTime());
 
         for (const Aircraft& craft : aircraft)
         {
