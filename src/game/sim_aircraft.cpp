@@ -487,6 +487,12 @@ float ApplyEnergyShieldAbsorption(Aircraft& aircraft, float baseDamage, Aircraft
                               {60, 170, 255, 190}, 0.28f, 0.16f, -0.15f, 0.96f, 0.0f, true);
     }
 
+    // Floating feedback when the shooter is chewing through a hostile bubble:
+    // the airframe is untouched until the shield collapses, and without the
+    // label players cannot tell their hits are registering at all.
+    if (!aircraft.player)
+        AddCombatText(hitPosition, "SHIELD HIT", {95, 205, 255, 255});
+
     float overflowFraction = (shieldDamage - absorbed)/shieldDamage;
     return baseDamage*overflowFraction;
 }
@@ -500,7 +506,14 @@ void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem
     baseDamage = ApplyEnergyShieldAbsorption(aircraft, baseDamage, source, hitPosition, effects);
     if (baseDamage <= 0.0f) return;
     float amount = baseDamage*RandomFloat(0.8f, 1.2f)/spec.toughnessFactor;
+    float integrityBefore = damagePart->integrity;
     damagePart->integrity = std::max(0.0f, damagePart->integrity - amount);
+
+    // Critical-structure feedback: the first hit that breaks a part below the
+    // critical threshold (or shears it off entirely) announces itself, so the
+    // shooter knows the target is coming apart rather than just smoking.
+    if (!aircraft.player && integrityBefore > 20.0f && damagePart->integrity <= 20.0f)
+        AddCombatText(hitPosition, "CRIT", {255, 150, 60, 255});
 
     for (int i = 0; i < 5; ++i) effects.SpawnSpark(hitPosition, aircraft.velocity*0.25f);
 
@@ -1165,6 +1178,16 @@ float DamageAirfieldsAt(Vector3 point, float blastRadius, float maxDamage)
         float damage = maxDamage*falloff;
         field.hp = std::max(0.0f, field.hp - damage);
         dealt = std::max(dealt, damage);
+        // Heavy structural hits announce themselves; rifle-calibre chip damage
+        // stays quiet so strafing does not spam the label every round.
+        if (damage >= 4.0f)
+        {
+            Vector3 labelPos = {field.position.x, field.position.y + 14.0f, field.position.z};
+            if (field.hp <= 0.0f)
+                AddCombatText(labelPos, "AIRFIELD DESTROYED", {255, 200, 70, 255});
+            else
+                AddCombatText(labelPos, "AIRFIELD HIT", {255, 220, 110, 255});
+        }
         if (field.hp <= 0.0f) field.destroyed = true;
     }
     return dealt;

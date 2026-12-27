@@ -377,6 +377,7 @@ Texture2D CreateParticleTexture();
 void DrawDamageBar(const char* label, float integrity, int x, int y, Color overrideColor = BLANK);
 void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& player, Vector2 mousePosition);
 void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, int screenWidth, int screenHeight);
+void DrawCombatTexts(Camera3D camera, int screenWidth, int screenHeight);
 void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, const std::vector<Aircraft>& aircraft);
 void DrawHelpText(int screenHeight, bool cockpitView);
 int DrawOwnerBadge(int x, int y, int fontSize);
@@ -1028,6 +1029,23 @@ struct EffectSystem
         }), debris.end());
     }
 };
+
+
+// Floating combat text: short-lived world-anchored labels (SHIELD HIT, CRIT,
+// AIRFIELD HIT) that rise, fade, and die. The sim writes events wherever
+// damage is applied; the client projects and draws them in screen space.
+struct CombatTextEvent
+{
+    Vector3 position;
+    char text[24] = {};
+    Color color = WHITE;
+    float life = 1.15f;
+    float maxLife = 1.15f;
+};
+
+void AddCombatText(Vector3 position, const char* text, Color color);
+void UpdateCombatTexts(float dt);
+const std::vector<CombatTextEvent>& GetCombatTexts();
 
 
 struct LanSession;

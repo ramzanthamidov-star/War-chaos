@@ -1016,3 +1016,45 @@ Color GetNationInterfaceColor(Nation nation)
 }
 
 
+
+
+// ---- Floating combat text ----
+// Small ring of world-anchored labels. Rate-limited per message text so a
+// strafing burst cannot stack forty copies of the same word in one spot.
+static std::vector<CombatTextEvent> g_combatTexts;
+static std::unordered_map<std::string, float> g_combatTextCooldown;
+
+void AddCombatText(Vector3 position, const char* text, Color color)
+{
+    if (text == nullptr || text[0] == '\0') return;
+    auto it = g_combatTextCooldown.find(text);
+    if (it != g_combatTextCooldown.end() && it->second > 0.0f) return;
+    g_combatTextCooldown[text] = 0.55f;
+
+    CombatTextEvent event;
+    event.position = position;
+    strncpy(event.text, text, sizeof(event.text) - 1);
+    event.text[sizeof(event.text) - 1] = '\0';
+    event.color = color;
+    if (g_combatTexts.size() > 24) g_combatTexts.erase(g_combatTexts.begin());
+    g_combatTexts.push_back(event);
+}
+
+void UpdateCombatTexts(float dt)
+{
+    for (auto& entry : g_combatTextCooldown)
+        entry.second = std::max(0.0f, entry.second - dt);
+    for (CombatTextEvent& event : g_combatTexts)
+    {
+        event.life -= dt;
+        event.position.y += dt*7.0f;
+    }
+    g_combatTexts.erase(std::remove_if(g_combatTexts.begin(), g_combatTexts.end(), [](const CombatTextEvent& event) {
+        return event.life <= 0.0f;
+    }), g_combatTexts.end());
+}
+
+const std::vector<CombatTextEvent>& GetCombatTexts()
+{
+    return g_combatTexts;
+}

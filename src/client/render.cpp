@@ -1312,6 +1312,84 @@ void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& playe
     DrawLine(static_cast<int>(centerX), static_cast<int>(centerY) - 34, static_cast<int>(centerX), static_cast<int>(centerY) - 8, Color{180, 255, 210, 190});
     DrawLine(static_cast<int>(centerX), static_cast<int>(centerY) + 8, static_cast<int>(centerX), static_cast<int>(centerY) + 34, Color{180, 255, 210, 190});
 
+    // Vector pitch ladder: horizon line plus 10-degree rungs, rotated by bank
+    // and shifted by nose elevation. Bars above the horizon are solid with
+    // upward end ticks; below it they are dashed with downward ticks — the
+    // classic fighter-HUD language, readable at a glance in any attitude.
+    {
+        Basis ladderBasis = GetBasis(player);
+        // Screen-space orientation of the world vertical. Rolling right drops
+        // the right wing (basis.right.y goes negative) and the horizon swings
+        // counterclockwise in the cockpit — its right end climbing toward the
+        // sky — which is exactly what projecting atan2(right.y, up.y) through
+        // the rotation below produces.
+        float bankAngle = atan2f(ladderBasis.right.y, ladderBasis.up.y);
+        float noseElevation = asinf(std::clamp(ladderBasis.forward.y, -1.0f, 1.0f));
+        // Roughly pixels per degree of vertical field: the ladder compresses
+        // toward screen edge in a real projection, but near the centre this
+        // linear scale is accurate enough to fly by.
+        float pxPerDeg = screenHeight/67.0f;
+        float horizonDrop = noseElevation*RAD2DEG*pxPerDeg;
+        float cs = cosf(bankAngle), sn = sinf(bankAngle);
+        Color ladderColor = {180, 255, 210, 150};
+
+        // Rotates a ladder-local offset around the screen centre.
+        auto ladderPoint = [&](float lx, float ly) {
+            return Vector2{centerX + lx*cs - ly*sn, centerY + lx*sn + ly*cs};
+        };
+        auto drawRung = [&](float degrees) {
+            // Ladder-local Y: positive pitch rungs sit above the horizon line,
+            // and the whole ladder slides down as the nose rises.
+            float ly = -degrees*pxPerDeg + horizonDrop;
+            float halfWidth = std::fabs(degrees) < 0.5f ? 95.0f : 42.0f;
+            Vector2 left = ladderPoint(-halfWidth, ly);
+            Vector2 right = ladderPoint(halfWidth, ly);
+            unsigned char alpha = std::fabs(degrees) < 0.5f ? 170 : 140;
+            Color rungColor = {ladderColor.r, ladderColor.g, ladderColor.b, alpha};
+            if (degrees < -0.5f)
+            {
+                // Negative rungs dashed symmetrically about the centreline.
+                for (float sign : {-1.0f, 1.0f})
+                {
+                    for (int dash = 0; dash < 4; ++dash)
+                    {
+                        float x0 = sign*(8.0f + dash*11.0f);
+                        float x1 = sign*(8.0f + dash*11.0f + 7.0f);
+                        if (std::fabs(x1) > halfWidth) break;
+                        DrawLineEx(ladderPoint(x0, ly), ladderPoint(x1, ly), 1.6f, rungColor);
+                    }
+                }
+            }
+            else
+            {
+                DrawLineEx(left, right, std::fabs(degrees) < 0.5f ? 1.8f : 1.6f, rungColor);
+            }
+            if (std::fabs(degrees) > 0.5f)
+            {
+                // End ticks point toward the horizon: up for positive rungs,
+                // down for negative — the instant positive/negative cue.
+                float tickDir = degrees > 0.0f ? -7.0f : 7.0f;
+                DrawLineEx(left, ladderPoint(-halfWidth, ly + tickDir), 1.6f, rungColor);
+                DrawLineEx(right, ladderPoint(halfWidth, ly + tickDir), 1.6f, rungColor);
+                int label = static_cast<int>(std::fabs(degrees));
+                const char* labelText = TextFormat("%d", label);
+                // Unrotated numerals at both ends of each rung.
+                float offX = halfWidth + 8.0f;
+                Vector2 labelPosL = ladderPoint(-offX - 8.0f, ly);
+                Vector2 labelPosR = ladderPoint(offX, ly);
+                DrawText(labelText, static_cast<int>(labelPosL.x), static_cast<int>(labelPosL.y) - 5, 11, rungColor);
+                DrawText(labelText, static_cast<int>(labelPosR.x), static_cast<int>(labelPosR.y) - 5, 11, rungColor);
+            }
+        };
+        drawRung(0.0f);
+        for (float degrees = 10.0f; degrees <= 30.01f; degrees += 10.0f)
+        {
+            drawRung(degrees);
+            drawRung(-degrees);
+        }
+    }
+
+
     DrawLine(static_cast<int>(centerX), static_cast<int>(centerY), static_cast<int>(mousePosition.x), static_cast<int>(mousePosition.y), Color{255, 255, 255, 38});
     DrawCircleLines(static_cast<int>(mousePosition.x), static_cast<int>(mousePosition.y), 8, Color{255, 255, 255, 130});
 
@@ -1481,8 +1559,32 @@ void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, i
         DrawText(targetLabel, labelX, labelY, 12, markerColor);
         if (target.id == missileTargetId)
         {
-            DrawCircleLines(static_cast<int>(screenPosition.x), static_cast<int>(screenPosition.y), 19, Color{95, 220, 255, 230});
-            DrawText("MSL", static_cast<int>(screenPosition.x) - 11, static_cast<int>(screenPosition.y) - 31, 12, Color{95, 220, 255, 240});
+            // Lock diamond: a slow-spinning cyan square with corner weight and
+            // a pulsing inner pip — unmistakably different from the passive
+            // target box, so a lock reads even in peripheral vision.
+            float mx2 = screenPosition.x;
+            float my2 = screenPosition.y;
+            float spin = static_cast<float>(GetTime())*1.1f;
+            float lockRadius = 21.0f + sinf(static_cast<float>(GetTime())*5.2f)*1.6f;
+            Color lockColor = {95, 220, 255, 235};
+            Vector2 corners[4];
+            for (int c = 0; c < 4; ++c)
+            {
+                float angle = spin + PI*0.25f + c*PI*0.5f;
+                corners[c] = {mx2 + cosf(angle)*lockRadius, my2 + sinf(angle)*lockRadius};
+            }
+            for (int c = 0; c < 4; ++c)
+            {
+                Vector2 a = corners[c];
+                Vector2 b = corners[(c + 1)%4];
+                DrawLineEx(a, b, 1.8f, lockColor);
+                // Small extra weight at the corners themselves.
+                DrawCircle(static_cast<int>(a.x), static_cast<int>(a.y), 1.6f, lockColor);
+            }
+            DrawCircleLines(static_cast<int>(mx2), static_cast<int>(my2), 4, lockColor);
+            const char* lockText = "LOCK";
+            int lockWidth = MeasureText(lockText, 12);
+            DrawText(lockText, static_cast<int>(mx2) - lockWidth/2, static_cast<int>(my2) - 38, 12, lockColor);
         }
 
         if (!target.wreck && !friendly)
@@ -1492,6 +1594,39 @@ void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, i
             Vector2 leadScreen = GetWorldToScreen(leadPosition, camera);
             DrawCircleLines(static_cast<int>(leadScreen.x), static_cast<int>(leadScreen.y), 7, Color{255, 225, 80, 170});
         }
+    }
+}
+
+
+
+// Floating combat feedback: world-anchored SHIELD HIT / CRIT / AIRFIELD HIT
+// labels projected to screen space, rising and fading over their short life.
+// Drawn after the passive markers so the text sits on top of everything 3D.
+void DrawCombatTexts(Camera3D camera, int screenWidth, int screenHeight)
+{
+    Vector3 cameraForward = SafeNormalize(camera.target - camera.position, {0.0f, 0.0f, -1.0f});
+    for (const CombatTextEvent& event : GetCombatTexts())
+    {
+        Vector3 toEvent = event.position - camera.position;
+        float distance = Vector3Length(toEvent);
+        if (distance < 2.0f || distance > 6500.0f) continue;
+        if (Vector3DotProduct(toEvent, cameraForward) <= 0.0f) continue;
+        Vector2 screenPosition = GetWorldToScreen(event.position, camera);
+        if (screenPosition.x < -60.0f || screenPosition.x > screenWidth + 60.0f ||
+            screenPosition.y < -30.0f || screenPosition.y > screenHeight + 30.0f) continue;
+
+        float t = std::clamp(event.life/event.maxLife, 0.0f, 1.0f);
+        // Fast pop-in, long fade-out: scale overshoots slightly at birth.
+        float age = 1.0f - t;
+        float scale = 1.0f + std::max(0.0f, 0.35f - age)*1.1f;
+        int fontSize = static_cast<int>(15.0f*scale);
+        unsigned char alpha = static_cast<unsigned char>(255.0f*std::min(1.0f, t*2.4f));
+        Color color = {event.color.r, event.color.g, event.color.b, alpha};
+        int width = MeasureText(event.text, fontSize);
+        int tx = static_cast<int>(screenPosition.x) - width/2;
+        int ty = static_cast<int>(screenPosition.y);
+        DrawText(event.text, tx + 1, ty + 1, fontSize, Color{10, 12, 10, alpha});
+        DrawText(event.text, tx, ty, fontSize, color);
     }
 }
 

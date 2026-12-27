@@ -601,6 +601,7 @@ int main(int argc, char** argv)
     bool cockpitView = !chaseViewTestMode;
     Vector2 virtualMouse = {initialWidth*0.5f, initialHeight*0.5f};
     float shake = 0.0f;
+    int prevPlayerMissiles = 0;
     float waveResetTimer = 0.0f;
     float hitMarkerTimer = 0.0f;
     float playerHitTimer = 0.0f;
@@ -2717,6 +2718,31 @@ int main(int argc, char** argv)
             ricochetTimer = std::max(0.0f, ricochetTimer - dt);
             g_killAnalysis.timer = std::max(0.0f, g_killAnalysis.timer - dt);
 
+            // Cannon recoil: the reload timer jumping away from zero means
+            // the main gun fired this frame — the whole world kicks once.
+            // Nearby shells and exploding armour add their own rattle through
+            // the shockwave scan, exactly as in the air war.
+            {
+                static float shakePrevReload = 0.0f;
+                if (shakePrevReload <= 0.0f && playerTank.reloadTimer > 0.5f && !playerTank.wreck)
+                    shake = std::max(shake, 0.10f);
+                shakePrevReload = playerTank.reloadTimer;
+            }
+            for (const EffectSystem::Shockwave& wave : effects.shockwaves)
+            {
+                if (wave.life < wave.maxLife - dt*1.5f) continue;
+                float distance = Vector3Distance(wave.position, playerTank.position);
+                float reach = 120.0f + wave.maxRadius*3.0f;
+                if (distance < reach)
+                {
+                    float blast = (1.0f - distance/reach)*std::min(1.0f, wave.maxRadius/55.0f);
+                    shake = std::max(shake, blast*0.30f);
+                }
+            }
+            if (playerHitTimer > 0.0f) shake = std::max(shake, 0.045f);
+            shake = std::max(0.0f, shake - dt*0.22f);
+            UpdateCombatTexts(dt);
+
             // --- Camera ---
             // The camera rides the aim point — it answers the mouse instantly.
             // The gun itself trails behind at the real traverse rate, so you
@@ -2751,6 +2777,14 @@ int main(int argc, char** argv)
             }
             camera.up = {0.0f, 1.0f, 0.0f};
             camera.projection = CAMERA_PERSPECTIVE;
+            // Recoil and blast shake: mostly a target jolt so the world shivers
+            // without the camera itself sliding off the hull.
+            if (shake > 0.0f)
+            {
+                camera.target.x += RandomFloat(-shake, shake)*2.6f;
+                camera.target.y += RandomFloat(-shake, shake)*2.2f;
+                camera.target.z += RandomFloat(-shake, shake)*2.6f;
+            }
 
             // --- Render ---
             BeginDrawing();
@@ -3962,13 +3996,58 @@ int main(int argc, char** argv)
         if (playerHitTimer > 0.0f) shake = std::max(shake, 0.05f);
         if (player.damage.fireIntensity > 0.0f) shake = std::max(shake, 0.025f*player.damage.fireIntensity);
         if (player.controls.firing) shake = std::max(shake, 0.018f);
+
+        // Missile launch thump: count the player's own live missiles — a new
+        // one appearing means a launch this frame, a heavy jolt either way.
+        int liveMissiles = 0;
+        for (const Missile& missile : missiles)
+        {
+            if (missile.active && missile.ownerId == player.id) ++liveMissiles;
+        }
+        if (liveMissiles > prevPlayerMissiles) shake = std::max(shake, 0.085f);
+        prevPlayerMissiles = liveMissiles;
+
+        // Nearby explosions rattle the airframe: every blast spawns a
+        // shockwave ring, so freshly-born rings are exactly the set of new
+        // explosions this frame. Shake scales with blast size and proximity.
+        for (const EffectSystem::Shockwave& wave : effects.shockwaves)
+        {
+            if (wave.life < wave.maxLife - dt*1.5f) continue;
+            float distance = Vector3Distance(wave.position, player.position);
+            float reach = 260.0f + wave.maxRadius*4.0f;
+            if (distance < reach)
+            {
+                float blast = (1.0f - distance/reach)*std::min(1.0f, wave.maxRadius/60.0f);
+                shake = std::max(shake, blast*0.34f);
+            }
+        }
         shake = std::max(0.0f, shake - dt*0.18f);
+
+        UpdateCombatTexts(dt);
 
         if (!IsSoundPlaying(engineSound)) PlaySound(engineSound);
         SetSoundVolume(engineSound, player.active ? 0.12f + player.throttle*0.13f : 0.0f);
         SetSoundPitch(engineSound, 0.72f + player.throttle*0.42f + std::min(Vector3Length(player.velocity), 100.0f)*0.0015f);
 
         Camera3D camera = cockpitView ? MakeCockpitCamera(player, shake) : MakeChaseCamera(player);
+        // Speed-widened FOV: as the airframe winds toward its top end the
+        // world visibly opens up, the oldest speed sensation trick in flight
+        // sims. Smoothly eased in from 120 m/s so the Gladiator's cruise is
+        // untouched but a Mach 2.5 dash feels genuinely fast.
+        {
+            float speed = Vector3Length(player.velocity);
+            float widen = std::clamp((speed - 120.0f)/170.0f, 0.0f, 1.0f);
+            camera.fovy += widen*widen*13.0f;
+        }
+        // Chase view gets the shake too, damped — the cockpit already jitters
+        // through MakeCockpitCamera, but the loose external camera would
+        // otherwise sit eerily still while the world explodes.
+        if (!cockpitView && shake > 0.0f)
+        {
+            camera.target.x += RandomFloat(-shake, shake)*3.2f;
+            camera.target.y += RandomFloat(-shake, shake)*3.2f;
+            camera.target.z += RandomFloat(-shake, shake)*3.2f;
+        }
 
         BeginDrawing();
         ClearBackground({112, 169, 214, 255});
@@ -4032,6 +4111,7 @@ int main(int argc, char** argv)
 
         DrawTargetMarkers(camera, aircraft, screenWidth, screenHeight);
         DrawAirfieldMarkers(camera, airfields, player.faction, screenWidth, screenHeight);
+        DrawCombatTexts(camera, screenWidth, screenHeight);
         if (cockpitView) DrawCockpitOverlay(screenWidth, screenHeight, player, virtualMouse);
         else
         {
