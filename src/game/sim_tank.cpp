@@ -241,8 +241,9 @@ void UpdateTankPhysics(Tank& tank, float dt)
     // side scrolls by its own speed plus/minus the yaw contribution.
     float yawRate = (tank.hullYaw - tank.prevHullYaw)/std::max(dt, 1e-4f);
     tank.prevHullYaw = tank.hullYaw;
-    tank.trackScrollL += (tank.speed + yawRate*1.55f)*dt;
-    tank.trackScrollR += (tank.speed - yawRate*1.55f)*dt;
+    float halfTrackSeparation = std::max(0.8f, spec.width*0.5f);
+    tank.trackScrollL += (tank.speed + yawRate*halfTrackSeparation)*dt;
+    tank.trackScrollR += (tank.speed - yawRate*halfTrackSeparation)*dt;
     // Soft world bounds.
     tank.position.x = std::clamp(tank.position.x, -1800.0f, 1800.0f);
     tank.position.z = std::clamp(tank.position.z, -1800.0f, 1800.0f);
@@ -548,6 +549,48 @@ std::vector<TankObstacle> BuildTankVillage()
     grove(cx - 200.0f, 180.0f, 18.0f, 14.0f);
     grove(cx + 200.0f, 180.0f, 16.0f, 16.0f);
 
+    // CC0 low-poly infrastructure. Kind values 10..14 map directly onto the
+    // BuildingModelType enum, and every visual below uses exactly these
+    // axis-aligned dimensions as its collision box.
+    auto building = [&](int modelType, float x, float z, float w, float d, float h) {
+        obstacles.push_back({x, z, w, d, h, 10 + modelType});
+    };
+
+    // Home airfield west of the village — the same layout aircraft see around
+    // the central runway.
+    building(BuildingHangar, 96.0f, 390.0f, 32.0f, 24.0f, 12.0f);
+    building(BuildingHangar, 94.0f, 470.0f, 29.0f, 22.0f, 11.0f);
+    building(BuildingHangar, 98.0f, 550.0f, 34.0f, 25.0f, 12.0f);
+    building(BuildingRadarTower, 128.0f, 432.0f, 12.0f, 12.0f, 26.0f);
+    building(BuildingBunker, 58.0f, 350.0f, 16.0f, 13.0f, 6.0f);
+    building(BuildingBunker, 64.0f, 590.0f, 15.0f, 12.0f, 5.5f);
+
+    // Western and eastern industrial targets. Their wide footprints are real
+    // hard cover and their tall walls block both shells and line of sight.
+    building(BuildingFactory, cx - 620.0f, -420.0f, 56.0f, 42.0f, 21.0f);
+    building(BuildingFactory, cx - 690.0f, -350.0f, 48.0f, 38.0f, 18.0f);
+    building(BuildingFactory, cx - 560.0f, -330.0f, 44.0f, 34.0f, 17.0f);
+    building(BuildingRadarTower, cx - 650.0f, -260.0f, 14.0f, 14.0f, 30.0f);
+    building(BuildingBunker, cx - 520.0f, -455.0f, 18.0f, 15.0f, 6.5f);
+    building(BuildingBunker, cx - 735.0f, -410.0f, 17.0f, 14.0f, 6.0f);
+
+    building(BuildingFactory, cx + 680.0f, 360.0f, 58.0f, 44.0f, 22.0f);
+    building(BuildingFactory, cx + 610.0f, 430.0f, 48.0f, 38.0f, 18.0f);
+    building(BuildingRadarTower, cx + 720.0f, 270.0f, 14.0f, 14.0f, 30.0f);
+    building(BuildingBunker, cx + 540.0f, 315.0f, 18.0f, 15.0f, 6.5f);
+
+    // Two outer urban blocks. They broaden the ground war beyond the central
+    // village while remaining sparse enough to preserve flanking lanes.
+    for (int i = 0; i < 8; ++i)
+    {
+        float lx = static_cast<float>(i%3)*54.0f - 54.0f;
+        float lz = static_cast<float>(i/3)*58.0f - 48.0f;
+        building(BuildingCityBlock, cx - 850.0f + lx, 520.0f + lz,
+                 24.0f + (i%2)*6.0f, 22.0f + (i%3)*3.0f, 15.0f + (i%4)*5.0f);
+        building(BuildingCityBlock, cx + 820.0f - lx, -560.0f - lz,
+                 23.0f + (i%2)*7.0f, 21.0f + (i%3)*4.0f, 14.0f + (i%4)*5.0f);
+    }
+
     return obstacles;
 }
 
@@ -555,41 +598,91 @@ std::vector<TankObstacle> BuildTankVillage()
 
 TankVisuals GetTankVisuals(int specIndex)
 {
-    switch (specIndex)
+    const TankSpec& spec = GetTankSpec(specIndex);
+    int row = std::clamp(specIndex - GetTankNationBase(spec.nation), 0, 15);
+
+    // Indexed by the row inside each nation's sixteen-machine line rather than
+    // the global roster index, so expanding one nation can never reshape the
+    // silhouettes of the next nation.
+    static constexpr TankVisuals britain[] = {
+        {0.55f, 0.07f, false, false, false, false, -0.05f, 0.0f},   // Cruiser Mk IV
+        {0.50f, 0.07f, false, false, false, true,  0.0f,  0.0f},    // Matilda II
+        {0.60f, 0.07f, false, false, false, true,  0.0f,  0.0f},    // Valentine
+        {0.50f, 0.08f, false, false, false, true,  0.05f, 0.0f},    // Churchill
+        {0.60f, 0.08f, false, false, false, false, 0.0f,  0.3f},    // Cromwell
+        {0.78f, 0.08f, true,  false, false, false, -0.05f, 0.3f},   // Firefly
+        {0.70f, 0.08f, false, false, true,  false, 0.0f,  0.3f},    // Comet
+        {0.72f, 0.08f, true,  false, true,  false, 0.0f,  0.3f},    // Comet II
+        {0.82f, 0.09f, true,  false, true,  false, -0.02f, 0.3f},   // Centurion I
+        {0.84f, 0.09f, true,  false, true,  false, -0.02f, 0.3f},
+        {0.86f, 0.10f, true,  false, true,  false, -0.02f, 0.3f},
+        {0.88f, 0.10f, true,  false, true,  false, -0.02f, 0.3f},
+        {0.90f, 0.10f, true,  false, true,  false, -0.02f, 0.3f},
+        {0.95f, 0.11f, true,  false, true,  false, 0.0f,  0.3f},    // Chieftain
+        {0.96f, 0.11f, true,  false, true,  false, 0.0f,  0.3f},
+        {0.98f, 0.11f, true,  false, true,  false, 0.0f,  0.3f},
+    };
+    static constexpr TankVisuals usa[] = {
+        {0.50f, 0.06f, false, false, false, false, 0.0f,  0.0f},    // M3 Stuart
+        {0.58f, 0.07f, false, false, false, false, 0.0f,  0.0f},    // M24 Chaffee
+        {0.45f, 0.08f, false, false, false, true,  0.1f,  0.0f},    // M3 Lee
+        {0.55f, 0.08f, false, false, true,  false, -0.05f, 0.0f},   // M4 Sherman
+        {0.65f, 0.08f, false, false, true,  false, -0.05f, 0.0f},   // M4A3E8
+        {0.75f, 0.07f, false, false, false, false, -0.08f, 0.0f},   // M18 Hellcat
+        {0.70f, 0.09f, false, false, true,  false, -0.05f, 0.0f},   // Pershing
+        {0.68f, 0.08f, false, false, true,  false, -0.05f, 0.0f},   // HVSS
+        {0.78f, 0.09f, true,  false, true,  false, -0.05f, 0.0f},   // M26E1
+        {0.92f, 0.09f, true,  false, true,  false, -0.08f, 0.0f},   // Super Pershing
+        {0.85f, 0.10f, true,  false, true,  false, -0.04f, 0.1f},   // Patton line
+        {0.86f, 0.10f, true,  false, true,  false, -0.04f, 0.1f},
+        {0.88f, 0.10f, true,  false, true,  false, -0.04f, 0.1f},
+        {0.90f, 0.10f, true,  false, true,  false, -0.04f, 0.1f},
+        {0.91f, 0.11f, true,  false, true,  false, -0.04f, 0.1f},
+        {0.92f, 0.11f, true,  false, true,  false, -0.04f, 0.1f},
+    };
+    static constexpr TankVisuals ussr[] = {
+        {0.55f, 0.06f, false, false, true,  false, 0.05f, 0.0f},    // BT-7
+        {0.52f, 0.07f, false, false, true,  false, 0.05f, 0.0f},    // T-70
+        {0.62f, 0.08f, false, false, true,  false, 0.05f, 0.0f},    // T-34/76
+        {0.55f, 0.08f, false, false, false, true,  0.0f,  0.0f},    // KV-1
+        {0.68f, 0.09f, false, false, true,  false, 0.0f,  0.0f},    // T-34/85
+        {0.40f, 0.14f, true,  false, false, true,  0.08f, 0.0f},    // KV-2
+        {0.75f, 0.11f, true,  false, true,  true,  0.05f, 0.0f},    // IS-2
+        {0.70f, 0.09f, false, false, true,  false, 0.0f,  0.0f},    // T-34-85M
+        {0.78f, 0.12f, true,  false, true,  true,  0.05f, 0.0f},    // IS-2M
+        {0.80f, 0.12f, true,  false, true,  true,  0.05f, 0.0f},    // IS-3
+        {0.82f, 0.12f, true,  false, true,  true,  0.05f, 0.0f},
+        {0.84f, 0.13f, true,  false, true,  true,  0.05f, 0.0f},    // IS-4
+        {0.85f, 0.13f, true,  false, true,  true,  0.05f, 0.0f},
+        {0.84f, 0.10f, true,  false, true,  false, 0.02f, 0.0f},    // T-54 line
+        {0.86f, 0.10f, true,  false, true,  false, 0.02f, 0.0f},
+        {0.88f, 0.10f, true,  false, true,  false, 0.02f, 0.0f},
+    };
+    static constexpr TankVisuals axis[] = {
+        {0.35f, 0.05f, false, false, false, false, 0.0f, 0.3f},     // Panzer I
+        {0.45f, 0.05f, false, false, false, false, 0.0f, 0.3f},     // Panzer II
+        {0.55f, 0.07f, false, false, false, false, 0.0f, 0.4f},     // Panzer III
+        {0.68f, 0.08f, false, true,  false, false, 0.0f, 0.4f},     // Panzer IV H
+        {0.80f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger I
+        {0.82f, 0.08f, false, true,  true,  false, 0.0f, 0.5f},     // Panther
+        {0.85f, 0.10f, true,  true,  true,  true,  0.0f, 0.4f},     // Tiger II
+        {0.82f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger E2
+        {0.84f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger 1.1
+        {0.86f, 0.09f, false, true,  true,  false, 0.0f, 0.5f},     // Panther F
+        {0.88f, 0.09f, false, true,  true,  false, 0.0f, 0.5f},
+        {0.88f, 0.11f, true,  true,  true,  true,  0.0f, 0.4f},     // Tiger II B2
+        {0.92f, 0.12f, true,  true,  true,  true,  0.0f, 0.4f},     // 10.5cm
+        {0.88f, 0.10f, true,  true,  true,  false, 0.0f, 0.5f},     // E-50
+        {0.92f, 0.12f, true,  true,  true,  true,  0.0f, 0.4f},     // E-75
+        {0.95f, 0.16f, true,  true,  true,  true,  0.0f, 0.4f},     // E-100
+    };
+
+    switch (spec.nation)
     {
-        // Britain.
-        case 0: return {0.55f, 0.07f, false, false, false, false, -0.05f, 0.0f};   // Cruiser Mk IV
-        case 1: return {0.50f, 0.07f, false, false, false, true,  0.0f,  0.0f};    // Matilda II — small gun, solid hull
-        case 2: return {0.60f, 0.07f, false, false, false, true,  0.0f,  0.0f};    // Valentine
-        case 3: return {0.50f, 0.08f, false, false, false, true,  0.05f, 0.0f};    // Churchill
-        case 4: return {0.60f, 0.08f, false, false, false, false, 0.0f,  0.3f};    // Cromwell
-        case 5: return {0.78f, 0.08f, true,  false, false, false, -0.05f, 0.3f};   // Firefly — very long 17pdr
-        case 6: return {0.70f, 0.08f, false, false, true,  false, 0.0f,  0.3f};    // Comet
-        // USA.
-        case 7: return {0.50f, 0.06f, false, false, false, false, 0.0f,  0.0f};    // M3 Stuart
-        case 8: return {0.58f, 0.07f, false, false, false, false, 0.0f,  0.0f};    // M24 Chaffee
-        case 9: return {0.45f, 0.08f, false, false, false, true,  0.1f,  0.0f};    // M3 Lee
-        case 10: return {0.55f, 0.08f, false, false, true,  false, -0.05f, 0.0f};  // M4 Sherman
-        case 11: return {0.65f, 0.08f, false, false, true,  false, -0.05f, 0.0f};  // M4A3E8
-        case 12: return {0.75f, 0.07f, false, false, false, false, -0.08f, 0.0f};  // M18 Hellcat — long gun, low hull
-        case 13: return {0.70f, 0.09f, false, false, true, false, -0.05f, 0.0f};   // Pershing
-        // USSR.
-        case 14: return {0.55f, 0.06f, false, false, true, false, 0.05f, 0.0f};    // BT-7
-        case 15: return {0.52f, 0.07f, false, false, true, false, 0.05f, 0.0f};    // T-70
-        case 16: return {0.62f, 0.08f, false, false, true, false, 0.05f, 0.0f};    // T-34/76
-        case 17: return {0.55f, 0.08f, false, false, false, true, 0.0f,  0.0f};    // KV-1
-        case 18: return {0.68f, 0.09f, false, false, true, false, 0.0f,  0.0f};    // T-34/85
-        case 19: return {0.40f, 0.14f, true,  false, false, true, 0.08f, 0.0f};    // KV-2 — the huge box turret, short fat howitzer
-        case 20: return {0.75f, 0.11f, true,  false, true, true,  0.05f, 0.0f};    // IS-2 — fat 122 with brake
-        // Axis.
-        case 21: return {0.35f, 0.05f, false, false, false, false, 0.0f, 0.3f};    // Panzer I — tiny machine, tiny gun
-        case 22: return {0.45f, 0.05f, false, false, false, false, 0.0f, 0.3f};    // Panzer II
-        case 23: return {0.55f, 0.07f, false, false, false, false, 0.0f, 0.4f};    // Panzer III
-        case 24: return {0.68f, 0.08f, false, true,  false, false, 0.0f, 0.4f};    // Panzer IV H — skirts
-        case 25: return {0.80f, 0.10f, true,  false, false, true,  0.0f,  0.4f};   // Tiger I — long 88
-        case 26: return {0.82f, 0.08f, false, true,  true,  false, 0.0f,  0.5f};   // Panther — very long 75
-        case 27: return {0.85f, 0.10f, true,  true,  true,  true,  0.0f,  0.4f};   // Tiger II
-        default: return {0.6f, 0.08f, false, false, false, false, 0.0f, 0.0f};
+        case Nation::Britain: return britain[row];
+        case Nation::UnitedStates: return usa[row];
+        case Nation::SovietUnion: return ussr[row];
+        default: return axis[row];
     }
 }
 
@@ -604,169 +697,6 @@ TankVisuals GetTankVisuals(int specIndex)
 // per-vertex with camo blobs, dust and wear so no two panels match exactly —
 // real armour is never one flat colour.
 // ---------------------------------------------------------------------------
-struct TankPaintScheme
-{
-    Color base;        // wartime base coat
-    Color camo1;       // disruptive blob colour
-    Color camo2;       // second blob colour (set a=0 for single-colour camo)
-    float camoScale;   // blob frequency — smaller is bigger blobs
-    float coverage;    // 0..1 fraction of surface carrying disruption
-    Color dust;        // lower-hull dust and mud
-};
-
-static float PaintNoise3(float x, float y, float z, unsigned seed)
-{
-    // Cheap integer-lattice value noise, trilinear-smoothed.
-    auto lattice = [](int ix, int iy, int iz, unsigned s) {
-        unsigned h = static_cast<unsigned>(ix*374761393 + iy*668265263 + iz*1274126177) ^ s;
-        h = (h ^ (h >> 13))*1103515245u;
-        return static_cast<float>((h >> 8) & 0xFFFF)/65535.0f;
-    };
-    int ix = static_cast<int>(floorf(x)), iy = static_cast<int>(floorf(y)), iz = static_cast<int>(floorf(z));
-    float fx = x - ix, fy = y - iy, fz = z - iz;
-    fx = fx*fx*(3.0f - 2.0f*fx); fy = fy*fy*(3.0f - 2.0f*fy); fz = fz*fz*(3.0f - 2.0f*fz);
-    float c000 = lattice(ix, iy, iz, seed),     c100 = lattice(ix + 1, iy, iz, seed);
-    float c010 = lattice(ix, iy + 1, iz, seed), c110 = lattice(ix + 1, iy + 1, iz, seed);
-    float c001 = lattice(ix, iy, iz + 1, seed), c101 = lattice(ix + 1, iy, iz + 1, seed);
-    float c011 = lattice(ix, iy + 1, iz + 1, seed), c111 = lattice(ix + 1, iy + 1, iz + 1, seed);
-    float x00 = c000 + (c100 - c000)*fx, x10 = c010 + (c110 - c010)*fx;
-    float x01 = c001 + (c101 - c001)*fx, x11 = c011 + (c111 - c011)*fx;
-    float y0 = x00 + (x10 - x00)*fy, y1 = x01 + (x11 - x01)*fy;
-    return y0 + (y1 - y0)*fz;
-}
-
-static TankPaintScheme GetPaintScheme(const std::string& name)
-{
-    // Colours mixed against the reference photography and documented RAL
-    // values — weathered service tone rather than factory-fresh chips.
-    if (name == "tiger")
-        return {{0x9E, 0x8B, 0x63, 255}, {0x4B, 0x53, 0x3B, 255}, {0x6B, 0x3E, 0x2E, 255}, 0.9f, 0.45f, {128, 106, 74, 255}};   // RAL7028 dunkelgelb + olive/red-brown ambush, exact hex
-    if (name == "panzer")
-        return {{0x9E, 0x8B, 0x63, 255}, {0x4B, 0x53, 0x3B, 255}, {0x6B, 0x3E, 0x2E, 255}, 1.1f, 0.5f, {118, 98, 70, 255}};
-    if (name == "sherman")
-        return {{88, 96, 62, 255}, {70, 78, 50, 255}, {0, 0, 0, 0}, 0.8f, 0.18f, {112, 96, 68, 255}};            // olive drab, mostly plain
-    if (name == "kv1" || name == "kv2" || name == "is2")
-        return {{92, 100, 58, 255}, {78, 86, 50, 255}, {0, 0, 0, 0}, 0.8f, 0.15f, {108, 92, 64, 255}};          // 4BO russian green
-    // cruiser and anything else: british SCC15 olive drab
-    return {{104, 106, 74, 255}, {90, 92, 62, 255}, {0, 0, 0, 0}, 0.8f, 0.15f, {116, 98, 70, 255}};
-}
-
-static void RepaintMesh(Mesh& mesh, const TankPaintScheme& scheme, float minY, float maxY)
-{
-    if (mesh.colors == nullptr && mesh.vertexCount > 0 && mesh.vertexCount < 65536)
-    {
-        mesh.colors = static_cast<unsigned char*>(MemAlloc(mesh.vertexCount*4));
-        for (int v = 0; v < mesh.vertexCount*4; ++v) mesh.colors[v] = 255;
-    }
-    if (mesh.colors == nullptr) return;
-    float span = std::max(0.01f, maxY - minY);
-    for (int v = 0; v < mesh.vertexCount; ++v)
-    {
-        float x = mesh.vertices[v*3 + 0];
-        float y = mesh.vertices[v*3 + 1];
-        float z = mesh.vertices[v*3 + 2];
-
-        // Base coat with per-panel brightness variance — paint never lies flat.
-        float panelNoise = PaintNoise3(x*2.3f, y*2.3f, z*2.3f, 777u);
-        float bright = 0.90f + panelNoise*0.18f;
-        float r = scheme.base.r*bright, g = scheme.base.g*bright, b = scheme.base.b*bright;
-
-        // Disruptive camo: two independent noise fields carve blob patches.
-        float cn1 = PaintNoise3(x*scheme.camoScale, y*scheme.camoScale, z*scheme.camoScale, 4242u);
-        float cn2 = PaintNoise3(x*scheme.camoScale*1.13f + 7.7f, y*scheme.camoScale*1.13f, z*scheme.camoScale*1.13f + 3.1f, 9191u);
-        float threshold = 1.0f - scheme.coverage;
-        Color camo = scheme.base;
-        bool camoHit = false;
-        if (cn1 > threshold) { camo = scheme.camo1; camoHit = true; }
-        if (scheme.camo2.a > 0 && cn2 > threshold + 0.08f) { camo = scheme.camo2; camoHit = true; }
-        if (camoHit)
-        {
-            // Soft edge: blend rather than hard cut so patches feel sprayed.
-            float blend = std::clamp((std::max(cn1, cn2) - threshold)*6.0f, 0.0f, 1.0f);
-            r = r + (camo.r*bright - r)*blend;
-            g = g + (camo.g*bright - g)*blend;
-            b = b + (camo.b*bright - b)*blend;
-        }
-
-        // Dust and mud climbing the lower hull — heavy near the ground line.
-        float lowNess = 1.0f - std::clamp((y - minY)/(span*0.55f), 0.0f, 1.0f);
-        float dustNoise = PaintNoise3(x*3.1f, y*3.1f, z*3.1f, 5150u);
-        float dustAmt = lowNess*lowNess*(0.25f + dustNoise*0.45f);
-        r = r + (scheme.dust.r - r)*dustAmt;
-        g = g + (scheme.dust.g - g)*dustAmt;
-        b = b + (scheme.dust.b - b)*dustAmt;
-
-        // Wear: high-frequency darkened flecks — chipped paint and grime.
-        float wear = PaintNoise3(x*6.7f, y*6.7f, z*6.7f, 3131u);
-        if (wear > 0.78f)
-        {
-            float chip = (wear - 0.78f)*1.6f;
-            r *= 1.0f - chip*0.5f; g *= 1.0f - chip*0.5f; b *= 1.0f - chip*0.45f;
-        }
-
-        mesh.colors[v*4 + 0] = static_cast<unsigned char>(std::clamp(r, 0.0f, 255.0f));
-        mesh.colors[v*4 + 1] = static_cast<unsigned char>(std::clamp(g, 0.0f, 255.0f));
-        mesh.colors[v*4 + 2] = static_cast<unsigned char>(std::clamp(b, 0.0f, 255.0f));
-        mesh.colors[v*4 + 3] = 255;
-    }
-}
-
-
-// ---------------------------------------------------------------------------
-// Net-aware hit authority: shells are simulated on the shooter's machine, but
-// only the victim's owner may apply damage. Remote victims report instead.
-// ---------------------------------------------------------------------------
-static void ApplyTankDamageNetAware(Tank& target, float damage, uint8_t shooterNet, Vector3 hitPosition)
-{
-    if (target.remoteControlled)
-    {
-        LanQueueTankHit(target.netId, shooterNet, damage, hitPosition);
-        return;
-    }
-    target.hitpoints -= damage;
-}
-
-// ---------------------------------------------------------------------------
-// Track stripping: the scan models carry their own baked-in track and wheel
-// geometry — static, often noisy, always wrong once the machine moves. The
-// animated running gear replaces it wholesale, so the originals have to GO:
-// any triangle in the lower-outer zone of the hull (where tracks and wheels
-// physically live) is cut from the mesh. Vertices are left orphaned in the
-// buffer — rebuilding only the index list keeps this fast and simple.
-// ---------------------------------------------------------------------------
-static void StripTracksFromHull(Model& hull, const BoundingBox& box)
-{
-    float minY = box.min.y, maxY = box.max.y;
-    float halfW = std::max(fabsf(box.min.x), fabsf(box.max.x));
-    if (halfW < 0.01f) return;
-    float yCut = minY + (maxY - minY)*0.46f;    // below this height...
-    float xCut = halfW*0.55f;                   // ...and outside this width: track territory
-
-    for (int m = 0; m < hull.meshCount; ++m)
-    {
-        Mesh& mesh = hull.meshes[m];
-        if (mesh.indices == nullptr || mesh.triangleCount == 0) continue;
-        int kept = 0;
-        for (int t = 0; t < mesh.triangleCount; ++t)
-        {
-            unsigned short i0 = mesh.indices[t*3 + 0];
-            unsigned short i1 = mesh.indices[t*3 + 1];
-            unsigned short i2 = mesh.indices[t*3 + 2];
-            float cx = (mesh.vertices[i0*3] + mesh.vertices[i1*3] + mesh.vertices[i2*3])/3.0f;
-            float cy = (mesh.vertices[i0*3 + 1] + mesh.vertices[i1*3 + 1] + mesh.vertices[i2*3 + 1])/3.0f;
-            bool trackZone = cy < yCut && fabsf(cx) > xCut;
-            if (!trackZone)
-            {
-                mesh.indices[kept*3 + 0] = i0;
-                mesh.indices[kept*3 + 1] = i1;
-                mesh.indices[kept*3 + 2] = i2;
-                ++kept;
-            }
-        }
-        mesh.triangleCount = kept;
-    }
-}
-
 TankModelAsset& GetTankModelAsset(const char* name)
 {
     static std::unordered_map<std::string, TankModelAsset> cache;
@@ -818,7 +748,6 @@ TankModelAsset& GetTankModelAsset(const char* name)
         float dims[3] = {};
         readArray("hullWidth", dims);
         if (dims[0] > 0.01f) asset.hullWidth = dims[0];
-        float pitch[3] = {};
         size_t at = text.find("padPitch");
         if (at != std::string::npos)
         {
@@ -944,7 +873,6 @@ void FireTankMachineGun(Tank& tank, std::vector<TankShell>& shells, EffectSystem
     float yaw = tank.turretYaw + RandomFloat(-spread, spread);
     float elev = tank.gunElevation + RandomFloat(-spread, spread);
     Vector3 forward = {sinf(yaw)*cosf(elev), sinf(elev), cosf(yaw)*cosf(elev)};
-    const TankSpec& spec = GetTankSpec(tank.specIndex);
 
     TankShell bullet;
     bullet.shellType = static_cast<int>(TankShellType::AP);

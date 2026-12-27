@@ -13,6 +13,7 @@ int main(int argc, char** argv)
     bool wingTestMode = false;
     bool maneuverTestMode = false;
     bool gunneryTestMode = false;
+    bool shieldTestMode = false;
     bool rollTestMode = false;
     bool stallTestMode = false;
     bool menuTestMode = false;
@@ -24,6 +25,7 @@ int main(int argc, char** argv)
     bool missileTestMode = false;
     bool lrmTestMode = false;
     bool tankTestMode = false;
+    bool trackTestMode = false;
     bool takeoffTestMode = false;
     bool lanHostTestMode = false;
     bool lanJoinTestMode = false;
@@ -84,6 +86,14 @@ int main(int argc, char** argv)
             combatTestMode = true;
             gunneryTestMode = true;
         }
+        if (argument == "--shield-test")
+        {
+            screenshotMode = true;
+            combatTestMode = true;
+            gunneryTestMode = true;
+            chaseViewTestMode = true;
+            shieldTestMode = true;
+        }
         if (argument == "--roll-test")
         {
             screenshotMode = true;
@@ -134,6 +144,12 @@ int main(int argc, char** argv)
             screenshotMode = true;
             tankTestMode = true;
         }
+        if (argument == "--track-test")
+        {
+            screenshotMode = true;
+            tankTestMode = true;
+            trackTestMode = true;
+        }
         if (argument == "--lrm-test")
         {
             screenshotMode = true;
@@ -178,10 +194,13 @@ int main(int argc, char** argv)
     if (screenshotMode) windowFlags |= FLAG_WINDOW_HIDDEN;
     SetConfigFlags(windowFlags);
     InitWindow(initialWidth, initialHeight, "War Chaos");
+    rlSetClipPlanes(0.5f, 45000.0f);   // the 36 km battlefield needs a real horizon
     SetTargetFPS(60);
 
     GameScreen screen = (screenshotMode && !menuTestMode && !nationTestMode && !tankMenuTestMode) ? GameScreen::Combat
-        : (menuTestMode ? GameScreen::TechTree : (tankMenuTestMode ? GameScreen::TankSelect : GameScreen::Login));
+        : (menuTestMode ? GameScreen::TechTree
+           : (nationTestMode ? GameScreen::NationSelect
+              : (tankMenuTestMode ? GameScreen::TankSelect : GameScreen::Login)));
     int selectedSpecIndex = initialSpecIndex;
     int menuNation = initialSpecIndex/kAircraftsPerNation;
     int thunderMetal = 0;
@@ -267,11 +286,13 @@ int main(int argc, char** argv)
     Vector3 groundAmb = {0.36f, 0.33f, 0.27f};
     Vector3 fogCol = {0.62f, 0.72f, 0.85f};
     float specStrength = 0.22f;
+    float fogDensity = 0.000045f;
     SetShaderValue(worldShader, locSunDir, &sunDirection, SHADER_UNIFORM_VEC3);
     SetShaderValue(worldShader, locSunColor, &sunCol, SHADER_UNIFORM_VEC3);
     SetShaderValue(worldShader, locSkyAmb, &skyAmb, SHADER_UNIFORM_VEC3);
     SetShaderValue(worldShader, locGroundAmb, &groundAmb, SHADER_UNIFORM_VEC3);
     SetShaderValue(worldShader, locFogColor, &fogCol, SHADER_UNIFORM_VEC3);
+    SetShaderValue(worldShader, locFogDensity, &fogDensity, SHADER_UNIFORM_FLOAT);
     SetShaderValue(worldShader, locSpec, &specStrength, SHADER_UNIFORM_FLOAT);
     g_worldShader = worldShader;
     g_locDetailAmount = GetShaderLocation(worldShader, "detailAmount");
@@ -311,6 +332,38 @@ int main(int argc, char** argv)
     std::vector<Missile> missiles;
     std::vector<Flare> flares;
     EffectSystem effects;
+    if (shieldTestMode && HasEnergyShield(GetAircraftSpec(selectedSpecIndex)))
+    {
+        // Deterministic accounting probe: visual scatter can make some live-fire
+        // rounds miss, so validate the exact two-missile/sixty-bullet contract
+        // directly against the damage function before the interactive smoke test.
+        Aircraft probe;
+        EffectSystem probeEffects;
+        ResetAircraft(probe, {0.0f, 1000.0f, 0.0f}, 0.0f, false, 99, 1, selectedSpecIndex);
+        int firstDamagingBullet = 0;
+        for (int hit = 1; hit <= 70; ++hit)
+        {
+            ApplyDamage(probe, 0, probe.position, probeEffects, 1.0f, AircraftDamageSource::Bullet);
+            if (firstDamagingBullet == 0 && probe.damage.fuselage.integrity < 100.0f) firstDamagingBullet = hit;
+        }
+        printf("shield-probe guns: firstAirframeDamage=%d shieldAfter70=%.1f\n", firstDamagingBullet, probe.shield);
+
+        ResetAircraft(probe, {0.0f, 1000.0f, 0.0f}, 0.0f, false, 99, 1, selectedSpecIndex);
+        int firstDamagingMissile = 0;
+        for (int hit = 1; hit <= 3; ++hit)
+        {
+            ApplyDamage(probe, 0, probe.position, probeEffects, 100.0f, AircraftDamageSource::Missile);
+            if (firstDamagingMissile == 0 && probe.damage.fuselage.integrity < 100.0f) firstDamagingMissile = hit;
+        }
+        printf("shield-probe missiles: firstAirframeDamage=%d shieldAfter3=%.1f\n", firstDamagingMissile, probe.shield);
+
+        ResetAircraft(probe, {0.0f, 1000.0f, 0.0f}, 0.0f, false, 99, 1, selectedSpecIndex);
+        ApplyDamage(probe, 0, probe.position, probeEffects, 1.0f, AircraftDamageSource::Bullet);
+        ApplyDamage(probe, 0, probe.position, probeEffects, 100.0f, AircraftDamageSource::Missile);
+        ApplyDamage(probe, 0, probe.position, probeEffects, 100.0f, AircraftDamageSource::Missile);
+        printf("shield-probe mixed-overflow: shield=%.1f hull=%.1f\n", probe.shield, probe.damage.fuselage.integrity);
+        probeEffects.particles.clear();
+    }
     ResetScenario(aircraft, selectedSpecIndex, takeoffTestMode);
     if (flightTestMode) aircraft.resize(1);
     if (wingTestMode)
@@ -322,7 +375,8 @@ int main(int argc, char** argv)
     if (gunneryTestMode)
     {
         aircraft.resize(2);
-        ResetAircraft(aircraft[1], {0.0f, 1000.0f, 440.0f}, 0.0f, false, 1, 1, 0);
+        ResetAircraft(aircraft[1], {0.0f, 1000.0f, 440.0f}, 0.0f, false, 1, 1,
+                      shieldTestMode ? selectedSpecIndex : 0);
     }
     if (missileTestMode)
     {
@@ -357,7 +411,9 @@ int main(int argc, char** argv)
         lan = LanSession{};
         if (LanOpenSocket(lan, false))
         {
-            lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+            // The automated loopback join uses a deterministic id so smoke tests
+            // can address authoritative hit packets to the client unambiguously.
+            lan.localNetId = 2;
             lan.localSpecIndex = selectedSpecIndex;
             LanPeer hostPeer;
             hostPeer.address = LanMakeAddress(lanJoinTestAddress, kLanPort);
@@ -376,9 +432,9 @@ int main(int argc, char** argv)
     }
 
     std::vector<Tree> trees;
-    while (trees.size() < 150)
+    while (trees.size() < 560)
     {
-        Vector3 position = {RandomFloat(-1800.0f, 1800.0f), 0.0f, RandomFloat(-1800.0f, 1800.0f)};
+        Vector3 position = {RandomFloat(-16500.0f, 16500.0f), 0.0f, RandomFloat(-16500.0f, 16500.0f)};
         bool onRunway = std::fabs(position.x) < 42.0f && position.z > -330.0f && position.z < 830.0f;
         bool onAirfield = position.x > 42.0f && position.x < 125.0f && position.z > 360.0f && position.z < 505.0f;
         if (onRunway || onAirfield) continue;
@@ -386,10 +442,10 @@ int main(int argc, char** argv)
     }
 
     std::vector<Cloud> clouds;
-    for (int i = 0; i < 34; ++i)
+    for (int i = 0; i < 72; ++i)
     {
         clouds.push_back({
-            {RandomFloat(-2300.0f, 2300.0f), RandomFloat(210.0f, 500.0f), RandomFloat(-2300.0f, 2300.0f)},
+            {RandomFloat(-17000.0f, 17000.0f), RandomFloat(260.0f, 900.0f), RandomFloat(-17000.0f, 17000.0f)},
             RandomFloat(45.0f, 110.0f)
         });
     }
@@ -400,19 +456,16 @@ int main(int argc, char** argv)
 
     // The pixel-art logo doubles as the window icon and the menu emblem.
     Image logoImage = CreateLogoImage();
-    SetWindowIcon(logoImage);
+#ifndef __APPLE__
+    SetWindowIcon(logoImage);   // macOS regular windows have no window icon and GLFW warns
+#endif
     Texture2D logoTexture = LoadTextureFromImage(logoImage);
     SetTextureFilter(logoTexture, TEXTURE_FILTER_POINT);
     UnloadImage(logoImage);
 
-    // Into-multiplayer-battle state machine.
-    enum class TankMpStage { Off, Listening, InLobby, InBattle };
-    TankMpStage tankMpStage = TankMpStage::Off;
-    float mpListenTimer = 0.0f;
-    float mpBeaconTimer = 0.0f;
     float mpStateTimer = 0.0f;
     float mpRespawnTimer = 0.0f;
-    int mpKills = 0;
+    bool shieldTestHoldFire = false;
     bool cockpitView = !chaseViewTestMode;
     Vector2 virtualMouse = {initialWidth*0.5f, initialHeight*0.5f};
     float shake = 0.0f;
@@ -421,6 +474,7 @@ int main(int argc, char** argv)
     float playerHitTimer = 0.0f;
     float lossTimer = 0.0f;
     float treeScroll = 0.0f;
+    float tankTreeScroll = 0.0f;
     int score = 0;
 
     // Rotating hangar-preview aircraft shown in the menu sidebar.
@@ -462,6 +516,16 @@ int main(int argc, char** argv)
                                     reinterpret_cast<sockaddr*>(&sender), &senderLength);
             if (received <= 0) break;
             uint8_t type = static_cast<uint8_t>(buffer[0]);
+            if (mpTestMode)
+            {
+                static unsigned rxLogged = 0;
+                if (type < 32 && (rxLogged & (1u << type)) == 0)
+                {
+                    rxLogged |= (1u << type);
+                    printf("mp-test: RX type=%d len=%d\n", type, received);
+                    fflush(stdout);
+                }
+            }
 
             if (type == static_cast<uint8_t>(LanPacketType::Join) && lan.isHost && !lan.tankMode && received >= static_cast<int>(sizeof(LanJoinPacket)))
             {
@@ -489,6 +553,7 @@ int main(int argc, char** argv)
                     peer.connected = true;
                     lan.peers.push_back(peer);
                     snprintf(lan.statusLine, sizeof(lan.statusLine), "Pilot P%d joined the lobby", join.netId);
+                    if (lanHostTestMode) { printf("lan-test: CLIENT JOINED netId=%d\n", join.netId); fflush(stdout); }
                 }
                 // A battle already running accepts the newcomer mid-flight.
                 if (lan.battleStarted)
@@ -513,6 +578,7 @@ int main(int argc, char** argv)
                 lan.aiEnabled = start.aiEnabled != 0;
                 lan.battleStarted = true;
                 lanStartRequested = true;
+                if (lanJoinTestMode) { printf("lan-test: START RECEIVED\n"); fflush(stdout); }
             }
             else if (type == static_cast<uint8_t>(LanPacketType::State) && received >= static_cast<int>(sizeof(LanStatePacket)))
             {
@@ -525,6 +591,7 @@ int main(int argc, char** argv)
                 {
                     if (craft.netId == state.netId && !craft.player) remote = &craft;
                 }
+                bool createdRemoteAircraft = false;
                 if (remote == nullptr && screen == GameScreen::Combat)
                 {
                     Aircraft entry;
@@ -538,6 +605,12 @@ int main(int argc, char** argv)
                     entry.netTargetPosition = entry.position;
                     aircraft.push_back(entry);
                     remote = &aircraft.back();
+                    createdRemoteAircraft = true;
+                }
+                if (createdRemoteAircraft && (lanHostTestMode || lanJoinTestMode))
+                {
+                    printf("lan-test: REMOTE AIRCRAFT netId=%d spec=%d\n", state.netId, state.specIndex);
+                    fflush(stdout);
                 }
                 if (remote != nullptr && remote->remoteControlled) ApplyStatePacket(*remote, state);
 
@@ -555,33 +628,79 @@ int main(int argc, char** argv)
             {
                 LanHitPacket hit;
                 memcpy(&hit, buffer, sizeof(hit));
-                if (hit.victimNetId == lan.localNetId)
+                AircraftDamageSource hitSource = hit.damageSource == 2 ? AircraftDamageSource::Missile :
+                    (hit.damageSource == 1 ? AircraftDamageSource::Bullet : AircraftDamageSource::Generic);
+                bool victimIsLocal = hit.victimNetId == lan.localNetId;
+                if (victimIsLocal)
                 {
-                    ApplyDamage(aircraft[0], hit.part, {hit.hx, hit.hy, hit.hz}, effects, hit.damage);
+                    ApplyDamage(aircraft[0], hit.part, {hit.hx, hit.hy, hit.hz}, effects, hit.damage, hitSource);
                     playerHitTimer = 0.3f;
+                    if (lanJoinTestMode)
+                    {
+                        printf("lan-test: HIT source=%d shield=%.1f fuselage=%.1f\n", hit.damageSource,
+                               aircraft[0].shield, aircraft[0].damage.fuselage.integrity);
+                        fflush(stdout);
+                    }
                 }
-                else if (lan.isHost)
+                else
                 {
-                    bool handled = false;
+                    // Other aircraft remain authoritative on their owners, but the
+                    // hit event is still enough to show the impact envelope here.
+                    // Without this visual relay a third player (or the host when a
+                    // client scores the hit) would see damage without the blue
+                    // shield flash that both combatants see.
                     for (Aircraft& craft : aircraft)
                     {
-                        if (!craft.remoteControlled && craft.netId == hit.victimNetId)
+                        if (!craft.remoteControlled || craft.netId != hit.victimNetId) continue;
+                        craft.hitFlashTimer = std::max(craft.hitFlashTimer, 0.5f);
+                        if ((hitSource == AircraftDamageSource::Bullet || hitSource == AircraftDamageSource::Missile) &&
+                            HasEnergyShield(GetAircraftSpec(craft.specIndex)) && craft.shield > 0.0f)
                         {
-                            ApplyDamage(craft, hit.part, {hit.hx, hit.hy, hit.hz}, effects, hit.damage);
-                            handled = true;
-                            break;
-                        }
-                    }
-                    if (!handled)
-                    {
-                        for (const LanPeer& peer : lan.peers)
-                        {
-                            if (peer.connected && peer.netId == hit.victimNetId)
+                            craft.shieldHitTimer = std::max(craft.shieldHitTimer, 0.45f);
+                            for (int i = 0; i < 3; ++i)
                             {
-                                LanSendPacket(lan, &hit, sizeof(hit), peer.address);
+                                effects.SpawnParticle({hit.hx, hit.hy, hit.hz},
+                                                      {RandomFloat(-7.0f, 7.0f), RandomFloat(-3.0f, 7.0f), RandomFloat(-7.0f, 7.0f)},
+                                                      {60, 170, 255, 170}, 0.24f, 0.14f, -0.12f, 0.96f, 0.0f, true);
+                            }
+                        }
+                        break;
+                    }
+                }
+
+                if (lan.isHost)
+                {
+                    if (!victimIsLocal)
+                    {
+                        bool handled = false;
+                        for (Aircraft& craft : aircraft)
+                        {
+                            if (!craft.remoteControlled && craft.netId == hit.victimNetId)
+                            {
+                                ApplyDamage(craft, hit.part, {hit.hx, hit.hy, hit.hz}, effects, hit.damage, hitSource);
+                                handled = true;
                                 break;
                             }
                         }
+                        if (!handled)
+                        {
+                            for (const LanPeer& peer : lan.peers)
+                            {
+                                if (peer.connected && peer.netId == hit.victimNetId)
+                                {
+                                    LanSendPacket(lan, &hit, sizeof(hit), peer.address);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // Spectating clients receive the event as a visual-only relay;
+                    // the victim's owning peer is deliberately excluded because it
+                    // already received the authoritative copy above.
+                    for (const LanPeer& peer : lan.peers)
+                    {
+                        if (peer.connected && peer.netId != hit.victimNetId)
+                            LanSendPacket(lan, &hit, sizeof(hit), peer.address);
                     }
                 }
             }
@@ -607,15 +726,44 @@ int main(int argc, char** argv)
                 }
             }
             else if (type == static_cast<uint8_t>(LanPacketType::Lobby) && lan.tankMode &&
-                     !lan.isHost && received >= static_cast<int>(sizeof(LanLobbyPacket)))
+                     received >= static_cast<int>(sizeof(LanLobbyPacket)))
             {
-                memcpy(&lan.lastLobby, buffer, sizeof(LanLobbyPacket));
-                lan.joined = true;
-                lan.ffaMode = lan.lastLobby.ffaMode != 0;
-                lan.hostAddress = sender;
-                lan.lastHeard = GetTime();
-                if (!lan.discoveryDone)
-                    snprintf(lan.statusLine, sizeof(lan.statusLine), "Battle found - joining");
+                LanLobbyPacket beacon;
+                memcpy(&beacon, buffer, sizeof(LanLobbyPacket));
+                if (beacon.hostToken != lan.hostToken)
+                {
+                    if (lan.isHost && !lan.battleStarted)
+                    {
+                        // Split-brain resolution: two players clicked inside the
+                        // same discovery window and both became host. Exactly one
+                        // yields — the lower token — so the lobbies always merge.
+                        if (beacon.hostToken > lan.hostToken)
+                        {
+                            lan.isHost = false;
+                            lan.peers.clear();
+                            lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+                            lan.beaconTimer = 0.0f;
+                            lan.joined = true;
+                            lan.lastLobby = beacon;
+                            lan.ffaMode = beacon.ffaMode != 0;
+                            lan.hostAddress = sender;
+                            lan.lastHeard = GetTime();
+                            snprintf(lan.statusLine, sizeof(lan.statusLine), "Merging into the other battle");
+                            if (mpTestMode) { printf("mp-test: YIELDED to stronger host\n"); fflush(stdout); }
+                        }
+                    }
+                    else if (!lan.isHost)
+                    {
+                        if (mpTestMode && !lan.joined) { printf("mp-test: BEACON HEARD hostToken=%u\n", beacon.hostToken); fflush(stdout); }
+                        lan.lastLobby = beacon;
+                        lan.joined = true;
+                        lan.ffaMode = beacon.ffaMode != 0;
+                        lan.hostAddress = sender;
+                        lan.lastHeard = GetTime();
+                        if (!lan.discoveryDone)
+                            snprintf(lan.statusLine, sizeof(lan.statusLine), "Battle found - joining");
+                    }
+                }
             }
             else if (type == static_cast<uint8_t>(LanPacketType::Join) && lan.tankMode && lan.isHost &&
                      received >= static_cast<int>(sizeof(LanJoinPacket)))
@@ -1179,7 +1327,9 @@ int main(int argc, char** argv)
                 for (int nodeRow = 0; nodeRow < kAircraftsPerNation; ++nodeRow)
                 {
                     int index = menuNation*kAircraftsPerNation + nodeRow;
-                    if (CheckCollisionPointRec(menuMouse, GetTechNodeRect(index, screenWidth, screenHeight, treeScroll)))
+                    Rectangle nodeRect = GetTechNodeRect(index, screenWidth, screenHeight, treeScroll);
+                    bool nodeVisible = nodeRect.y + nodeRect.height > treeTop && nodeRect.y < viewportBottom;
+                    if (nodeVisible && CheckCollisionPointRec(menuMouse, nodeRect))
                     {
                         selectedSpecIndex = index;
                     }
@@ -1277,9 +1427,7 @@ int main(int argc, char** argv)
                         lan.inLobby = true;
                         lan.discoveryTimer = 1.4f;
                         lan.discoveryDone = false;
-                        tankMpStage = TankMpStage::Listening;
-                        mpListenTimer = 1.4f;
-                        printf("mp-test: entering discovery netId=%d\n", lan.localNetId);
+                        printf("mp-test: entering discovery netId=%d\n", lan.localNetId); fflush(stdout);
                         screen = GameScreen::LanLobby;
                         continue;
                     }
@@ -1288,8 +1436,24 @@ int main(int argc, char** argv)
             Nation nation = static_cast<Nation>(menuNation);
             int count = GetTankNationCount(nation);
             int base = GetTankNationBase(nation);
-            if (IsKeyPressed(KEY_UP)) selectedTankRow = (selectedTankRow + count - 1)%count;
-            if (IsKeyPressed(KEY_DOWN)) selectedTankRow = (selectedTankRow + 1)%count;
+            bool tankKeyboardNav = false;
+            if (IsKeyPressed(KEY_UP)) { selectedTankRow = (selectedTankRow + count - 1)%count; tankKeyboardNav = true; }
+            if (IsKeyPressed(KEY_DOWN)) { selectedTankRow = (selectedTankRow + 1)%count; tankKeyboardNav = true; }
+            float tankMaxScroll = GetTankTreeMaxScroll(screenWidth, screenHeight);
+            tankTreeScroll -= GetMouseWheelMove()*64.0f;
+            if (IsKeyDown(KEY_PAGE_UP)) tankTreeScroll -= 260.0f*dt;
+            if (IsKeyDown(KEY_PAGE_DOWN)) tankTreeScroll += 260.0f*dt;
+            tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
+            if (tankKeyboardNav)
+            {
+                Rectangle selectedRect = GetTankRowRect(selectedTankRow, screenWidth, screenHeight, tankTreeScroll);
+                float viewportTop = 104.0f;
+                float viewportBottom = static_cast<float>(screenHeight) - 96.0f;
+                if (selectedRect.y < viewportTop) tankTreeScroll -= viewportTop - selectedRect.y;
+                if (selectedRect.y + selectedRect.height > viewportBottom)
+                    tankTreeScroll += selectedRect.y + selectedRect.height - viewportBottom;
+                tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
+            }
             if (IsKeyPressed(KEY_ESCAPE)) screen = GameScreen::NationSelect;
             if (IsKeyPressed(KEY_N)) g_enemyNationPick = g_enemyNationPick >= 3 ? -1 : g_enemyNationPick + 1;
             if (IsKeyPressed(KEY_M)) g_enemyTierOffset = g_enemyTierOffset <= -2 ? 0 : g_enemyTierOffset - 1;
@@ -1301,7 +1465,9 @@ int main(int argc, char** argv)
             {
                 for (int row = 0; row < count; ++row)
                 {
-                    if (CheckCollisionPointRec(menuMouse, GetTankRowRect(row, screenWidth, screenHeight)))
+                    Rectangle rowRect = GetTankRowRect(row, screenWidth, screenHeight, tankTreeScroll);
+                    bool rowVisible = rowRect.y + rowRect.height > 104.0f && rowRect.y < static_cast<float>(screenHeight) - 96.0f;
+                    if (rowVisible && CheckCollisionPointRec(menuMouse, rowRect))
                     {
                         if (selectedTankRow == row) deploy = true;
                         selectedTankRow = row;
@@ -1326,8 +1492,6 @@ int main(int argc, char** argv)
                         lan.inLobby = true;
                         lan.discoveryTimer = 1.4f;
                         lan.discoveryDone = false;
-                        tankMpStage = TankMpStage::Listening;
-                        mpListenTimer = 1.4f;
                         snprintf(lan.statusLine, sizeof(lan.statusLine), "Scanning the LAN for a battle...");
                         screen = GameScreen::LanLobby;
                     }
@@ -1361,7 +1525,7 @@ int main(int argc, char** argv)
 
             BeginDrawing();
             ClearBackground({14, 18, 12, 255});
-            DrawTankSelectMenu(screenWidth, screenHeight, nation, selectedTankRow, thunderMetal, tankMask);
+            DrawTankSelectMenu(screenWidth, screenHeight, nation, selectedTankRow, thunderMetal, tankMask, tankTreeScroll);
             {
                 Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
                 Vector2 mm = GetMousePosition();
@@ -1447,7 +1611,6 @@ int main(int argc, char** argv)
             {
                 LanClose(lan);
                 lan = LanSession{};
-                tankMpStage = TankMpStage::Off;
                 screen = GameScreen::TankSelect;
                 continue;
             }
@@ -1459,7 +1622,6 @@ int main(int argc, char** argv)
                 if (lan.joined)
                 {
                     lan.discoveryDone = true;
-                    tankMpStage = TankMpStage::InLobby;
                     LanJoinPacket join;
                     join.netId = lan.localNetId;
                     join.specIndex = lan.localSpecIndex;
@@ -1472,7 +1634,6 @@ int main(int argc, char** argv)
                     lan.localNetId = 1;
                     lan.joined = true;
                     lan.discoveryDone = true;
-                    tankMpStage = TankMpStage::InLobby;
                     snprintf(lan.statusLine, sizeof(lan.statusLine), "Hosting - waiting for tankers on this network");
                 }
             }
@@ -1498,6 +1659,7 @@ int main(int argc, char** argv)
                     beacon.hostNetId = lan.localNetId;
                     beacon.ffaMode = lan.ffaMode ? 1 : 0;
                     beacon.aiEnabled = 0;
+                    beacon.hostToken = lan.hostToken;
                     for (int i = 0; i < rosterCount; ++i) beacon.players[i] = roster[i];
                     LanSendBroadcast(lan, &beacon, sizeof(beacon));
                 }
@@ -1557,6 +1719,7 @@ int main(int argc, char** argv)
                     finalBeacon.hostNetId = lan.localNetId;
                     finalBeacon.ffaMode = lan.ffaMode ? 1 : 0;
                     finalBeacon.aiEnabled = 0;
+                    finalBeacon.hostToken = lan.hostToken;
                     for (int i = 0; i < rosterCount; ++i) finalBeacon.players[i] = roster[i];
                     for (int i = 0; i < 3; ++i) LanSendBroadcast(lan, &finalBeacon, sizeof(finalBeacon));
                     LanStartPacket start;
@@ -1588,7 +1751,6 @@ int main(int argc, char** argv)
                 g_tankNetLocalId = lan.localNetId;
                 g_tankNetActive = true;
                 if (mpTestMode) { printf("mp-test: ENTERING BATTLE players=%d faction=%d\n", rosterCount, faction); fflush(stdout); }
-                tankMpStage = TankMpStage::InBattle;
                 lanTankStartRequested = false;
                 mpRespawnTimer = 0.0f;
                 mpResult = 0;
@@ -1895,7 +2057,7 @@ int main(int argc, char** argv)
             const bool tankMultiplayer = g_tankNetActive && lan.active && lan.tankMode;
 
             if (IsKeyPressed(KEY_ESCAPE)) break;
-            if (!tankMultiplayer && !playerTank.wreck)
+            if (!tankMultiplayer && IsKeyPressed(KEY_R) && !playerTank.wreck)
             {
                 ResetTankScenario(tanks, tanks[0].specIndex, GetTankSpec(tanks[0].specIndex).nation);
                 tankShells.clear();
@@ -1917,6 +2079,15 @@ int main(int argc, char** argv)
             if (IsKeyPressed(KEY_V)) tankFirstPerson = !tankFirstPerson;
 
             // --- Player driving input ---
+            if (trackTestMode && !playerTank.wreck)
+            {
+                // Exercise forward, reverse and pivot phases so the harness can
+                // verify independent left/right track odometers numerically.
+                float drivePhase = screenshotFrame/60.0f;
+                float throttle = drivePhase < 2.0f ? 1.0f : (drivePhase < 3.5f ? -1.0f : 0.0f);
+                float steer = drivePhase >= 4.0f && drivePhase < 6.0f ? 1.0f : 0.0f;
+                DriveTank(playerTank, throttle, steer, dt);
+            }
             if (tankTestMode && !playerTank.wreck)
             {
                 // Test autopilot: lay onto the nearest hostile with the same
@@ -2331,9 +2502,9 @@ int main(int argc, char** argv)
             BeginShaderMode(worldShader);
             g_cameraPosition = camera.position;
             BeginMode3D(camera);
-            DrawTerrain(trees, terrain);
+            DrawTerrain(trees, terrain, false);
             DrawClouds(clouds, camera, particleTexture);
-            DrawTankObstacles(tankObstacles);
+            DrawTankObstacles(tankObstacles, terrain);
             for (const Tank& tank : tanks)
             {
                 if (!tank.active) continue;
@@ -2708,7 +2879,9 @@ int main(int argc, char** argv)
                        playerTank.speed, score, wrecks, hostiles, nearestEnemyHp, static_cast<int>(tankShells.size()),
                        playerTank.position.x, playerTank.position.z, nearestPos.x, nearestPos.z, nearestDist,
                        tanks.size() > 1 ? tanks[1].speed : 0.0f);
-                printf("   enemy spd=%.1f stuck=%.1f rev=%.1f track=%.1f\n", nearestSpd, nearestStuck, nearestRev, nearestTrack);
+                printf("   odometer L=%.2f R=%.2f yaw=%.2f enemy spd=%.1f stuck=%.1f rev=%.1f track=%.1f\n",
+                       playerTank.trackScrollL, playerTank.trackScrollR, playerTank.hullYaw,
+                       nearestSpd, nearestStuck, nearestRev, nearestTrack);
                 float enemyPool = 0.0f;
                 float allyPool = 0.0f;
                 for (const Tank& tank : tanks)
@@ -2838,6 +3011,8 @@ int main(int argc, char** argv)
                 }
             }
             if (combatTestMode) player.controls.firing = true;
+            if (shieldTestMode && aircraft.size() > 1 && aircraft[1].shield < 10.0f) shieldTestHoldFire = true;
+            if (shieldTestHoldFire) player.controls.firing = false;
             if (missileTestMode && !lrmTestMode) player.controls.missileLaunch = true;
             if (lrmTestMode) player.controls.missileLaunchLong = true;
         }
@@ -2908,7 +3083,11 @@ int main(int argc, char** argv)
             if (craft.remoteControlled)
             {
                 // Network-owned aircraft: dead-reckon along velocity and pull
-                // toward the latest broadcast position. No local physics.
+                // toward the latest broadcast position. No local physics. The
+                // purely visual hit envelopes still decay locally; otherwise a
+                // remote shield bubble or red hit flash would remain forever.
+                craft.hitFlashTimer = std::max(0.0f, craft.hitFlashTimer - dt);
+                craft.shieldHitTimer = std::max(0.0f, craft.shieldHitTimer - dt);
                 craft.netTargetPosition += craft.velocity*dt;
                 float correction = 1.0f - expf(-9.0f*dt);
                 craft.position += (craft.netTargetPosition - craft.position)*correction;
@@ -2985,6 +3164,8 @@ int main(int argc, char** argv)
             }
             player.damage.fireIntensity = std::max(0.0f, player.damage.fireIntensity - dt*0.8f);
             player.damage.fuelLeak = false;
+            // Energy shields are not instant ground-crew repairs: they use the
+            // same four-second combat regeneration rule everywhere.
             player.fuel = std::min(3600.0f, player.fuel + 150.0f*dt);
             const AircraftSpec& playerSpec = GetAircraftSpec(player.specIndex);
             int shortMax = 0;
@@ -3121,7 +3302,7 @@ int main(int argc, char** argv)
         // sky is gone, and the haze tone matches the distance fog.
         DrawRectangleGradientV(0, 0, screenWidth, screenHeight, {88, 145, 205, 255}, {168, 190, 214, 255});
 
-        float airFogDensity = 0.00016f;
+        float airFogDensity = 0.000055f;
         SetShaderValue(worldShader, locFogDensity, &airFogDensity, SHADER_UNIFORM_FLOAT);
         SetShaderValue(worldShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
         BeginShaderMode(worldShader);
@@ -3246,13 +3427,20 @@ int main(int argc, char** argv)
                 }
                 float enemyTail = aircraft.size() > 1 ? aircraft[1].damage.tail.integrity : -1.0f;
                 float enemyHull = aircraft.size() > 1 ? aircraft[1].damage.fuselage.integrity : -1.0f;
+                float enemyShield = aircraft.size() > 1 ? aircraft[1].shield : -1.0f;
+                float playerShield = player.shield;
                 float enemyFire = aircraft.size() > 1 ? aircraft[1].damage.fireIntensity : -1.0f;
                 float enemy2Hull = aircraft.size() > 2 ? aircraft[2].damage.fuselage.integrity : -1.0f;
                 float enemy3Hull = aircraft.size() > 3 ? aircraft[3].damage.fuselage.integrity : -1.0f;
-                printf("t=%02ds alt=%.1f speed=%.1f vy=%.2f pitch=%.2f fx=%.2f fz=%.2f throttle=%.2f score=%d hits=%d wrecks=%d playerHull=%.1f enemyHull=%.1f enemyTail=%.1f enemyFire=%.1f msl=%d h2=%.1f h3=%.1f activeMsl=%d\n",
+                float net2Shield = -1.0f;
+                for (const Aircraft& craft : aircraft)
+                {
+                    if (craft.remoteControlled && craft.netId == 2) net2Shield = craft.shield;
+                }
+                printf("t=%02ds alt=%.1f speed=%.1f vy=%.2f pitch=%.2f fx=%.2f fz=%.2f throttle=%.2f score=%d hits=%d wrecks=%d playerHull=%.1f playerShield=%.1f enemyHull=%.1f enemyShield=%.1f enemyTail=%.1f enemyFire=%.1f msl=%d h2=%.1f h3=%.1f n2sh=%.1f activeMsl=%d\n",
                        screenshotFrame/60, player.position.y, Vector3Length(player.velocity),
                        player.velocity.y, debugBasis.forward.y, debugBasis.forward.x, debugBasis.forward.z, player.throttle, score, playerHitCount, wreckedEnemies,
-                       player.damage.fuselage.integrity, enemyHull, enemyTail, enemyFire, player.missilesShort + player.missilesLong, enemy2Hull, enemy3Hull,
+                       player.damage.fuselage.integrity, playerShield, enemyHull, enemyShield, enemyTail, enemyFire, player.missilesShort + player.missilesLong, enemy2Hull, enemy3Hull, net2Shield,
                        static_cast<int>(missiles.size()));
                 for (const Aircraft& dbg : aircraft)
                 {

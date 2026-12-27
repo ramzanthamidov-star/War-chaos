@@ -163,6 +163,21 @@ static bool JsonBoolValue(const std::string& json, const std::string& key)
     return json.compare(pos, 4, "true") == 0;
 }
 
+static long long MaskToSignedBits(unsigned long long value)
+{
+    static_assert(sizeof(long long) == sizeof(unsigned long long), "progress masks need 64-bit integers");
+    long long signedValue = 0;
+    std::memcpy(&signedValue, &value, sizeof(signedValue));
+    return signedValue;
+}
+
+static unsigned long long MaskFromSignedBits(long long value)
+{
+    unsigned long long mask = 0;
+    std::memcpy(&mask, &value, sizeof(mask));
+    return mask;
+}
+
 static unsigned long long JsonULLValue(const std::string& json, const std::string& key)
 {
     std::string search = "\"" + key + "\"";
@@ -172,10 +187,13 @@ static unsigned long long JsonULLValue(const std::string& json, const std::strin
     if (pos == std::string::npos) return 0;
     ++pos;
     while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
-    size_t end = pos;
+    bool negative = json[pos] == '-';
+    size_t end = pos + (negative ? 1 : 0);
     while (end < json.size() && json[end] >= '0' && json[end] <= '9') ++end;
-    if (end == pos) return 0;
-    return std::strtoull(json.substr(pos, end - pos).c_str(), nullptr, 10);
+    if (end == pos + (negative ? 1 : 0)) return 0;
+    std::string token = json.substr(pos, end - pos);
+    return negative ? MaskFromSignedBits(std::strtoll(token.c_str(), nullptr, 10))
+                    : std::strtoull(token.c_str(), nullptr, 10);
 }
 
 static std::string JsonAuthErrorMessage(const std::string& json)
@@ -329,9 +347,9 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     tankMask = JsonULLValue(obj, "unlocked_tanks");
     gCloudIsDeveloper = JsonBoolValue(obj, "is_dev");
     std::string upgrades = JsonStringValue(obj, "tank_upgrades");
-    if (upgrades.size() >= 28 * 4)
+    if (upgrades.size() >= 64 * 4)
     {
-        for (int i = 0; i < 28 * 4; ++i)
+        for (int i = 0; i < 64 * 4; ++i)
             g_tankUpgrades[i / 4][i % 4] = static_cast<unsigned char>(std::min(3, upgrades[i] - '0'));
     }
     gCloudStatus = "Cloud save loaded";
@@ -341,16 +359,16 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
 {
     if (!gCloudLoggedIn || gCloudUserId.empty()) return;
     std::string upgrades;
-    upgrades.reserve(112);
-    for (int i = 0; i < 28; ++i)
+    upgrades.reserve(256);
+    for (int i = 0; i < 64; ++i)
         for (int line = 0; line < 4; ++line)
             upgrades += static_cast<char>('0' + g_tankUpgrades[i][line]);
 
     const std::string userId = gCloudUserId;
     const std::string accessToken = gCloudAccessToken;
     std::string progressJson = "\"thunder_metal\":" + std::to_string(thunderMetal) +
-                               ",\"unlocked_aircraft\":" + std::to_string(unlockedMask) +
-                               ",\"unlocked_tanks\":" + std::to_string(tankMask) +
+                               ",\"unlocked_aircraft\":" + std::to_string(MaskToSignedBits(unlockedMask)) +
+                               ",\"unlocked_tanks\":" + std::to_string(MaskToSignedBits(tankMask)) +
                                ",\"tank_upgrades\":" + JsonQuote(upgrades);
 
     std::string patchUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles?id=eq." + userId;
@@ -493,8 +511,8 @@ void GetMissileLoadout(const AircraftSpec& spec, int& shortRange, int& longRange
 float GetRadarRange(const AircraftSpec& spec)
 {
     constexpr float ranges[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                4000.0f, 6500.0f, 9000.0f, 12000.0f, 16000.0f, 21000.0f, 26000.0f, 32000.0f};
-    return ranges[std::clamp(spec.tier, 1, 14) - 1];
+                                6000.0f, 8500.0f, 11000.0f, 14500.0f, 18000.0f, 22000.0f, 27000.0f, 33000.0f, 38000.0f, 45000.0f};
+    return ranges[std::clamp(spec.tier, 1, 16) - 1];
 }
 
 
@@ -506,6 +524,23 @@ float GetRadarDetectionRange(float radarRange, const AircraftSpec& targetSpec)
     if (targetSpec.tier >= 14) return radarRange*0.45f;
     if (targetSpec.tier >= 12) return radarRange*0.6f;
     return radarRange;
+}
+
+
+
+// Only the explicit 2040-era concepts carry projected energy shielding. The
+// capacity is deliberately simple and readable: one gun hit costs one point,
+// one missile costs thirty, so the bubble absorbs two missiles or sixty guns.
+bool HasEnergyShield(const AircraftSpec& spec)
+{
+    return spec.year >= 2040;
+}
+
+
+
+float GetAircraftShieldMax(const AircraftSpec& spec)
+{
+    return HasEnergyShield(spec) ? kEnergyShieldMax : 0.0f;
 }
 
 
@@ -530,6 +565,7 @@ void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player,
     aircraft.missilesLong = longLoadout;
     // Jets carry flare countermeasures; piston aircraft predate them.
     aircraft.flaresRemaining = GetAircraftSpec(specIndex).propulsion == PropulsionType::Jet ? 24 : 0;
+    if (HasEnergyShield(GetAircraftSpec(specIndex))) aircraft.shield = kEnergyShieldMax;
     aircraft.missileCooldown = player ? 0.0f : RandomFloat(9.0f, 16.0f);
     aircraft.aiPhase = RandomFloat(0.0f, 10.0f);
     aircraft.aiSkill = RandomFloat(0.55f, 0.9f);
@@ -600,8 +636,9 @@ int GetTankNationCount(Nation nation)
 int GetTankUnlockCost(const TankSpec& spec)
 {
     // Armour is cheaper to research than aircraft: the tree is short.
-    constexpr int tierCosts[] = {0, 25000, 60000, 110000, 175000, 260000, 380000};
-    return tierCosts[std::clamp(spec.tier, 1, 7) - 1];
+    constexpr int tierCosts[] = {0, 25000, 60000, 110000, 175000, 260000, 380000, 480000,
+                                 600000, 740000, 900000, 1100000, 1350000, 1650000, 2000000, 2400000};
+    return tierCosts[std::clamp(spec.tier, 1, 16) - 1];
 }
 
 
@@ -618,6 +655,7 @@ void ResetTank(Tank& tank, Vector3 position, float yaw, bool player, int id, int
     tank = Tank{};
     tank.position = position;
     tank.hullYaw = yaw;
+    tank.prevHullYaw = yaw;
     tank.turretYaw = yaw;
     tank.aimYaw = yaw;
     tank.player = player;
@@ -728,8 +766,8 @@ void GetTankCamo(Nation nation, Color& base, Color& disruptive)
 // climbing sharply across the eras.
 int GetAircraftUnlockCost(const AircraftSpec& spec)
 {
-    constexpr int tierCosts[] = {0, 15000, 35000, 65000, 100000, 145000, 200000, 270000, 360000, 480000, 630000, 820000, 1050000, 1320000};
-    int tier = std::clamp(spec.tier, 1, 14);
+    constexpr int tierCosts[] = {0, 15000, 35000, 65000, 100000, 145000, 200000, 270000, 360000, 480000, 630000, 820000, 1050000, 1320000, 1600000, 1950000};
+    int tier = std::clamp(spec.tier, 1, 16);
     return tierCosts[tier - 1];
 }
 
@@ -753,7 +791,7 @@ bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
 
 
 
-unsigned char g_tankUpgrades[28][4] = {};
+unsigned char g_tankUpgrades[64][4] = {};
 
 // Upgrade costs scale with machine tier and level — endgame machines demand
 // endgame earnings. Level 1 is cheap enough to taste, level 3 is an investment.
@@ -789,7 +827,7 @@ void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned 
         if (line.rfind("tank_upgrades=", 0) == 0)
         {
             const char* p = line.c_str() + 14;
-            for (int i = 0; i < 28*4 && p[i] != 0 && p[i] != '\n'; ++i)
+            for (int i = 0; i < 64*4 && p[i] != 0 && p[i] != '\n'; ++i)
                 g_tankUpgrades[i/4][i%4] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
         }
     }
@@ -805,7 +843,7 @@ void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned lo
     file << "unlocked=" << unlockedMask << "\n";
     file << "unlocked_tanks=" << tankMask << "\n";
     file << "tank_upgrades=";
-    for (int i = 0; i < 28; ++i)
+    for (int i = 0; i < 64; ++i)
         for (int line = 0; line < 4; ++line)
             file << static_cast<int>(g_tankUpgrades[i][line]);
     file << "\n";

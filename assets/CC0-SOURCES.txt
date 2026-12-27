@@ -19,3 +19,12 @@ https://creativecommons.org/publicdomain/zero/1.0/
 
 CC0 does not require attribution, but source information is retained here for
 provenance and future maintenance.
+
+Procedural low-poly building models
+
+The GLB files in assets/models/buildings/ (hangar, radar tower, bunker,
+city block and factory) are original procedural meshes generated specifically
+for War Chaos by tools/generate_buildings.py. No third-party mesh data is
+included. Cognition / the War Chaos project dedicates these generated building
+models to the public domain under Creative Commons Zero (CC0 1.0 Universal):
+https://creativecommons.org/publicdomain/zero/1.0/

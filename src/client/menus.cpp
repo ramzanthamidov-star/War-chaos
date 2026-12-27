@@ -10,7 +10,7 @@ float GetTechTreeTop(int screenHeight)
 
 float GetTechTreeViewportBottom(int screenHeight)
 {
-    return static_cast<float>(screenHeight) - 18.0f;
+    return static_cast<float>(screenHeight) - 42.0f;
 }
 
 
@@ -74,14 +74,15 @@ Rectangle GetNationCardRect(int nation, int screenWidth, int screenHeight)
 // reads as intertwining development branches, like the aircraft tree.
 int GetTankNodeLane(int row)
 {
-    constexpr int lanes[] = {1, 0, 2, 1, 2, 0, 1};
-    return lanes[row%7];
+    constexpr int lanes[] = {1, 0, 2, 1, 2, 0, 1, 2, 0, 1, 2, 1, 0, 2, 1, 0};
+    return lanes[row%16];
 }
 
 
 
-Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight)
+Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight, float scroll)
 {
+    (void)screenHeight;
     float width = 430.0f;
     float height = 76.0f;
     float gap = 13.0f;
@@ -89,7 +90,17 @@ Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight)
     float marginX = 30.0f;
     float laneSpacing = (treeWidth - marginX*2.0f - width)/2.0f;
     int lane = GetTankNodeLane(row);
-    return {marginX + lane*laneSpacing, 104.0f + row*(height + gap), width, height};
+    return {marginX + lane*laneSpacing, 104.0f + row*(height + gap) - scroll, width, height};
+}
+
+
+
+float GetTankTreeMaxScroll(int screenWidth, int screenHeight)
+{
+    (void)screenWidth;
+    float contentBottom = 104.0f + 16.0f*(76.0f + 13.0f);
+    float viewportBottom = static_cast<float>(screenHeight) - 96.0f;
+    return std::max(0.0f, contentBottom - viewportBottom + 18.0f);
 }
 
 
@@ -101,7 +112,7 @@ Rectangle GetClassTabRect(int tab, int screenWidth)
 
 
 
-void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask)
+void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask, float scroll)
 {
     Vector2 mouse = GetMousePosition();
     DrawRectangleGradientV(0, 0, screenWidth, screenHeight, Color{14, 18, 12, 255}, Color{30, 34, 22, 255});
@@ -110,7 +121,7 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
     const char* title = TextFormat("%s TANK FORCES", GetNationName(nation));
     DrawText(title, screenWidth/2 - MeasureText(title, 34)/2, 16, 34, RAYWHITE);
     DrawText(TextFormat("THUNDER METAL: %d", thunderMetal), screenWidth - 265, 32, 18, GOLD);
-    const char* subtitle = "The armour tech tree, 1939-1945. Armour in mm front/side/rear, gun penetration at 500m. Front is not side is not rear.";
+    const char* subtitle = "The armour tech tree, 1939-1960. Armour in mm front/side/rear, gun penetration at 500m. Front is not side is not rear.";
     DrawText(subtitle, screenWidth/2 - MeasureText(subtitle, 15)/2, 62, 15, Color{205, 210, 195, 220});
 
     int base = GetTankNationBase(nation);
@@ -121,15 +132,17 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
     // at the top, each machine linked to its successor by a research line that
     // visibly crosses the lanes — the same braided structure as the aircraft tree.
     float cardHeight = 76.0f;
-    float gap = 13.0f;
-    float startY = 104.0f;
+
+    int clipY = 98;
+    int clipHeight = std::max(0, screenHeight - clipY - 88);
+    BeginScissorMode(0, clipY, screenWidth, clipHeight);
 
     // Research lines first, behind the cards — connecting lane centres, so
     // progress physically weaves between the branches.
     for (int row = 0; row < count - 1; ++row)
     {
-        Rectangle r1 = GetTankRowRect(row, screenWidth, screenHeight);
-        Rectangle r2 = GetTankRowRect(row + 1, screenWidth, screenHeight);
+        Rectangle r1 = GetTankRowRect(row, screenWidth, screenHeight, scroll);
+        Rectangle r2 = GetTankRowRect(row + 1, screenWidth, screenHeight, scroll);
         float x1 = r1.x + r1.width*0.5f;
         float x2 = r2.x + r2.width*0.5f;
         float y1 = r1.y + cardHeight;
@@ -148,7 +161,7 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
     {
         int specIndex = base + row;
         const TankSpec& spec = GetTankSpec(specIndex);
-        Rectangle card = GetTankRowRect(row, screenWidth, screenHeight);
+        Rectangle card = GetTankRowRect(row, screenWidth, screenHeight, scroll);
         bool hovered = CheckCollisionPointRec(mouse, card);
         bool selected = row == selectedRow;
         bool unlocked = IsTankUnlocked(specIndex, tankMask);
@@ -184,6 +197,18 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
         {
             DrawText("ENTER: DEPLOY", static_cast<int>(card.x + card.width) - 128, y + 50, 13, GOLD);
         }
+    }
+
+    EndScissorMode();
+
+    float maxScroll = GetTankTreeMaxScroll(screenWidth, screenHeight);
+    if (maxScroll > 1.0f)
+    {
+        Rectangle track = {static_cast<float>(screenWidth) - 22.0f, 104.0f, 5.0f, static_cast<float>(clipHeight)};
+        DrawRectangleRec(track, {70, 74, 68, 170});
+        float thumbHeight = std::max(28.0f, track.height*track.height/(track.height + maxScroll));
+        float thumbY = track.y + (track.height - thumbHeight)*(scroll/maxScroll);
+        DrawRectangleRec({track.x, thumbY, track.width, thumbHeight}, {190, 164, 108, 230});
     }
 
     // Big clickable deploy button — the obvious way into battle, no hotkey knowledge needed.

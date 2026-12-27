@@ -19,7 +19,9 @@
     #define NOUSER
     #define NOGDI
     #define NOSOUND
-    #define NOMINMAX
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
     #include <winsock2.h>
     #include <ws2tcpip.h>
     using SocketHandle = SOCKET;
@@ -173,7 +175,7 @@ extern int g_ffaMode;
 extern int g_enemyTierOffset ;   // 0 equal, -1 weaker, -2 much weaker
 // Player upgrade investment: [specIndex][line] where line is 0 armor,
 // 1 shells, 2 crew, 3 camo. Persisted in the save file.
-extern unsigned char g_tankUpgrades[28][4];
+extern unsigned char g_tankUpgrades[64][4];
 int GetTankUpgradeCost(int specIndex, int line);
 
 // ---- Function prototypes ----
@@ -194,6 +196,20 @@ struct TankCommand
 };
 
 
+// 2040s shield economics are deliberately simple and legible: one bullet is
+// one shield point, one missile is thirty, so a fresh bubble absorbs exactly
+// sixty gun hits or two missiles before overflow reaches the airframe.
+constexpr float kEnergyShieldMax = 60.0f;
+constexpr float kEnergyShieldRegenDelay = 4.0f;
+constexpr float kEnergyShieldRegenRate = 20.0f;
+enum class AircraftDamageSource
+{
+    Generic,
+    Bullet,
+    Missile
+};
+
+
 const AircraftSpec& GetAircraftSpec(int index);
 const char* GetNationName(Nation nation);
 float RandomFloat(float minimum, float maximum);
@@ -204,6 +220,8 @@ Vector3 LocalToWorld(const Aircraft& aircraft, Vector3 local);
 void GetMissileLoadout(const AircraftSpec& spec, int& shortRange, int& longRange);
 float GetRadarRange(const AircraftSpec& spec);
 float GetRadarDetectionRange(float radarRange, const AircraftSpec& targetSpec);
+bool HasEnergyShield(const AircraftSpec& spec);
+float GetAircraftShieldMax(const AircraftSpec& spec);
 void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player, int id, int faction, int specIndex = 0);
 bool SegmentSphere(Vector3 start, Vector3 end, Vector3 center, float radius, float& hitT);
 const TankSpec& GetTankSpec(int index);
@@ -233,8 +251,8 @@ float eraSpeedScaleGround(const AircraftSpec& spec);
 void UpdateAircraftFlight(Aircraft& aircraft, float dt);
 void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& effects, bool audible, Sound gunSound);
 bool TestAircraftHit(const Aircraft& aircraft, Vector3 start, Vector3 end, int& hitPart, float& bestT);
-void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem& effects, float baseDamage);
-void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vector<Aircraft>& aircraft, int ownerFaction, EffectSystem& effects);
+void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem& effects, float baseDamage, AircraftDamageSource source = AircraftDamageSource::Generic);
+void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vector<Aircraft>& aircraft, int ownerFaction, EffectSystem& effects, AircraftDamageSource source = AircraftDamageSource::Generic, const Aircraft* skipTarget = nullptr);
 void UpdateDamageAndFire(Aircraft& aircraft, float dt);
 void UpdateAircraftEffects(Aircraft& aircraft, EffectSystem& effects, float dt);
 bool IsAircraftCriticallyDamaged(const Aircraft& aircraft);
@@ -276,7 +294,7 @@ Rectangle GetRetryButtonRect(int screenWidth, int screenHeight);
 void DrawDoubleTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color color);
 void DrawQuad3D(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color);
 void DrawWingPanel(float side, float innerX, float outerX, float innerLeadingZ, float innerTrailingZ, float outerLeadingZ, float outerTrailingZ, float thickness, Color color, float dihedral);
-void DrawMainWingHalf(float side, WingPlanform planform, Color color, float dihedral, float integrity = 100.0f);
+void DrawMainWingHalf(float side, WingPlanform planform, Color color, float dihedral, float integrity = 100.0f, bool forwardSwept = false);
 void DrawTailplaneHalf(float side, WingPlanform planform, Color color, float dihedral);
 void DrawVerticalTail(bool elliptical, Color color);
 void DrawNationWingMarking(Nation nation, float side);
@@ -286,18 +304,18 @@ Model CreateTexturedPlane(float width, float length, float repeatX, float repeat
 Texture2D CreateFieldTexture(Image sourceImage, Color tint, int seed);
 Model CreateTexturedFieldModel(float width, float length, Texture2D texture, int seed);
 void UnloadTerrainVisuals(TerrainVisuals& terrain);
-void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain);
+void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, bool includeBuildings = true);
 void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D particleTexture);
 void DrawBullets(const std::vector<Bullet>& bullets);
 void DrawMissiles(const std::vector<Missile>& missiles);
 void DrawEffects(const EffectSystem& effects, Camera3D camera, Texture2D particleTexture);
 Texture2D CreateParticleTexture();
-void DrawDamageBar(const char* label, float integrity, int x, int y);
+void DrawDamageBar(const char* label, float integrity, int x, int y, Color overrideColor = BLANK);
 void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& player, Vector2 mousePosition);
 void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, int screenWidth, int screenHeight);
 void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, const std::vector<Aircraft>& aircraft);
 void DrawHelpText(int screenHeight, bool cockpitView);
-void DrawTankObstacles(const std::vector<TankObstacle>& obstacles);
+void DrawTankObstacles(const std::vector<TankObstacle>& obstacles, const TerrainVisuals& terrain);
 void DrawMovingTracks(const Tank& tank, float width, float length);
 void DrawVignette(int screenWidth, int screenHeight, float strength);
 void DrawBlobShadow(Vector3 position, float width, float length, float yaw, float alphaScale);
@@ -334,7 +352,7 @@ void LanClose(LanSession& lan);
 void LanSendPacket(LanSession& lan, const void* packet, size_t size, const sockaddr_in& target);
 void LanBroadcastToClients(LanSession& lan, const void* packet, size_t size);
 sockaddr_in LanMakeAddress(const std::string& ip, int port);
-void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damage, Vector3 hitPosition);
+void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damage, Vector3 hitPosition, AircraftDamageSource source = AircraftDamageSource::Generic);
 Rectangle GetLanHostButtonRect(int screenWidth, int screenHeight);
 Rectangle GetLanJoinButtonRect(int screenWidth, int screenHeight);
 Rectangle GetLanStartButtonRect(int screenWidth, int screenHeight);
@@ -349,9 +367,10 @@ float GetTechNodeHeight(int screenHeight);
 float GetTechTreeMaxScroll(int screenWidth, int screenHeight);
 Rectangle GetNationCardRect(int nation, int screenWidth, int screenHeight);
 int GetTankNodeLane(int row);
-Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight);
+Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight, float scroll);
+float GetTankTreeMaxScroll(int screenWidth, int screenHeight);
 Rectangle GetClassTabRect(int tab, int screenWidth);
-void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask);
+void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask, float scroll);
 void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Nation playerNation, int thunderMetal);
 Rectangle GetUpgradeButtonRect(int screenWidth, int screenHeight, int line);
 void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign, bool armourMode);
@@ -369,7 +388,7 @@ constexpr float kGravity = 9.81f;
 
 constexpr float kBulletSpeed = 650.0f;
 
-constexpr float kWorldSize = 12000.0f;
+constexpr float kWorldSize = 36000.0f;
 
 constexpr unsigned char kSmokeAlpha = 82;
 
@@ -494,6 +513,10 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 32.0f, 2200.0f, 1040.0f, true, "1x cannon + hypersonic AAMs", 10, 540.0f, 2.9f, 7600.0f, 105.0f}, {0,0,0,1,0,0}},
     {"Estriple-1", Nation::Britain, 14, "2040s air dominance concept", 2040, true, 3.05f, 1.16f, 1.18f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2400.0f, 1050.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 560.0f, 3.1f, 8800.0f, 115.0f}, {0,0,0,1,0,0}},
+    {"Estriple-1A", Nation::Britain, 15, "2040s stealth interceptor variant", 2042, true, 3.12f, 1.18f, 1.2f, 2.32f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2500.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 575.0f, 3.2f, 9200.0f, 120.0f}, {0,0,0,1,0,0}},
+    {"Estriple-2 Sovereign", Nation::Britain, 16, "2040s air dominance variant", 2045, true, 3.22f, 1.22f, 1.24f, 2.42f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 35.0f, 2600.0f, 1060.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 590.0f, 3.35f, 9800.0f, 125.0f}, {0,0,0,1,0,0}},
 
     // United States.
     {"P-40C Warhawk", Nation::UnitedStates, 1, "Tough fighter", 1941, false, 0.96f, 0.92f, 1.12f, 0.9f, WingPlanform::Angular, PropulsionType::Piston,
@@ -524,6 +547,10 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 30.0f, 2200.0f, 1035.0f, true, "1x 25mm cannon + internal AAMs", 10, 535.0f, 2.85f, 7500.0f, 105.0f}, {0,0,0,1,0,0}},
     {"F-46", Nation::UnitedStates, 14, "2040s air dominance fighter", 2040, true, 3.1f, 1.2f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2400.0f, 1050.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 565.0f, 3.15f, 9000.0f, 115.0f}, {0,0,0,1,0,0}},
+    {"XF-47 Spectre", Nation::UnitedStates, 15, "2040s stealth fighter variant", 2042, true, 3.18f, 1.2f, 1.22f, 2.35f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2500.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 580.0f, 3.25f, 9400.0f, 120.0f}, {0,0,0,1,0,0}},
+    {"F-50A Phoenix", Nation::UnitedStates, 16, "2040s air dominance variant", 2045, true, 3.28f, 1.24f, 1.25f, 2.48f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 35.0f, 2650.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 600.0f, 3.4f, 10000.0f, 128.0f}, {0,0,0,1,0,0}},
 
     // Soviet Union.
     {"I-16 Type 24", Nation::SovietUnion, 1, "Light turnfighter", 1939, false, 0.86f, 1.18f, 0.84f, 0.72f, WingPlanform::Short, PropulsionType::Piston,
@@ -552,8 +579,12 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2100.0f, 1045.0f, true, "1x 30mm GSh-30-1 + advanced AAMs", 10, 525.0f, 2.75f, 7000.0f, 100.0f}, {0,0,0,1,0,0}},
     {"Su-57A Felon", Nation::SovietUnion, 13, "2020s stealth fighter", 2025, false, 2.8f, 1.12f, 1.1f, 2.1f, WingPlanform::Swept, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2200.0f, 1050.0f, true, "1x 30mm cannon + internal AAMs", 10, 535.0f, 2.85f, 7500.0f, 105.0f}, {0,0,0,1,0,0}},
-    {"Su-109", Nation::SovietUnion, 14, "2040s super-interceptor", 2040, true, 3.2f, 1.1f, 1.2f, 2.25f, WingPlanform::Swept, PropulsionType::Jet,
+    {"Su-109", Nation::SovietUnion, 14, "2040s super-interceptor", 2040, true, 3.2f, 1.1f, 1.2f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2400.0f, 1055.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 560.0f, 3.0f, 9200.0f, 115.0f}, {0,0,0,1,0,0}},
+    {"Su-75 Checkmate-X", Nation::SovietUnion, 15, "2040s stealth fighter variant", 2042, true, 3.12f, 1.19f, 1.21f, 2.32f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2500.0f, 1060.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 575.0f, 3.15f, 9400.0f, 120.0f}, {0,0,0,1,0,0}},
+    {"Su-109M2", Nation::SovietUnion, 16, "2040s super-interceptor variant", 2045, true, 3.24f, 1.23f, 1.25f, 2.45f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 37.0f, 2600.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 595.0f, 3.3f, 9900.0f, 126.0f}, {0,0,0,1,0,0}},
 
     // Axis: real aircraft first, then clearly-marked alternate-history designs.
     {"Bf 109 E-4", Nation::Axis, 1, "Energy fighter", 1939, false, 1.0f, 1.02f, 0.92f, 0.92f, WingPlanform::Angular, PropulsionType::Piston,
@@ -584,12 +615,17 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 40.0f, 2300.0f, 1050.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 10, 540.0f, 2.9f, 7800.0f, 110.0f}, {0,0,0,1,1,0}},
     {"FT1 Flying Tiger", Nation::Axis, 14, "[ALT] 2040s air dominance fighter", 2040, true, 3.15f, 1.22f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2450.0f, 1050.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 565.0f, 3.2f, 9000.0f, 118.0f}, {0,0,0,1,1,0}},
+    {"FT1A Flying Tiger", Nation::Axis, 15, "[ALT] 2040s stealth fighter variant", 2042, true, 3.15f, 1.21f, 1.2f, 2.36f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2550.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 580.0f, 3.3f, 9300.0f, 122.0f}, {0,0,0,1,1,0}},
+    {"FT2 Tigerclaw", Nation::Axis, 16, "[ALT] 2040s air dominance variant", 2045, true, 3.3f, 1.25f, 1.24f, 2.5f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 39.0f, 2700.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 610.0f, 3.45f, 10000.0f, 130.0f}, {0,0,0,1,1,0}},
 };
 
 
-constexpr int kAircraftsPerNation = 14;
+constexpr int kAircraftsPerNation = 16;
 
 constexpr int kAircraftSpecCount = static_cast<int>(sizeof(kAircraftSpecs)/sizeof(kAircraftSpecs[0]));
+static_assert(kAircraftSpecCount == 64, "aircraft progression masks reserve exactly one bit per aircraft");
 
 
 struct Basis
@@ -645,6 +681,9 @@ struct Aircraft
     bool damagedByPlayer = false;
     bool criticallyDamagedByPlayer = false;
     float hitFlashTimer = 0.0f;
+    float shield = 0.0f;          // 2040s regenerative energy-shield hit points
+    float shieldRegenDelay = 0.0f; // counts down from 4 s after the last shield impact
+    float shieldHitTimer = 0.0f;   // impact flash envelope for the blue shield bubble
 
     Vector3 position = {0.0f, 0.0f, 0.0f};
     Vector3 velocity = {0.0f, 0.0f, 0.0f};
@@ -949,6 +988,27 @@ struct HedgeRow
 };
 
 
+enum BuildingModelType
+{
+    BuildingHangar = 0,
+    BuildingRadarTower = 1,
+    BuildingBunker = 2,
+    BuildingCityBlock = 3,
+    BuildingFactory = 4,
+    BuildingModelCount = 5
+};
+
+
+struct BuildingInstance
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    float yaw = 0.0f;       // degrees, matching DrawModelEx
+    Vector3 size = {1.0f, 1.0f, 1.0f};
+    int type = BuildingHangar;
+    Color tint = WHITE;
+};
+
+
 struct TerrainVisuals
 {
     Texture2D grassTexture = {};
@@ -959,6 +1019,8 @@ struct TerrainVisuals
     Model hedgeModel = {};
     std::vector<GroundPatch> patches;
     std::vector<HedgeRow> hedgerows;
+    Model buildingModels[BuildingModelCount] = {};
+    std::vector<BuildingInstance> buildings;
     // Ground-detail geometry: several randomised chunk variations full of
     // grass blades, pebbles and dirt clods as REAL triangles. Tiled around
     // the camera at short range — granularity no mip chain can blur away,
@@ -1186,6 +1248,11 @@ struct LanLobbyPacket
     uint8_t aiEnabled = 1;
     uint8_t hostNetId = 1;
     uint8_t ffaMode = 1;
+    // Random per-instance host identity. Everyone binds the same well-known
+    // port, so sender addresses cannot distinguish two hosts (on one machine
+    // they are literally identical); the token can, and it breaks the tie when
+    // two players click multiplayer inside the same discovery window.
+    uint32_t hostToken = 0;
 };
 
 
@@ -1219,17 +1286,22 @@ struct LanStatePacket
     uint8_t firingCannon = 0;
     uint8_t grounded = 0;
     float propellerAngle = 0.0f;
+    float shield = 0.0f;
 };
+static_assert(sizeof(LanStatePacket) == 96, "LAN aircraft state keeps a fixed wire layout");
 
 
 struct LanHitPacket
 {
     uint8_t type = static_cast<uint8_t>(LanPacketType::Hit);
     uint8_t victimNetId = 0;
+    uint8_t damageSource = 0;   // AircraftDamageSource: 0 generic, 1 bullet, 2 missile
+    uint8_t reserved = 0;
     int part = 0;
     float damage = 0.0f;
     float hx = 0.0f, hy = 0.0f, hz = 0.0f;
 };
+static_assert(sizeof(LanHitPacket) == 24, "LAN hit packets keep their compact wire layout");
 
 
 struct LanFlarePacket
@@ -1286,76 +1358,151 @@ struct TankSpec
     int rrw;             // rounds that wreck: penetrating hits a crew survives
     float weakGlacis;    // lower-glacis armour multiplier — the classic weak strip
     float weakMantlet;   // lower-mantlet multiplier — shot traps and thin rings
+    const char* modelId; // shared scan mesh family reused by closely related variants
+    int camoVariant;     // selects tint and procedural-pattern variation
 };
 
 
 constexpr TankSpec kTankSpecs[] = {
     // Britain.
     {"Cruiser Mk IV", Nation::Britain, 1, 1940, 95.0f, 13.0f, 4.5f, 1.1f, 2.6f,
-        {30.0f, 20.0f, 20.0f, 30.0f, 20.0f, 20.0f}, {52.0f, 26.0f, 3.4f, 780.0f}, 6.0f, 2.9f, 1, 0.65f, 1.0f},
+        {30.0f, 20.0f, 20.0f, 30.0f, 20.0f, 20.0f}, {52.0f, 26.0f, 3.4f, 780.0f}, 6.0f, 2.9f, 1, 0.65f, 1.0f, "cruiser", 0},
     {"Matilda II", Nation::Britain, 2, 1940, 175.0f, 5.8f, 2.4f, 0.8f, 2.0f,
-        {78.0f, 55.0f, 55.0f, 75.0f, 55.0f, 55.0f}, {55.0f, 26.0f, 3.8f, 760.0f}, 6.0f, 2.8f, 2, 0.6f, 1.0f},
+        {78.0f, 55.0f, 55.0f, 75.0f, 55.0f, 55.0f}, {55.0f, 26.0f, 3.8f, 760.0f}, 6.0f, 2.8f, 2, 0.6f, 1.0f, "cruiser", 1},
     {"Valentine Mk III", Nation::Britain, 3, 1941, 125.0f, 6.5f, 2.5f, 0.9f, 2.4f,
-        {60.0f, 55.0f, 55.0f, 65.0f, 60.0f, 55.0f}, {52.0f, 26.0f, 3.6f, 780.0f}, 5.9f, 2.8f, 2, 0.65f, 1.0f},
+        {60.0f, 55.0f, 55.0f, 65.0f, 60.0f, 55.0f}, {52.0f, 26.0f, 3.6f, 780.0f}, 5.9f, 2.8f, 2, 0.65f, 1.0f, "cruiser", 2},
     {"Churchill Mk VII", Nation::Britain, 4, 1943, 290.0f, 5.5f, 2.2f, 0.85f, 2.2f,
-        {152.0f, 95.0f, 50.0f, 95.0f, 95.0f, 95.0f}, {68.0f, 32.0f, 4.4f, 760.0f}, 7.4f, 3.3f, 3, 0.55f, 1.0f},
+        {152.0f, 95.0f, 50.0f, 95.0f, 95.0f, 95.0f}, {68.0f, 32.0f, 4.4f, 760.0f}, 7.4f, 3.3f, 3, 0.55f, 1.0f, "cruiser", 3},
     {"Cromwell Mk IV", Nation::Britain, 5, 1944, 135.0f, 15.0f, 5.5f, 1.2f, 2.8f,
-        {76.0f, 43.0f, 32.0f, 76.0f, 55.0f, 43.0f}, {68.0f, 32.0f, 4.2f, 760.0f}, 6.4f, 2.9f, 2, 0.65f, 1.0f},
+        {76.0f, 43.0f, 32.0f, 76.0f, 55.0f, 43.0f}, {68.0f, 32.0f, 4.2f, 760.0f}, 6.4f, 2.9f, 2, 0.65f, 1.0f, "cruiser", 4},
     {"Sherman Firefly", Nation::Britain, 6, 1944, 150.0f, 11.5f, 4.2f, 1.1f, 2.4f,
-        {90.0f, 38.0f, 38.0f, 76.0f, 51.0f, 51.0f}, {130.0f, 46.0f, 5.6f, 880.0f}, 6.5f, 3.0f, 2, 0.7f, 1.0f},
+        {90.0f, 38.0f, 38.0f, 76.0f, 51.0f, 51.0f}, {130.0f, 46.0f, 5.6f, 880.0f}, 6.5f, 3.0f, 2, 0.7f, 1.0f, "cruiser", 0},
     {"Comet Mk I", Nation::Britain, 7, 1944, 165.0f, 14.0f, 5.0f, 1.2f, 2.8f,
-        {102.0f, 55.0f, 43.0f, 102.0f, 64.0f, 55.0f}, {110.0f, 40.0f, 4.6f, 800.0f}, 6.6f, 3.0f, 3, 0.7f, 1.0f},
+        {102.0f, 55.0f, 43.0f, 102.0f, 64.0f, 55.0f}, {110.0f, 40.0f, 4.6f, 800.0f}, 6.6f, 3.0f, 3, 0.7f, 1.0f, "cruiser", 1},
+    {"Comet Mk II", Nation::Britain, 8, 1945, 175.0f, 14.5f, 5.2f, 1.25f, 2.9f,
+        {110.0f, 60.0f, 45.0f, 112.0f, 68.0f, 58.0f}, {120.0f, 44.0f, 4.4f, 850.0f}, 6.6f, 3.0f, 3, 0.7f, 1.0f, "cruiser", 2},
+    {"Centurion Mk I", Nation::Britain, 9, 1945, 210.0f, 10.5f, 4.4f, 1.0f, 2.5f,
+        {120.0f, 65.0f, 45.0f, 152.0f, 89.0f, 63.0f}, {135.0f, 48.0f, 4.8f, 850.0f}, 7.6f, 3.4f, 3, 0.7f, 0.9f, "cruiser", 3},
+    {"Centurion Mk III", Nation::Britain, 10, 1946, 225.0f, 11.0f, 4.5f, 1.05f, 2.55f,
+        {127.0f, 70.0f, 48.0f, 158.0f, 92.0f, 66.0f}, {150.0f, 52.0f, 4.6f, 900.0f}, 7.6f, 3.4f, 3, 0.72f, 0.9f, "cruiser", 4},
+    {"Centurion Mk V", Nation::Britain, 11, 1947, 240.0f, 11.3f, 4.6f, 1.08f, 2.6f,
+        {140.0f, 75.0f, 50.0f, 165.0f, 95.0f, 68.0f}, {165.0f, 56.0f, 4.5f, 950.0f}, 7.7f, 3.4f, 3, 0.72f, 0.9f, "cruiser", 0},
+    {"Centurion Mk VII", Nation::Britain, 12, 1949, 255.0f, 11.5f, 4.7f, 1.1f, 2.65f,
+        {150.0f, 80.0f, 55.0f, 170.0f, 95.0f, 70.0f}, {175.0f, 60.0f, 4.4f, 980.0f}, 7.8f, 3.5f, 4, 0.74f, 0.9f, "cruiser", 1},
+    {"Centurion Mk X", Nation::Britain, 13, 1951, 270.0f, 11.8f, 4.8f, 1.12f, 2.7f,
+        {160.0f, 85.0f, 60.0f, 180.0f, 100.0f, 75.0f}, {190.0f, 64.0f, 4.2f, 1020.0f}, 7.8f, 3.5f, 4, 0.75f, 0.9f, "cruiser", 2},
+    {"Chieftain Mk 1", Nation::Britain, 14, 1955, 300.0f, 10.8f, 4.2f, 0.98f, 2.45f,
+        {190.0f, 90.0f, 70.0f, 210.0f, 110.0f, 80.0f}, {210.0f, 72.0f, 5.0f, 1100.0f}, 7.9f, 3.5f, 4, 0.75f, 0.9f, "cruiser", 3},
+    {"Chieftain Mk 2", Nation::Britain, 15, 1957, 315.0f, 11.0f, 4.3f, 1.0f, 2.5f,
+        {200.0f, 95.0f, 72.0f, 220.0f, 115.0f, 82.0f}, {220.0f, 76.0f, 4.8f, 1120.0f}, 7.9f, 3.5f, 4, 0.76f, 0.9f, "cruiser", 4},
+    {"Chieftain Mk 5", Nation::Britain, 16, 1960, 335.0f, 11.5f, 4.5f, 1.05f, 2.55f,
+        {215.0f, 100.0f, 75.0f, 230.0f, 120.0f, 85.0f}, {235.0f, 82.0f, 4.6f, 1150.0f}, 8.0f, 3.5f, 4, 0.78f, 0.9f, "cruiser", 0},
 
     // United States.
     {"M3 Stuart", Nation::UnitedStates, 1, 1941, 85.0f, 14.0f, 5.5f, 1.25f, 2.8f,
-        {44.0f, 25.0f, 25.0f, 38.0f, 25.0f, 25.0f}, {45.0f, 22.0f, 3.2f, 790.0f}, 5.0f, 2.5f, 1, 0.65f, 1.0f},
+        {44.0f, 25.0f, 25.0f, 38.0f, 25.0f, 25.0f}, {45.0f, 22.0f, 3.2f, 790.0f}, 5.0f, 2.5f, 1, 0.65f, 1.0f, "sherman", 0},
     {"M24 Chaffee", Nation::UnitedStates, 2, 1944, 95.0f, 15.5f, 6.0f, 1.3f, 2.9f,
-        {38.0f, 25.0f, 19.0f, 38.0f, 25.0f, 19.0f}, {72.0f, 30.0f, 3.6f, 800.0f}, 5.6f, 2.8f, 1, 0.65f, 1.0f},
+        {38.0f, 25.0f, 19.0f, 38.0f, 25.0f, 19.0f}, {72.0f, 30.0f, 3.6f, 800.0f}, 5.6f, 2.8f, 1, 0.65f, 1.0f, "sherman", 1},
     {"M3 Lee", Nation::UnitedStates, 3, 1941, 130.0f, 10.5f, 4.0f, 1.05f, 2.5f,
-        {51.0f, 38.0f, 38.0f, 51.0f, 38.0f, 38.0f}, {60.0f, 30.0f, 4.0f, 700.0f}, 6.0f, 2.7f, 2, 0.65f, 1.0f},
+        {51.0f, 38.0f, 38.0f, 51.0f, 38.0f, 38.0f}, {60.0f, 30.0f, 4.0f, 700.0f}, 6.0f, 2.7f, 2, 0.65f, 1.0f, "sherman", 2},
     {"M4 Sherman", Nation::UnitedStates, 4, 1942, 150.0f, 11.5f, 4.5f, 1.1f, 2.6f,
-        {90.0f, 38.0f, 38.0f, 76.0f, 51.0f, 51.0f}, {62.0f, 30.0f, 4.2f, 750.0f}, 6.2f, 2.9f, 2, 0.7f, 1.0f},
+        {90.0f, 38.0f, 38.0f, 76.0f, 51.0f, 51.0f}, {62.0f, 30.0f, 4.2f, 750.0f}, 6.2f, 2.9f, 2, 0.7f, 1.0f, "sherman", 3},
     {"M4A3E8 Sherman", Nation::UnitedStates, 5, 1944, 160.0f, 12.5f, 4.8f, 1.15f, 2.8f,
-        {110.0f, 38.0f, 38.0f, 89.0f, 51.0f, 51.0f}, {93.0f, 36.0f, 4.4f, 790.0f}, 6.3f, 2.9f, 2, 0.7f, 1.0f},
+        {110.0f, 38.0f, 38.0f, 89.0f, 51.0f, 51.0f}, {93.0f, 36.0f, 4.4f, 790.0f}, 6.3f, 2.9f, 2, 0.7f, 1.0f, "sherman", 4},
     {"M18 Hellcat", Nation::UnitedStates, 6, 1944, 105.0f, 20.0f, 7.0f, 1.5f, 3.2f,
-        {25.0f, 19.0f, 13.0f, 25.0f, 19.0f, 13.0f}, {110.0f, 42.0f, 4.6f, 860.0f}, 6.6f, 2.9f, 1, 0.6f, 1.0f},
+        {25.0f, 19.0f, 13.0f, 25.0f, 19.0f, 13.0f}, {110.0f, 42.0f, 4.6f, 860.0f}, 6.6f, 2.9f, 1, 0.6f, 1.0f, "sherman", 0},
     {"M26 Pershing", Nation::UnitedStates, 7, 1945, 270.0f, 11.0f, 4.2f, 1.0f, 2.5f,
-        {140.0f, 76.0f, 51.0f, 114.0f, 76.0f, 64.0f}, {125.0f, 56.0f, 5.4f, 820.0f}, 6.8f, 3.3f, 3, 0.7f, 1.0f},
+        {140.0f, 76.0f, 51.0f, 114.0f, 76.0f, 64.0f}, {125.0f, 56.0f, 5.4f, 820.0f}, 6.8f, 3.3f, 3, 0.7f, 1.0f, "sherman", 1},
+    {"M4A3E8 HVSS", Nation::UnitedStates, 8, 1945, 175.0f, 14.0f, 5.5f, 1.25f, 3.0f,
+        {110.0f, 45.0f, 40.0f, 100.0f, 60.0f, 55.0f}, {115.0f, 45.0f, 3.8f, 850.0f}, 6.4f, 3.0f, 3, 0.7f, 0.95f, "sherman", 2},
+    {"M26E1 Pershing", Nation::UnitedStates, 9, 1945, 285.0f, 11.5f, 4.3f, 1.02f, 2.55f,
+        {150.0f, 80.0f, 55.0f, 125.0f, 80.0f, 70.0f}, {145.0f, 60.0f, 5.0f, 850.0f}, 6.9f, 3.4f, 3, 0.72f, 1.0f, "sherman", 3},
+    {"T26E4 Super Pershing", Nation::UnitedStates, 10, 1945, 310.0f, 11.0f, 4.1f, 0.98f, 2.45f,
+        {160.0f, 85.0f, 60.0f, 140.0f, 85.0f, 75.0f}, {180.0f, 70.0f, 5.6f, 950.0f}, 7.0f, 3.4f, 4, 0.74f, 1.0f, "sherman", 4},
+    {"M46 Patton", Nation::UnitedStates, 11, 1949, 325.0f, 12.5f, 4.8f, 1.08f, 2.65f,
+        {170.0f, 85.0f, 65.0f, 150.0f, 90.0f, 80.0f}, {185.0f, 72.0f, 5.2f, 1000.0f}, 7.1f, 3.5f, 4, 0.75f, 0.95f, "sherman", 0},
+    {"M46A1 Patton", Nation::UnitedStates, 12, 1950, 340.0f, 12.8f, 4.9f, 1.1f, 2.7f,
+        {175.0f, 90.0f, 68.0f, 155.0f, 95.0f, 82.0f}, {195.0f, 76.0f, 5.0f, 1020.0f}, 7.1f, 3.5f, 4, 0.75f, 0.95f, "sherman", 1},
+    {"M47 Patton II", Nation::UnitedStates, 13, 1952, 355.0f, 13.0f, 5.0f, 1.12f, 2.75f,
+        {180.0f, 95.0f, 70.0f, 165.0f, 100.0f, 85.0f}, {205.0f, 80.0f, 4.8f, 1050.0f}, 7.2f, 3.5f, 4, 0.76f, 0.95f, "sherman", 2},
+    {"M48 Patton", Nation::UnitedStates, 14, 1953, 375.0f, 12.5f, 4.8f, 1.08f, 2.7f,
+        {190.0f, 100.0f, 75.0f, 180.0f, 110.0f, 90.0f}, {215.0f, 84.0f, 4.8f, 1080.0f}, 7.3f, 3.6f, 4, 0.77f, 0.95f, "sherman", 3},
+    {"M48A1 Patton", Nation::UnitedStates, 15, 1955, 390.0f, 12.7f, 4.9f, 1.1f, 2.75f,
+        {195.0f, 105.0f, 78.0f, 185.0f, 115.0f, 92.0f}, {225.0f, 88.0f, 4.7f, 1100.0f}, 7.3f, 3.6f, 4, 0.78f, 0.95f, "sherman", 4},
+    {"M48A3 Patton", Nation::UnitedStates, 16, 1958, 410.0f, 13.0f, 5.0f, 1.12f, 2.8f,
+        {205.0f, 110.0f, 82.0f, 190.0f, 120.0f, 95.0f}, {235.0f, 92.0f, 4.5f, 1120.0f}, 7.3f, 3.6f, 4, 0.8f, 0.95f, "sherman", 0},
 
     // Soviet Union.
     {"BT-7", Nation::SovietUnion, 1, 1939, 75.0f, 17.5f, 6.5f, 1.35f, 2.9f,
-        {22.0f, 15.0f, 15.0f, 20.0f, 15.0f, 15.0f}, {50.0f, 24.0f, 3.0f, 760.0f}, 5.7f, 2.6f, 1, 0.55f, 0.7f},
+        {22.0f, 15.0f, 15.0f, 20.0f, 15.0f, 15.0f}, {50.0f, 24.0f, 3.0f, 760.0f}, 5.7f, 2.6f, 1, 0.55f, 0.7f, "kv1", 0},
     {"T-70", Nation::SovietUnion, 2, 1942, 90.0f, 12.0f, 5.0f, 1.2f, 2.7f,
-        {45.0f, 35.0f, 25.0f, 50.0f, 35.0f, 25.0f}, {52.0f, 26.0f, 3.2f, 760.0f}, 4.7f, 2.5f, 1, 0.6f, 0.55f},
+        {45.0f, 35.0f, 25.0f, 50.0f, 35.0f, 25.0f}, {52.0f, 26.0f, 3.2f, 760.0f}, 4.7f, 2.5f, 1, 0.6f, 0.55f, "kv1", 1},
     {"T-34/76", Nation::SovietUnion, 3, 1941, 140.0f, 13.5f, 5.5f, 1.2f, 2.7f,
-        {90.0f, 60.0f, 45.0f, 75.0f, 52.0f, 45.0f}, {70.0f, 32.0f, 4.0f, 680.0f}, 6.1f, 3.0f, 2, 0.8f, 0.75f},
+        {90.0f, 60.0f, 45.0f, 75.0f, 52.0f, 45.0f}, {70.0f, 32.0f, 4.0f, 680.0f}, 6.1f, 3.0f, 2, 0.8f, 0.75f, "kv1", 2},
     {"KV-1", Nation::SovietUnion, 4, 1941, 255.0f, 8.0f, 3.2f, 0.9f, 2.2f,
-        {90.0f, 75.0f, 70.0f, 95.0f, 75.0f, 70.0f}, {70.0f, 32.0f, 4.2f, 680.0f}, 6.8f, 3.3f, 3, 0.85f, 0.6f},
+        {90.0f, 75.0f, 70.0f, 95.0f, 75.0f, 70.0f}, {70.0f, 32.0f, 4.2f, 680.0f}, 6.8f, 3.3f, 3, 0.85f, 0.6f, "kv1", 3},
     {"T-34/85", Nation::SovietUnion, 5, 1944, 155.0f, 13.5f, 5.5f, 1.2f, 2.9f,
-        {90.0f, 60.0f, 45.0f, 90.0f, 75.0f, 52.0f}, {100.0f, 40.0f, 4.8f, 800.0f}, 6.6f, 3.0f, 2, 0.8f, 0.5f},
+        {90.0f, 60.0f, 45.0f, 90.0f, 75.0f, 52.0f}, {100.0f, 40.0f, 4.8f, 800.0f}, 6.6f, 3.0f, 2, 0.8f, 0.5f, "kv1", 4},
     {"KV-2", Nation::SovietUnion, 6, 1941, 265.0f, 7.5f, 3.0f, 0.8f, 1.6f,
-        {75.0f, 75.0f, 70.0f, 75.0f, 75.0f, 70.0f}, {95.0f, 110.0f, 16.0f, 560.0f}, 7.0f, 3.3f, 3, 0.9f, 0.45f},
+        {75.0f, 75.0f, 70.0f, 75.0f, 75.0f, 70.0f}, {95.0f, 110.0f, 16.0f, 560.0f}, 7.0f, 3.3f, 3, 0.9f, 0.45f, "kv2", 0},
     {"IS-2", Nation::SovietUnion, 7, 1944, 330.0f, 9.5f, 3.6f, 0.95f, 2.2f,
-        {160.0f, 90.0f, 60.0f, 115.0f, 90.0f, 60.0f}, {145.0f, 84.0f, 10.5f, 780.0f}, 7.8f, 3.7f, 4, 0.9f, 0.55f},
+        {160.0f, 90.0f, 60.0f, 115.0f, 90.0f, 60.0f}, {145.0f, 84.0f, 10.5f, 780.0f}, 7.8f, 3.7f, 4, 0.9f, 0.55f, "kv1", 1},
+    {"T-34-85M", Nation::SovietUnion, 8, 1944, 170.0f, 14.0f, 5.8f, 1.25f, 3.0f,
+        {100.0f, 65.0f, 50.0f, 95.0f, 80.0f, 60.0f}, {110.0f, 45.0f, 4.5f, 820.0f}, 6.6f, 3.0f, 3, 0.78f, 0.55f, "kv1", 2},
+    {"IS-2M", Nation::SovietUnion, 9, 1945, 350.0f, 10.0f, 3.8f, 0.98f, 2.3f,
+        {170.0f, 95.0f, 65.0f, 125.0f, 95.0f, 65.0f}, {150.0f, 88.0f, 9.8f, 800.0f}, 7.8f, 3.7f, 4, 0.88f, 0.55f, "kv1", 3},
+    {"IS-3", Nation::SovietUnion, 10, 1945, 370.0f, 10.5f, 3.9f, 1.0f, 2.35f,
+        {180.0f, 100.0f, 70.0f, 140.0f, 100.0f, 70.0f}, {155.0f, 90.0f, 9.5f, 820.0f}, 7.7f, 3.7f, 4, 0.88f, 0.55f, "kv1", 4},
+    {"IS-3M", Nation::SovietUnion, 11, 1946, 385.0f, 10.7f, 4.0f, 1.02f, 2.4f,
+        {190.0f, 105.0f, 75.0f, 148.0f, 105.0f, 72.0f}, {165.0f, 95.0f, 9.2f, 850.0f}, 7.7f, 3.7f, 4, 0.88f, 0.55f, "kv1", 0},
+    {"IS-4", Nation::SovietUnion, 12, 1947, 420.0f, 9.8f, 3.7f, 0.92f, 2.2f,
+        {200.0f, 110.0f, 80.0f, 160.0f, 110.0f, 80.0f}, {175.0f, 100.0f, 9.0f, 900.0f}, 8.0f, 3.8f, 4, 0.88f, 0.55f, "kv1", 1},
+    {"IS-4M", Nation::SovietUnion, 13, 1949, 435.0f, 10.0f, 3.8f, 0.95f, 2.25f,
+        {210.0f, 115.0f, 85.0f, 168.0f, 112.0f, 82.0f}, {185.0f, 105.0f, 8.8f, 920.0f}, 8.0f, 3.8f, 4, 0.88f, 0.55f, "kv1", 2},
+    {"T-54-1", Nation::SovietUnion, 14, 1949, 380.0f, 13.5f, 5.0f, 1.18f, 2.8f,
+        {170.0f, 90.0f, 70.0f, 150.0f, 100.0f, 80.0f}, {190.0f, 85.0f, 6.5f, 1000.0f}, 6.5f, 3.3f, 4, 0.82f, 0.65f, "kv1", 3},
+    {"T-54A", Nation::SovietUnion, 15, 1951, 395.0f, 13.8f, 5.1f, 1.2f, 2.85f,
+        {175.0f, 92.0f, 72.0f, 155.0f, 102.0f, 82.0f}, {200.0f, 90.0f, 6.2f, 1020.0f}, 6.5f, 3.3f, 4, 0.82f, 0.65f, "kv1", 4},
+    {"T-55", Nation::SovietUnion, 16, 1958, 420.0f, 14.0f, 5.2f, 1.22f, 2.9f,
+        {180.0f, 95.0f, 75.0f, 160.0f, 105.0f, 85.0f}, {215.0f, 95.0f, 5.8f, 1050.0f}, 6.5f, 3.3f, 4, 0.84f, 0.65f, "kv1", 0},
 
     // Germany / Axis.
     {"Panzer I", Nation::Axis, 1, 1939, 60.0f, 10.0f, 4.5f, 1.2f, 2.6f,
-        {13.0f, 13.0f, 8.0f, 13.0f, 13.0f, 8.0f}, {28.0f, 12.0f, 2.2f, 700.0f}, 4.0f, 2.1f, 1, 0.5f, 0.8f},
+        {13.0f, 13.0f, 8.0f, 13.0f, 13.0f, 8.0f}, {28.0f, 12.0f, 2.2f, 700.0f}, 4.0f, 2.1f, 1, 0.5f, 0.8f, "panzer", 0},
     {"Panzer II F", Nation::Axis, 2, 1941, 80.0f, 11.5f, 5.0f, 1.2f, 2.7f,
-        {30.0f, 15.0f, 15.0f, 30.0f, 15.0f, 15.0f}, {38.0f, 16.0f, 2.4f, 760.0f}, 4.8f, 2.3f, 1, 0.6f, 0.7f},
+        {30.0f, 15.0f, 15.0f, 30.0f, 15.0f, 15.0f}, {38.0f, 16.0f, 2.4f, 760.0f}, 4.8f, 2.3f, 1, 0.6f, 0.7f, "panzer", 1},
     {"Panzer III J", Nation::Axis, 3, 1941, 105.0f, 11.0f, 4.5f, 1.1f, 2.6f,
-        {50.0f, 30.0f, 30.0f, 50.0f, 30.0f, 30.0f}, {60.0f, 28.0f, 3.4f, 740.0f}, 5.6f, 2.9f, 2, 0.7f, 0.65f},
+        {50.0f, 30.0f, 30.0f, 50.0f, 30.0f, 30.0f}, {60.0f, 28.0f, 3.4f, 740.0f}, 5.6f, 2.9f, 2, 0.7f, 0.65f, "panzer", 2},
     {"Panzer IV H", Nation::Axis, 4, 1942, 135.0f, 10.5f, 4.2f, 1.05f, 2.5f,
-        {80.0f, 30.0f, 30.0f, 80.0f, 30.0f, 30.0f}, {85.0f, 34.0f, 4.2f, 750.0f}, 6.0f, 3.0f, 2, 0.75f, 0.7f},
+        {80.0f, 30.0f, 30.0f, 80.0f, 30.0f, 30.0f}, {85.0f, 34.0f, 4.2f, 750.0f}, 6.0f, 3.0f, 2, 0.75f, 0.7f, "panzer", 3},
     {"Tiger I", Nation::Axis, 5, 1942, 315.0f, 9.5f, 3.4f, 0.9f, 2.1f,
-        {100.0f, 80.0f, 80.0f, 110.0f, 82.0f, 82.0f}, {105.0f, 58.0f, 5.4f, 770.0f}, 7.1f, 3.6f, 4, 0.75f, 0.75f},
+        {100.0f, 80.0f, 80.0f, 110.0f, 82.0f, 82.0f}, {105.0f, 58.0f, 5.4f, 770.0f}, 7.1f, 3.6f, 4, 0.75f, 0.75f, "tiger", 4},
     {"Panther G", Nation::Axis, 6, 1943, 240.0f, 12.5f, 4.6f, 1.05f, 2.4f,
-        {150.0f, 45.0f, 40.0f, 110.0f, 45.0f, 45.0f}, {130.0f, 52.0f, 5.2f, 935.0f}, 6.9f, 3.3f, 3, 0.55f, 0.5f},
+        {150.0f, 45.0f, 40.0f, 110.0f, 45.0f, 45.0f}, {130.0f, 52.0f, 5.2f, 935.0f}, 6.9f, 3.3f, 3, 0.55f, 0.5f, "tiger", 0},
     {"Tiger II", Nation::Axis, 7, 1944, 380.0f, 8.5f, 3.0f, 0.85f, 1.9f,
-        {185.0f, 80.0f, 80.0f, 180.0f, 80.0f, 80.0f}, {165.0f, 72.0f, 7.2f, 1000.0f}, 8.3f, 4.0f, 4, 0.9f, 0.95f},
+        {185.0f, 80.0f, 80.0f, 180.0f, 80.0f, 80.0f}, {165.0f, 72.0f, 7.2f, 1000.0f}, 8.3f, 4.0f, 4, 0.9f, 0.95f, "tiger", 1},
+    {"Tiger I Ausf. E2", Nation::Axis, 8, 1944, 335.0f, 9.8f, 3.5f, 0.92f, 2.15f,
+        {110.0f, 82.0f, 82.0f, 120.0f, 85.0f, 85.0f}, {115.0f, 62.0f, 5.1f, 800.0f}, 7.1f, 3.6f, 4, 0.76f, 0.75f, "tiger", 2},
+    {"Tiger 1.1", Nation::Axis, 9, 1945, 350.0f, 10.0f, 3.6f, 0.95f, 2.2f,
+        {115.0f, 85.0f, 85.0f, 125.0f, 88.0f, 85.0f}, {125.0f, 65.0f, 4.9f, 830.0f}, 7.1f, 3.6f, 4, 0.76f, 0.75f, "tiger", 3},
+    {"Panther Ausf. F", Nation::Axis, 10, 1945, 260.0f, 13.0f, 4.9f, 1.1f, 2.55f,
+        {160.0f, 50.0f, 45.0f, 130.0f, 55.0f, 50.0f}, {145.0f, 58.0f, 4.8f, 950.0f}, 6.9f, 3.3f, 3, 0.56f, 0.5f, "tiger", 4},
+    {"Panther Ausf. F2", Nation::Axis, 11, 1946, 275.0f, 13.2f, 5.0f, 1.12f, 2.6f,
+        {170.0f, 55.0f, 50.0f, 138.0f, 58.0f, 52.0f}, {155.0f, 62.0f, 4.6f, 980.0f}, 6.9f, 3.3f, 3, 0.56f, 0.5f, "tiger", 0},
+    {"Tiger II Ausf. B2", Nation::Axis, 12, 1945, 400.0f, 9.0f, 3.1f, 0.88f, 2.0f,
+        {195.0f, 82.0f, 82.0f, 190.0f, 85.0f, 85.0f}, {175.0f, 76.0f, 6.8f, 1020.0f}, 8.3f, 4.0f, 4, 0.9f, 0.95f, "tiger", 1},
+    {"Tiger II 10.5cm", Nation::Axis, 13, 1946, 415.0f, 8.8f, 3.0f, 0.86f, 1.95f,
+        {200.0f, 85.0f, 85.0f, 195.0f, 88.0f, 88.0f}, {200.0f, 90.0f, 7.5f, 1050.0f}, 8.3f, 4.0f, 4, 0.9f, 0.95f, "tiger", 2},
+    {"E-50 Mittlerer", Nation::Axis, 14, 1947, 380.0f, 13.0f, 4.8f, 1.1f, 2.65f,
+        {180.0f, 90.0f, 70.0f, 170.0f, 90.0f, 80.0f}, {190.0f, 80.0f, 5.8f, 1050.0f}, 7.4f, 3.6f, 4, 0.72f, 0.75f, "tiger", 3},
+    {"E-75 Standardpanzer", Nation::Axis, 15, 1948, 450.0f, 10.0f, 3.5f, 0.92f, 2.2f,
+        {220.0f, 100.0f, 85.0f, 210.0f, 100.0f, 90.0f}, {220.0f, 95.0f, 7.0f, 1100.0f}, 8.4f, 4.0f, 4, 0.82f, 0.9f, "tiger", 4},
+    {"E-100 Entwicklung", Nation::Axis, 16, 1949, 520.0f, 7.5f, 2.7f, 0.75f, 1.8f,
+        {250.0f, 120.0f, 100.0f, 240.0f, 120.0f, 100.0f}, {250.0f, 130.0f, 9.5f, 1050.0f}, 9.0f, 4.2f, 5, 0.85f, 0.95f, "tiger", 0},
 };
 
 constexpr int kTankSpecCount = static_cast<int>(sizeof(kTankSpecs)/sizeof(kTankSpecs[0]));
+static_assert(kTankSpecCount == 64, "tank progression masks reserve exactly one bit per tank");
 
 
 struct Tank
@@ -1507,7 +1654,7 @@ struct TankObstacle
     float w = 0.0f;   // x extent
     float d = 0.0f;   // z extent
     float h = 0.0f;   // height
-    int kind = 0;     // 0 house, 1 wall, 2 tree cluster, 3 ruin
+    int kind = 0;     // 0 house, 1 wall, 2 grove, 3 ruin, 4 hedgehog, 5 wreck, 6 haystack, 10-14 buildings
 };
 
 
@@ -1551,15 +1698,6 @@ struct TankModelAsset
 };
 
 
-// Parallel to kTankSpecs — which scan asset each machine wears.
-constexpr const char* kTankModelNames[] = {
-    "cruiser", "cruiser", "cruiser", "cruiser", "cruiser", "cruiser", "cruiser",   // Britain
-    "sherman", "sherman", "sherman", "sherman", "sherman", "sherman", "sherman",   // USA
-    "kv1", "kv1", "kv1", "kv1", "kv1", "kv2", "kv1",                              // USSR
-    "panzer", "panzer", "panzer", "panzer", "tiger", "tiger", "tiger",             // Axis
-};
-
-
 struct LanPeer
 {
     sockaddr_in address = {};
@@ -1595,6 +1733,7 @@ struct LanSession
     float beaconTimer = 0.0f;     // host lobby-beacon heartbeat
     float stateTimer = 0.0f;      // tank-state broadcast throttle
     bool discoveryDone = false;
+    uint32_t hostToken = 0;       // random identity of this instance when hosting
     sockaddr_in hostAddress = {};
     double lastHeard = 0.0;
 };
@@ -1615,7 +1754,7 @@ enum class GameScreen
 
 
 // Game version displayed on menus.
-constexpr const char* kGameVersion = "v0.2.0";
+constexpr const char* kGameVersion = "v0.3.0";
 
 // Tutorial screen drawing.
 void DrawTutorialScreen(int screenWidth, int screenHeight, const std::string& callsign);

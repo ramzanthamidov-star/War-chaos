@@ -81,7 +81,7 @@ sockaddr_in LanMakeAddress(const std::string& ip, int port)
 // Report a hit on a network-owned aircraft so its owner can apply the damage
 // authoritatively. Clients always report to the host; the host either applies
 // it to an AI victim or relays it to the owning client.
-void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damage, Vector3 hitPosition)
+void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damage, Vector3 hitPosition, AircraftDamageSource source)
 {
     if (!lan.active || !victim.remoteControlled) return;
     LanHitPacket packet;
@@ -89,6 +89,7 @@ void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damag
     packet.part = part;
     packet.damage = damage;
     packet.hx = hitPosition.x; packet.hy = hitPosition.y; packet.hz = hitPosition.z;
+    packet.damageSource = static_cast<uint8_t>(source);
 
     if (lan.isHost)
     {
@@ -222,6 +223,7 @@ bool LanOpenBroadcastSocket(LanSession& lan)
     }
     lan.active = true;
     lan.tankMode = true;
+    lan.hostToken = static_cast<uint32_t>(GetRandomValue(1, 0x7FFFFFFF));
     return true;
 }
 

@@ -45,7 +45,7 @@ void DrawWingPanel(float side, float innerX, float outerX,
 
 
 
-void DrawMainWingHalf(float side, WingPlanform planform, Color color, float dihedral, float integrity)
+void DrawMainWingHalf(float side, WingPlanform planform, Color color, float dihedral, float integrity, bool forwardSwept)
 {
     // Progressive battle damage: the wing blackens, holes open in the skin and
     // the outermost panels tear away well before the whole wing comes off.
@@ -69,9 +69,20 @@ void DrawMainWingHalf(float side, WingPlanform planform, Color color, float dihe
     }
     else if (planform == WingPlanform::Delta)
     {
-        // Broad delta chord at the root tapering to a sharp tip.
-        DrawWingPanel(side, 0.34f, 1.8f, -1.55f, 1.35f, -0.38f, 1.05f, 0.14f, color, dihedral*0.3f);
-        if (!midTorn) DrawWingPanel(side, 1.8f, 4.35f, -0.38f, 1.05f, 0.82f, 0.9f, 0.09f, color, dihedral*0.3f);
+        if (forwardSwept)
+        {
+            // 2040s concept wing: a blended root whose leading edge reaches
+            // forward toward the tip — recognisably forward-swept rather than
+            // another ordinary delta.
+            DrawWingPanel(side, 0.30f, 1.65f, -0.72f, 1.48f, -1.18f, 1.02f, 0.13f, color, dihedral*0.22f);
+            if (!midTorn) DrawWingPanel(side, 1.65f, 4.15f, -1.18f, 1.02f, -1.88f, 0.34f, 0.085f, color, dihedral*0.22f);
+        }
+        else
+        {
+            // Broad delta chord at the root tapering to a sharp tip.
+            DrawWingPanel(side, 0.34f, 1.8f, -1.55f, 1.35f, -0.38f, 1.05f, 0.14f, color, dihedral*0.3f);
+            if (!midTorn) DrawWingPanel(side, 1.8f, 4.35f, -0.38f, 1.05f, 0.82f, 0.9f, 0.09f, color, dihedral*0.3f);
+        }
     }
     else if (planform == WingPlanform::Elliptical)
     {
@@ -211,6 +222,45 @@ void DrawAircraft(const Aircraft& aircraft)
     Color darkColor = {30, 33, 32, 255};
     Color canopyColor = {30, 68, 84, 185};
     Color spinnerColor = paint.spinner;
+    auto tintColor = [](Color color, float red, float green, float blue) {
+        color.r = static_cast<unsigned char>(std::clamp(color.r*red, 0.0f, 255.0f));
+        color.g = static_cast<unsigned char>(std::clamp(color.g*green, 0.0f, 255.0f));
+        color.b = static_cast<unsigned char>(std::clamp(color.b*blue, 0.0f, 255.0f));
+        return color;
+    };
+    static constexpr float variantTints[5][3] = {
+        {1.00f, 1.00f, 1.00f},
+        {0.92f, 1.04f, 0.90f},
+        {1.08f, 1.02f, 0.86f},
+        {0.90f, 0.96f, 1.08f},
+        {1.04f, 0.92f, 0.86f},
+    };
+    int variantRow = aircraft.specIndex%kAircraftsPerNation;
+    const float* variantTint = variantTints[variantRow%5];
+    mainColor = tintColor(mainColor, variantTint[0], variantTint[1], variantTint[2]);
+    wingColor = tintColor(wingColor, variantTint[0], variantTint[1], variantTint[2]);
+    undersideColor = tintColor(undersideColor, variantTint[0], variantTint[1], variantTint[2]);
+    bool sciFi = HasEnergyShield(spec);
+    if (sciFi)
+    {
+        // Keep a whisper of national camouflage, but push the concept fighters
+        // toward dark radar-absorbent metallic grey with cyan/violet energetics.
+        auto stealthMix = [](Color color) {
+            return Color{
+                static_cast<unsigned char>(color.r*0.28f + 34.0f*0.72f),
+                static_cast<unsigned char>(color.g*0.28f + 42.0f*0.72f),
+                static_cast<unsigned char>(color.b*0.28f + 50.0f*0.72f),
+                255};
+        };
+        mainColor = stealthMix(mainColor);
+        wingColor = stealthMix(wingColor);
+        undersideColor = {24, 29, 36, 255};
+        canopyColor = {35, 205, 255, 215};
+        spinnerColor = {150, 92, 255, 255};
+        float stealthShade = 0.92f + 0.06f*static_cast<float>(variantRow%3);
+        mainColor = tintColor(mainColor, stealthShade, stealthShade, stealthShade);
+        wingColor = tintColor(wingColor, stealthShade, stealthShade, stealthShade);
+    }
 
     // Wings angled up for a classic WW2 fighter silhouette.
     const float dihedral = 0.18f;
@@ -279,19 +329,40 @@ void DrawAircraft(const Aircraft& aircraft)
     rlScalef(0.55f, 0.42f, 1.05f);
     DrawSphere({0.0f, 0.0f, 0.0f}, 0.5f, canopyColor);
     rlPopMatrix();
+    if (sciFi)
+    {
+        // A second transparent shell reads as canopy glow rather than painted glass.
+        rlPushMatrix();
+        rlTranslatef(0.0f, 0.42f, -0.3f);
+        rlScalef(0.62f, 0.48f, 1.12f);
+        DrawSphere({0.0f, 0.0f, 0.0f}, 0.5f, {70, 220, 255, 52});
+        rlPopMatrix();
+    }
 
     // Wing root fairing.
     DrawCubeV({0.0f, -0.1f, -0.35f}, {1.0f, 0.18f, 0.9f}, darkColor);
 
     if (!aircraft.damage.leftWing.detached)
     {
-        DrawMainWingHalf(-1.0f, spec.planform, wingColor, dihedral, aircraft.damage.leftWing.integrity);
+        DrawMainWingHalf(-1.0f, spec.planform, wingColor, dihedral, aircraft.damage.leftWing.integrity, sciFi);
         DrawCylinderEx({-2.4f, 0.0f, -0.9f}, {-2.4f, 0.0f, -1.3f}, 0.045f, 0.035f, 6, darkColor);
     }
     if (!aircraft.damage.rightWing.detached)
     {
-        DrawMainWingHalf(1.0f, spec.planform, wingColor, dihedral, aircraft.damage.rightWing.integrity);
+        DrawMainWingHalf(1.0f, spec.planform, wingColor, dihedral, aircraft.damage.rightWing.integrity, sciFi);
         DrawCylinderEx({2.4f, 0.0f, -0.9f}, {2.4f, 0.0f, -1.3f}, 0.045f, 0.035f, 6, darkColor);
+    }
+
+    if (sciFi)
+    {
+        // Long angular chines blend nose into wing root, while thin cyan and
+        // violet leading-edge strips give the silhouette its 2040s energy trim.
+        for (float side : {-1.0f, 1.0f})
+        {
+            DrawWingPanel(side, 0.12f, 0.78f, -3.35f, -0.55f, -2.55f, -0.30f, 0.075f, {31, 38, 46, 255}, 0.035f);
+            DrawCylinderEx({side*0.55f, 0.13f, -0.76f}, {side*4.02f, 0.32f, -1.86f}, 0.034f, 0.018f, 6, {45, 220, 255, 185});
+            DrawCylinderEx({side*0.72f, 0.08f, 1.18f}, {side*3.85f, 0.25f, 0.30f}, 0.024f, 0.014f, 6, {145, 82, 255, 145});
+        }
     }
 
     // Biplane upper wing with interplane and cabane struts (Gladiator era).
@@ -370,6 +441,7 @@ void DrawAircraft(const Aircraft& aircraft)
                 {
                     rlPushMatrix();
                     rlTranslatef(side*1.05f, 0.0f, 0.05f);
+                    if (sciFi) rlRotatef(side*-17.0f, 0.0f, 0.0f, 1.0f);
                     rlScalef(1.0f, 0.86f, 0.9f);
                     DrawVerticalTail(false, mainColor);
                     rlPopMatrix();
@@ -413,12 +485,34 @@ void DrawAircraft(const Aircraft& aircraft)
     {
         float exhaustZ = airframe.twinBoom ? 1.7f : 3.15f;
         float exhaustEnd = airframe.twinBoom ? 2.3f : 3.72f;
-        DrawCylinderEx({0.0f, 0.0f, exhaustZ}, {0.0f, 0.0f, exhaustEnd}, 0.3f, 0.22f, 14, darkColor);
-        if (aircraft.throttle > 0.68f && !aircraft.wreck)
+        if (sciFi)
         {
-            float flameLength = aircraft.throttle > 0.9f ? 1.25f : 0.65f;
-            DrawCylinderEx({0.0f, 0.0f, exhaustEnd - 0.04f}, {0.0f, 0.0f, exhaustEnd - 0.04f + flameLength}, 0.2f, 0.03f, 12,
-                           aircraft.throttle > 0.9f ? Color{255, 126, 30, 135} : Color{255, 170, 58, 85});
+            for (float side : {-1.0f, 1.0f})
+            {
+                float x = side*0.31f;
+                DrawCylinderEx({x, 0.0f, exhaustZ}, {x, 0.0f, exhaustEnd}, 0.22f, 0.16f, 12, darkColor);
+                DrawCylinderEx({x, 0.0f, exhaustEnd - 0.02f}, {x, 0.0f, exhaustEnd + 0.03f}, 0.14f, 0.14f, 12,
+                               side < 0.0f ? Color{45, 220, 255, 210} : Color{150, 88, 255, 205});
+                if (!aircraft.wreck)
+                {
+                    float throttleGlow = std::clamp(aircraft.throttle, 0.25f, 1.0f);
+                    float flameLength = 0.38f + throttleGlow*1.15f;
+                    Color plasma = side < 0.0f ? Color{45, 220, 255, 135} : Color{150, 88, 255, 130};
+                    DrawCylinderEx({x, 0.0f, exhaustEnd}, {x, 0.0f, exhaustEnd + flameLength}, 0.13f*throttleGlow, 0.018f, 12, plasma);
+                    DrawCylinderEx({x, 0.0f, exhaustEnd}, {x, 0.0f, exhaustEnd + flameLength*0.58f}, 0.065f*throttleGlow, 0.01f, 10,
+                                   {230, 250, 255, 115});
+                }
+            }
+        }
+        else
+        {
+            DrawCylinderEx({0.0f, 0.0f, exhaustZ}, {0.0f, 0.0f, exhaustEnd}, 0.3f, 0.22f, 14, darkColor);
+            if (aircraft.throttle > 0.68f && !aircraft.wreck)
+            {
+                float flameLength = aircraft.throttle > 0.9f ? 1.25f : 0.65f;
+                DrawCylinderEx({0.0f, 0.0f, exhaustEnd - 0.04f}, {0.0f, 0.0f, exhaustEnd - 0.04f + flameLength}, 0.2f, 0.03f, 12,
+                               aircraft.throttle > 0.9f ? Color{255, 126, 30, 135} : Color{255, 170, 58, 85});
+            }
         }
     }
 
@@ -462,6 +556,20 @@ void DrawAircraft(const Aircraft& aircraft)
     }
 
     rlPopMatrix();
+
+    // The shield is completely absent visually until an impact. On a hit it
+    // appears as a faceted blue hex-bubble, brightest at the instant of impact
+    // and fading back to nothing over 0.45 seconds.
+    if (HasEnergyShield(spec) && aircraft.shieldHitTimer > 0.0f)
+    {
+        float envelope = std::clamp(aircraft.shieldHitTimer/0.45f, 0.0f, 1.0f);
+        unsigned char fillAlpha = static_cast<unsigned char>(10.0f + 58.0f*envelope);
+        unsigned char wireAlpha = static_cast<unsigned char>(28.0f + 150.0f*envelope);
+        rlDisableDepthMask();
+        DrawSphereEx(aircraft.position, 6.1f, 7, 14, {60, 170, 255, fillAlpha});
+        DrawSphereWires(aircraft.position, 6.12f, 7, 14, {95, 205, 255, wireAlpha});
+        rlEnableDepthMask();
+    }
 }
 
 
@@ -616,6 +724,13 @@ void UnloadTerrainVisuals(TerrainVisuals& terrain)
     UnloadModel(terrain.grassModel);
     UnloadModel(terrain.runwayModel);
     UnloadModel(terrain.hedgeModel);
+    for (int i = 0; i < BuildingModelCount; ++i)
+    {
+        if (terrain.buildingModels[i].meshCount > 0) UnloadModel(terrain.buildingModels[i]);
+        terrain.buildingModels[i] = {};
+    }
+    for (Model& chunk : terrain.clutterChunks) UnloadModel(chunk);
+    terrain.clutterChunks.clear();
     for (GroundPatch& patch : terrain.patches)
     {
         UnloadModel(patch.model);
@@ -631,7 +746,7 @@ void UnloadTerrainVisuals(TerrainVisuals& terrain)
 
 
 
-void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain)
+void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, bool includeBuildings)
 {
     if (terrain.loaded)
     {
@@ -662,12 +777,39 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain)
         }
 
         DrawModel(terrain.runwayModel, {0.0f, -0.025f, 250.0f}, 1.0f, Color{190, 190, 184, 255});
+        // Three dispersal strips give the enlarged air war meaningful distant
+        // airfield targets instead of one lone runway in an empty plain.
+        DrawModelEx(terrain.runwayModel, {-6800.0f, -0.025f, -5200.0f}, {0.0f, 1.0f, 0.0f}, 28.0f,
+                    {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
+        DrawModelEx(terrain.runwayModel, {7200.0f, -0.025f, 6400.0f}, {0.0f, 1.0f, 0.0f}, -42.0f,
+                    {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
+        DrawModelEx(terrain.runwayModel, {300.0f, -0.025f, 11200.0f}, {0.0f, 1.0f, 0.0f}, 8.0f,
+                    {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
+
+        if (includeBuildings)
+        {
+            for (const BuildingInstance& building : terrain.buildings)
+            {
+                int type = std::clamp(building.type, 0, BuildingModelCount - 1);
+                const Model& model = terrain.buildingModels[type];
+                if (model.meshCount > 0)
+                {
+                    DrawModelEx(model, building.position, {0.0f, 1.0f, 0.0f}, building.yaw,
+                                {building.size.x, building.size.y, building.size.z}, building.tint);
+                }
+                else
+                {
+                    DrawCubeV(building.position + Vector3{0.0f, building.size.y*0.5f, 0.0f},
+                              {building.size.x, building.size.y, building.size.z}, building.tint);
+                }
+            }
+        }
 
         // Ground-detail clutter: grass blades, pebbles and clods as real
         // geometry, tiled around the camera out to ~110m. Beyond that the
         // texture carries the look; inside that radius the eye gets true
         // granularity that no texture filtering can wash out.
-        if (!terrain.clutterChunks.empty())
+        if (!terrain.clutterChunks.empty() && g_cameraPosition.y < 140.0f)
         {
             float chunk = terrain.clutterChunkSize;
             float radius = 110.0f;
@@ -708,10 +850,6 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain)
 
         // Small airfield beside the runway: two hangars, a hut, and a taxi strip.
         DrawCubeV({62.0f, 0.02f, 420.0f}, {72.0f, 0.05f, 8.0f}, {105, 105, 98, 255});
-        DrawCubeV({96.0f, 4.0f, 390.0f}, {30.0f, 8.0f, 22.0f}, {82, 91, 79, 255});
-        DrawCubeV({96.0f, 8.5f, 390.0f}, {32.0f, 2.0f, 24.0f}, {54, 59, 55, 255});
-        DrawCubeV({94.0f, 3.5f, 470.0f}, {26.0f, 7.0f, 20.0f}, {88, 92, 81, 255});
-        DrawCubeV({94.0f, 7.6f, 470.0f}, {28.0f, 1.8f, 22.0f}, {55, 58, 53, 255});
         DrawCubeV({66.0f, 2.0f, 430.0f}, {10.0f, 4.0f, 8.0f}, {103, 87, 64, 255});
     }
     else
@@ -847,9 +985,9 @@ Texture2D CreateParticleTexture()
 
 
 
-void DrawDamageBar(const char* label, float integrity, int x, int y)
+void DrawDamageBar(const char* label, float integrity, int x, int y, Color overrideColor)
 {
-    Color color = integrity > 65.0f ? GREEN : (integrity > 30.0f ? ORANGE : RED);
+    Color color = overrideColor.a > 0 ? overrideColor : (integrity > 65.0f ? GREEN : (integrity > 30.0f ? ORANGE : RED));
     DrawText(label, x, y, 14, RAYWHITE);
     DrawRectangle(x + 78, y + 3, 70, 10, Color{0, 0, 0, 110});
     DrawRectangle(x + 78, y + 3, static_cast<int>(70.0f*std::clamp(integrity, 0.0f, 100.0f)/100.0f), 10, color);
@@ -915,7 +1053,13 @@ void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& playe
     DrawText(planeLabel.c_str(), screenWidth - planeLabelWidth - 20, screenHeight - 35, 18, GOLD);
 
     int damageX = screenWidth - 178;
-    int damageY = screenHeight - 150;
+    bool shielded = HasEnergyShield(spec);
+    int damageY = screenHeight - (shielded ? 171 : 150);
+    if (shielded)
+    {
+        DrawDamageBar("SHIELD", player.shield/kEnergyShieldMax*100.0f, damageX, damageY, {60, 170, 255, 255});
+        damageY += 21;
+    }
     DrawDamageBar("ENGINE", player.damage.engine.integrity, damageX, damageY);
     DrawDamageBar("FUSELAGE", player.damage.fuselage.integrity, damageX, damageY + 21);
     DrawDamageBar("L WING", player.damage.leftWing.integrity, damageX, damageY + 42);
@@ -1121,7 +1265,7 @@ void DrawHelpText(int screenHeight, bool cockpitView)
 
 
 
-void DrawTankObstacles(const std::vector<TankObstacle>& obstacles)
+void DrawTankObstacles(const std::vector<TankObstacle>& obstacles, const TerrainVisuals& terrain)
 {
     for (const TankObstacle& obstacle : obstacles)
     {
@@ -1185,6 +1329,22 @@ void DrawTankObstacles(const std::vector<TankObstacle>& obstacles)
             // serious, but breaks up the fields.
             DrawCylinder({obstacle.x, obstacle.h*0.5f, obstacle.z}, 0.05f, obstacle.w*0.48f, obstacle.h, 9, {172, 148, 84, 255});
             DrawCylinder({obstacle.x, obstacle.h*0.58f, obstacle.z}, 0.05f, obstacle.w*0.30f, obstacle.h*0.45f, 9, {188, 164, 96, 255});
+            continue;
+        }
+        if (obstacle.kind >= 10 && obstacle.kind < 10 + BuildingModelCount)
+        {
+            int modelType = obstacle.kind - 10;
+            const Model& model = terrain.buildingModels[modelType];
+            if (model.meshCount > 0)
+            {
+                DrawModelEx(model, {obstacle.x, 0.0f, obstacle.z}, {0.0f, 1.0f, 0.0f}, 0.0f,
+                            {obstacle.w, obstacle.h, obstacle.d}, WHITE);
+            }
+            else
+            {
+                DrawCube({obstacle.x, obstacle.h*0.5f, obstacle.z}, obstacle.w, obstacle.h, obstacle.d,
+                         modelType == BuildingCityBlock ? Color{112, 88, 70, 255} : Color{86, 92, 82, 255});
+            }
             continue;
         }
 
@@ -1314,7 +1474,6 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
         static_cast<unsigned char>(0x2B*0.82f + 30 + wheelPaint.r*0.14f),
         static_cast<unsigned char>(0x2B*0.82f + 12 + wheelPaint.g*0.14f),
         static_cast<unsigned char>(0x2E*0.82f + 4 + wheelPaint.b*0.14f), 255});
-    Color rubber = dimmed({58, 54, 50, 255});
     Color wheelBody = dimmed(wheelPaint);
 
     float cs = cosf(tank.hullYaw);
@@ -1334,11 +1493,6 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
     float arc = 3.14159265f*R;
     float perimeter = 2.0f*straight + 2.0f*arc;
 
-    // odometer → loop phase; positive speed moves bottom-run pads rearward,
-    // which is what a driving track does relative to the hull.
-    float phase = fmodf(fabsf(tank.trackScroll), perimeter);
-    if (tank.trackScroll < 0.0f) phase = perimeter - phase;
-
     // Pads overlap heavily — zero gaps, so the band is a solid continuous
     // surface and none of the hull interior can show through.
     float spacing = 0.24f;
@@ -1348,6 +1502,11 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
     for (float side = -1.0f; side <= 1.0f; side += 2.0f)
     {
         float lx = side*centerX;
+        float sideScroll = side < 0.0f ? tank.trackScrollL : tank.trackScrollR;
+        // Odometer → loop phase; positive speed moves bottom-run pads rearward,
+        // which is what a driving track does relative to the hull.
+        float phase = fmodf(fabsf(sideScroll), perimeter);
+        if (sideScroll < 0.0f) phase = perimeter - phase;
 
         // Inner backing plate: fills the void behind the wheels so nothing
         // reads as hollow black. Dark machinery steel warmed toward the hull
@@ -1359,15 +1518,27 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
                 static_cast<unsigned char>(92*0.55f + wheelPaint.g*0.45f),
                 static_cast<unsigned char>(80*0.55f + wheelPaint.b*0.45f), 255});
             float plateX = lx - side*0.06f;
-            float midY = (yBot + yTop)*0.5f;
             float plateLen = zHalf*2.0f + R*1.2f;
-            float plateH = (yTop - yBot)*0.9f;
+            float plateH = (yTop - yBot)*1.28f;
+            float midY = yBot + plateH*0.42f;
             float bx = tank.position.x + plateX*cs + 0.0f*sn;
             float bz = tank.position.z - plateX*sn + 0.0f*cs;
             rlPushMatrix();
             rlTranslatef(bx, tank.position.y + midY, bz);
             rlRotatef(tank.hullYaw*RAD2DEG, 0.0f, 1.0f, 0.0f);
             DrawCube({0.0f, 0.0f, 0.0f}, 0.10f, plateH, plateLen, plateColor);
+            rlPopMatrix();
+
+            // Every real running gear is capped by a fender. Besides being the
+            // correct silhouette, this thin hull-coloured shelf hides the scan
+            // mesh's imperfect lower-side edges without covering the moving pads.
+            float fenderX = lx + side*0.03f;
+            float fx = tank.position.x + fenderX*cs + 0.0f*sn;
+            float fz = tank.position.z - fenderX*sn + 0.0f*cs;
+            rlPushMatrix();
+            rlTranslatef(fx, tank.position.y + yTop + 0.03f, fz);
+            rlRotatef(tank.hullYaw*RAD2DEG, 0.0f, 1.0f, 0.0f);
+            DrawCube({0.0f, 0.0f, 0.0f}, padWidth + 0.22f, 0.075f, plateLen, dimmed(wheelPaint));
             rlPopMatrix();
         }
 
@@ -1426,7 +1597,6 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
         // machinery: there is no void left to read as a black hole.
         float loopH2 = yTop - yBot;
         float wheelR = loopH2*0.44f;             // big interleaved road wheels — near-touching, like the real overlapped suspension
-        float spin = tank.trackScroll/wheelR;    // radians, true rolling contact
         float roadY = yBot + wheelR*0.96f;       // bottoms kiss the lower run
         int wheelCount = std::max(4, static_cast<int>(trackZHalf/0.72f));
         auto drawWheel = [&](float wz, float wy, float wr, bool endWheel) {
@@ -1435,7 +1605,7 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
                 tank.position.y + wy,
                 tank.position.z - lx*sn + wz*cs,
             };
-            float sp = tank.trackScroll/wr;
+            float sp = sideScroll/wr;   // radians, true rolling contact on this side
             rlPushMatrix();
             rlTranslatef(world.x, world.y, world.z);
             rlRotatef(tank.hullYaw*RAD2DEG, 0.0f, 1.0f, 0.0f);
@@ -1474,9 +1644,29 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
         // visible machinery on a real tank.
         drawWheel(-zHalf, yAxle, R*0.92f, true);   // rear sprocket
         drawWheel(+zHalf, yAxle, R*0.92f, true);   // front idler
-        (void)spin;
     }
 }
+
+
+// Variant paint families: machines sharing one scan still receive visibly
+// different service colours. The scan patterns stay geometrically identical,
+// but the tint and the procedural fallback blotches both vary by variant.
+static Color ApplyTankCamoVariant(Color color, int variant)
+{
+    static constexpr float factors[5][3] = {
+        {1.00f, 1.00f, 1.00f},   // standard national finish
+        {0.90f, 1.04f, 0.88f},   // greener field repaint
+        {1.10f, 1.03f, 0.82f},   // sand/dark-yellow overprint
+        {0.90f, 0.96f, 1.08f},   // grey-blue wash
+        {1.06f, 0.91f, 0.84f},   // red-brown primer showing through
+    };
+    int v = ((variant%5) + 5)%5;
+    color.r = static_cast<unsigned char>(std::clamp(color.r*factors[v][0], 0.0f, 255.0f));
+    color.g = static_cast<unsigned char>(std::clamp(color.g*factors[v][1], 0.0f, 255.0f));
+    color.b = static_cast<unsigned char>(std::clamp(color.b*factors[v][2], 0.0f, 255.0f));
+    return color;
+}
+
 
 
 void DrawTankVehicle(const Tank& tank)
@@ -1486,6 +1676,8 @@ void DrawTankVehicle(const Tank& tank)
     Color body = {};
     Color camo = {};
     GetTankCamo(spec.nation, body, camo);
+    body = ApplyTankCamoVariant(body, spec.camoVariant);
+    camo = ApplyTankCamoVariant(camo, spec.camoVariant + 1);
     if (tank.wreck) { body = {42, 38, 36, 255}; camo = body; }
     if (tank.burning > 0.0f && !tank.wreck)
     {
@@ -1498,8 +1690,7 @@ void DrawTankVehicle(const Tank& tank)
 
     // Real scan model: hull wears the hull yaw, the turret spins freely at the
     // ring. Scaled so the model's length matches the machine's real length.
-    int modelIdx = std::clamp(tank.specIndex, 0, kTankSpecCount - 1);
-    TankModelAsset& modelAsset = GetTankModelAsset(kTankModelNames[modelIdx]);
+    TankModelAsset& modelAsset = GetTankModelAsset(spec.modelId);
     DrawBlobShadow(tank.position, width, length, tank.hullYaw, tank.wreck ? 0.55f : 1.0f);
     if (modelAsset.loaded)
     {
@@ -1523,8 +1714,8 @@ void DrawTankVehicle(const Tank& tank)
             unsigned char b = static_cast<unsigned char>(std::min(255.0f, base*(2.0f - warm)*0.97f));
             return Color{r, g, b, 255};
         };
-        Color hullTint = scaledTint(1.0f);
-        Color turretTint = scaledTint(0.92f);
+        Color hullTint = ApplyTankCamoVariant(scaledTint(1.0f), spec.camoVariant);
+        Color turretTint = ApplyTankCamoVariant(scaledTint(0.92f), spec.camoVariant + 1);
 
         // Width scales independently — same-family machines keep their real
         // proportions instead of sharing one silhouette.
@@ -1593,8 +1784,9 @@ void DrawTankVehicle(const Tank& tank)
         // over the scan's own running gear — and because the band is
         // continuous, the baked-in static track is completely hidden behind
         // moving steel. Wheels wear the machine's own paint.
-        // Batch flush: everything of this tank draws with its own scroll
-        // offsets — then uniforms reset so the rest of the scene is clean.
+        // Batch flush: the scan hull drew with its own scroll offsets — then
+        // uniforms reset so the mechanical overlay and the rest of the scene
+        // are clean.
         if (g_locDetailAmount >= 0)
         {
             rlDrawRenderBatchActive();
@@ -1603,6 +1795,19 @@ void DrawTankVehicle(const Tank& tank)
             SetShaderValue(g_worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
             SetShaderValue(g_worldShader, g_locUvOffL, &zero, SHADER_UNIFORM_FLOAT);
             SetShaderValue(g_worldShader, g_locUvOffR, &zero, SHADER_UNIFORM_FLOAT);
+        }
+
+        // The scan carries static road wheels baked into the mesh. Overlay the
+        // measured running gear with genuinely rotating wheels and circulating
+        // pads, using the scan's own dimensions transformed into world units.
+        if (modelAsset.trackMeasured)
+        {
+            float overlayCenterX = modelAsset.trackCenterX*scaleX;
+            float overlayWidth = std::max(0.44f, (modelAsset.trackOuterX - modelAsset.trackCenterX)*2.0f*scaleX + 0.18f);
+            float overlayZHalf = std::max(0.8f, modelAsset.trackZHalf*scale - 0.10f);
+            float overlayYBottom = std::max(0.02f, (modelAsset.trackYBottom + modelAsset.groundClearance)*scaleY);
+            float overlayYTop = std::max(overlayYBottom + 0.46f, (modelAsset.trackYTop + modelAsset.groundClearance)*scaleY);
+            DrawMovingTracks(tank, overlayCenterX, overlayWidth, overlayZHalf, overlayYBottom, overlayYTop, body);
         }
         return;
     }
@@ -1678,7 +1883,7 @@ void DrawTankVehicle(const Tank& tank)
         int blotchCount = static_cast<int>(vis.camoAmount*8.0f) + 2;
         for (int blotch = 0; blotch < blotchCount; ++blotch)
         {
-            float seed = static_cast<float>(blotch*37%11)/11.0f;
+            float seed = static_cast<float>((blotch*37 + spec.camoVariant*17)%11)/11.0f;
             float bx = (seed - 0.5f)*width*0.7f;
             float bz = (static_cast<float>((blotch*53)%13)/13.0f - 0.5f)*length*0.8f;
             rlPushMatrix();

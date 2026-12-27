@@ -161,7 +161,6 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
         float thrust = 11.5f*spec.speedFactor*spec.speedFactor*aircraft.throttle*engineOut;
         float rollingDrag = 1.3f + 0.0009f*groundSpeed*groundSpeed;
         float acceleration = (thrust - rollingDrag)*dt;
-        Vector3 velocityForward = SafeNormalize(aircraft.velocity, levelForward);
         float signedSpeed = Vector3DotProduct(aircraft.velocity, levelForward);
         signedSpeed = std::max(0.0f, signedSpeed + acceleration);
         aircraft.velocity = levelForward*signedSpeed;
@@ -316,6 +315,21 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
 
     aircraft.velocity = basis.forward*forwardComponent + basis.right*rightComponent + basis.up*upComponent;
     aircraft.position += aircraft.velocity*dt;
+
+    // The aerial battlefield is a 36 km square. Aircraft slide along its edge
+    // rather than falling off the terrain into empty space; the outward normal
+    // component is removed while lateral motion and turn control remain intact.
+    constexpr float worldHalfExtent = kWorldSize*0.5f - 220.0f;
+    if (aircraft.position.x < -worldHalfExtent || aircraft.position.x > worldHalfExtent)
+    {
+        aircraft.position.x = std::clamp(aircraft.position.x, -worldHalfExtent, worldHalfExtent);
+        aircraft.velocity.x = 0.0f;
+    }
+    if (aircraft.position.z < -worldHalfExtent || aircraft.position.z > worldHalfExtent)
+    {
+        aircraft.position.z = std::clamp(aircraft.position.z, -worldHalfExtent, worldHalfExtent);
+        aircraft.velocity.z = 0.0f;
+    }
     float propellerDrive = aircraft.throttle*engineFactor;
     float windmilling = std::clamp(speed/240.0f, 0.0f, 0.28f);
     aircraft.propellerAngle += (5.0f + std::max(propellerDrive, windmilling)*78.0f)*dt;
@@ -434,10 +448,36 @@ bool TestAircraftHit(const Aircraft& aircraft, Vector3 start, Vector3 end, int& 
 
 
 
-void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem& effects, float baseDamage)
+float ApplyEnergyShieldAbsorption(Aircraft& aircraft, float baseDamage, AircraftDamageSource source, Vector3 hitPosition, EffectSystem& effects)
+{
+    if (source == AircraftDamageSource::Generic || !HasEnergyShield(GetAircraftSpec(aircraft.specIndex)) || aircraft.shield <= 0.0f)
+        return baseDamage;
+
+    float shieldDamage = source == AircraftDamageSource::Missile ? 30.0f : 1.0f;
+    float absorbed = std::min(aircraft.shield, shieldDamage);
+    aircraft.shield = std::max(0.0f, aircraft.shield - absorbed);
+    aircraft.shieldRegenDelay = kEnergyShieldRegenDelay;
+    aircraft.shieldHitTimer = 0.45f;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        effects.SpawnParticle(hitPosition,
+                              {RandomFloat(-9.0f, 9.0f), RandomFloat(-4.0f, 9.0f), RandomFloat(-9.0f, 9.0f)},
+                              {60, 170, 255, 190}, 0.28f, 0.16f, -0.15f, 0.96f, 0.0f, true);
+    }
+
+    float overflowFraction = (shieldDamage - absorbed)/shieldDamage;
+    return baseDamage*overflowFraction;
+}
+
+
+
+void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem& effects, float baseDamage, AircraftDamageSource source)
 {
     const AircraftSpec& spec = GetAircraftSpec(aircraft.specIndex);
     DamagePart* damagePart = GetDamagePart(aircraft.damage, part);
+    baseDamage = ApplyEnergyShieldAbsorption(aircraft, baseDamage, source, hitPosition, effects);
+    if (baseDamage <= 0.0f) return;
     float amount = baseDamage*RandomFloat(0.8f, 1.2f)/spec.toughnessFactor;
     damagePart->integrity = std::max(0.0f, damagePart->integrity - amount);
 
@@ -460,15 +500,16 @@ void ApplyDamage(Aircraft& aircraft, int part, Vector3 hitPosition, EffectSystem
 
 
 // HE blast: damages everything near the impact point, falloff with distance.
-void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vector<Aircraft>& aircraft, int ownerFaction, EffectSystem& effects)
+void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vector<Aircraft>& aircraft, int ownerFaction, EffectSystem& effects, AircraftDamageSource source, const Aircraft* skipTarget)
 {
     for (Aircraft& target : aircraft)
     {
-        if (!target.active || target.faction == ownerFaction) continue;
+        if (!target.active || target.faction == ownerFaction || &target == skipTarget) continue;
         float dist = Vector3Distance(target.position, center);
         if (dist > radius) continue;
         float factor = 1.0f - dist/radius;
-        float damage = maxDamage*factor*0.55f/GetAircraftSpec(target.specIndex).toughnessFactor;
+        float weaponDamage = ApplyEnergyShieldAbsorption(target, maxDamage*factor*0.55f, source, center, effects);
+        float damage = weaponDamage/GetAircraftSpec(target.specIndex).toughnessFactor;
         int part = GetRandomValue(0, 4);
         DamagePart* dp = GetDamagePart(target.damage, part);
         dp->integrity = std::max(0.0f, dp->integrity - damage);
@@ -487,7 +528,15 @@ void ApplyRadialDamage(Vector3 center, float radius, float maxDamage, std::vecto
 void UpdateDamageAndFire(Aircraft& aircraft, float dt)
 {
     aircraft.hitFlashTimer = std::max(0.0f, aircraft.hitFlashTimer - dt);
+    aircraft.shieldHitTimer = std::max(0.0f, aircraft.shieldHitTimer - dt);
     if (!aircraft.active) return;
+
+    if (!aircraft.wreck && HasEnergyShield(GetAircraftSpec(aircraft.specIndex)))
+    {
+        aircraft.shieldRegenDelay = std::max(0.0f, aircraft.shieldRegenDelay - dt);
+        if (aircraft.shieldRegenDelay <= 0.0f)
+            aircraft.shield = std::min(kEnergyShieldMax, aircraft.shield + kEnergyShieldRegenRate*dt);
+    }
 
     if (aircraft.damage.fireIntensity > 0.0f)
     {
@@ -657,9 +706,9 @@ void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft
                 {
                     // HE shell: explosive blast damages the hit part and everything nearby.
                     effects.SpawnExplosion(hitPosition, {0.0f, 0.0f, 0.0f}, 0.9f);
-                    ApplyDamage(target, hitPart, hitPosition, effects, bullet.damage);
-                    ApplyRadialDamage(hitPosition, bullet.explosionRadius, bullet.damage, aircraft, bullet.faction, effects);
-                    if (gLanSession != nullptr) LanReportHit(*gLanSession, target, hitPart, bullet.damage, hitPosition);
+                    ApplyDamage(target, hitPart, hitPosition, effects, bullet.damage, AircraftDamageSource::Bullet);
+                    ApplyRadialDamage(hitPosition, bullet.explosionRadius, bullet.damage, aircraft, bullet.faction, effects, AircraftDamageSource::Bullet, &target);
+                    if (gLanSession != nullptr) LanReportHit(*gLanSession, target, hitPart, bullet.damage, hitPosition, AircraftDamageSource::Bullet);
                     if (bullet.ownerId == 0 && !target.player)
                     {
                         hitMarkerTimer = 0.22f;
@@ -673,8 +722,8 @@ void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft
                     break;
                 }
 
-                ApplyDamage(target, hitPart, hitPosition, effects, bullet.damage);
-                if (gLanSession != nullptr) LanReportHit(*gLanSession, target, hitPart, bullet.damage, hitPosition);
+                ApplyDamage(target, hitPart, hitPosition, effects, bullet.damage, AircraftDamageSource::Bullet);
+                if (gLanSession != nullptr) LanReportHit(*gLanSession, target, hitPart, bullet.damage, hitPosition, AircraftDamageSource::Bullet);
                 if (bullet.ownerId == 0 && !target.player)
                 {
                     hitMarkerTimer = 0.22f;
@@ -871,8 +920,8 @@ void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSys
 
     if (directTarget != nullptr)
     {
-        if (gLanSession != nullptr) LanReportHit(*gLanSession, *directTarget, hitPart, missile.damage, missile.position);
-        ApplyDamage(*directTarget, hitPart, missile.position, effects, missile.damage);
+        if (gLanSession != nullptr) LanReportHit(*gLanSession, *directTarget, hitPart, missile.damage, missile.position, AircraftDamageSource::Missile);
+        ApplyDamage(*directTarget, hitPart, missile.position, effects, missile.damage, AircraftDamageSource::Missile);
         if (missile.ownerId == 0 && !directTarget->player)
         {
             hitMarkerTimer = 0.28f;
@@ -883,7 +932,7 @@ void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSys
         }
         if (directTarget->player) playerHitTimer = 0.34f;
     }
-    ApplyRadialDamage(missile.position, 8.0f, missile.damage, aircraft, missile.faction, effects);
+    ApplyRadialDamage(missile.position, 8.0f, missile.damage, aircraft, missile.faction, effects, AircraftDamageSource::Missile, directTarget);
 }
 
 
@@ -1539,46 +1588,6 @@ Image LoadTerrainImage(const char* relativePath)
 
 
 
-// Periodic value noise on a wrapped lattice — tileable by construction, so the
-// mega-texture can repeat across the world without seams.
-static float TileableNoise(int x, int y, int period, unsigned seed)
-{
-    auto hash = [](int hx, int hy, unsigned hseed) {
-        unsigned h = static_cast<unsigned>(hx*374761393 + hy*668265263) ^ (hseed*2246822519u);
-        h = (h ^ (h >> 13))*1274126177u;
-        return ((h ^ (h >> 16)) & 0xFFFFFF)/static_cast<float>(0xFFFFFF);
-    };
-    int xi = ((x%period) + period)%period;
-    int yi = ((y%period) + period)%period;
-    return hash(xi, yi, seed);
-}
-
-static float TileableFbm(float u, float v, int lattice, int octaves, unsigned seed)
-{
-    // u,v in tile units 0..1 — samples a wrapped lattice so fbm(0,v)==fbm(1,v).
-    float sum = 0.0f, amp = 1.0f, total = 0.0f;
-    int cells = lattice;
-    for (int octave = 0; octave < octaves; ++octave)
-    {
-        float fx = u*cells, fy = v*cells;
-        int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
-        float tx = fx - x0, ty = fy - y0;
-        tx = tx*tx*(3.0f - 2.0f*tx);
-        ty = ty*ty*(3.0f - 2.0f*ty);
-        float n00 = TileableNoise(x0, y0, cells, seed);
-        float n10 = TileableNoise(x0 + 1, y0, cells, seed);
-        float n01 = TileableNoise(x0, y0 + 1, cells, seed);
-        float n11 = TileableNoise(x0 + 1, y0 + 1, cells, seed);
-        float n = (n00*(1.0f - tx) + n10*tx)*(1.0f - ty) + (n01*(1.0f - tx) + n11*tx)*ty;
-        sum += n*amp;
-        total += amp;
-        amp *= 0.5f;
-        cells *= 2;
-    }
-    return sum/total;
-}
-
-
 // ---------------------------------------------------------------------------
 // Ground-detail geometry. Texture alone cannot survive the grazing angles a
 // tanker actually sees — mip filtering washes even 4K photography into mush
@@ -1758,8 +1767,123 @@ TerrainVisuals CreateTerrainVisuals()
     }
     terrain.runwayModel = CreateTexturedPlane(31.0f, 1100.0f, 2.0f, 72.0f, terrain.runwayTexture);
     terrain.hedgeModel = LoadModelFromMesh(GenMeshCube(1.0f, 1.0f, 1.0f));
-    terrain.patches.reserve(18);
-    terrain.hedgerows.reserve(36);
+
+    // Original CC0 low-poly infrastructure generated by tools/generate_buildings.py.
+    const char* buildingFiles[BuildingModelCount] = {
+        "hangar.glb", "radar_tower.glb", "bunker.glb", "city_block.glb", "factory.glb"
+    };
+    for (int i = 0; i < BuildingModelCount; ++i)
+    {
+        std::string relative = std::string("assets/models/buildings/") + buildingFiles[i];
+        std::string path = AppRelativePath(relative.c_str());
+        if (FileExists(path.c_str())) terrain.buildingModels[i] = LoadModel(path.c_str());
+    }
+
+    // Deterministic settlement and target layout across the enlarged 36 km map.
+    // Positions are generated once at startup; gameplay collisions for the tank
+    // battlefield use matching explicit obstacle boxes in BuildTankVillage().
+    unsigned layoutRng = 20400327u;
+    auto nextRandom = [&]() {
+        layoutRng = layoutRng*1664525u + 1013904223u;
+        return static_cast<float>((layoutRng >> 8) & 0xFFFF)/65535.0f;
+    };
+    auto randomRange = [&](float lo, float hi) { return lo + (hi - lo)*nextRandom(); };
+    auto addBuilding = [&](int type, float x, float z, float yaw, float w, float h, float d, Color tint) {
+        terrain.buildings.push_back({{x, 0.0f, z}, yaw, {w, h, d}, type, tint});
+    };
+
+    // Central airfield: the same buildings tanks can collide with around the home strip.
+    addBuilding(BuildingHangar, 96.0f, 390.0f, 0.0f, 32.0f, 12.0f, 24.0f, {235, 240, 230, 255});
+    addBuilding(BuildingHangar, 94.0f, 470.0f, 0.0f, 29.0f, 11.0f, 22.0f, {225, 232, 224, 255});
+    addBuilding(BuildingHangar, 98.0f, 550.0f, 0.0f, 34.0f, 12.0f, 25.0f, {220, 228, 218, 255});
+    addBuilding(BuildingRadarTower, 128.0f, 432.0f, 15.0f, 12.0f, 26.0f, 12.0f, WHITE);
+    addBuilding(BuildingBunker, 58.0f, 350.0f, 0.0f, 16.0f, 6.0f, 13.0f, WHITE);
+    addBuilding(BuildingBunker, 64.0f, 590.0f, 0.0f, 15.0f, 5.5f, 12.0f, WHITE);
+
+    // Remote airfield target complexes.
+    struct AirfieldSite { float x, z, yaw; };
+    constexpr AirfieldSite airfields[] = {
+        {-6800.0f, -5200.0f, 28.0f}, {7200.0f, 6400.0f, -42.0f}, {300.0f, 11200.0f, 8.0f},
+    };
+    for (const AirfieldSite& site : airfields)
+    {
+        float radians = site.yaw*DEG2RAD;
+        float c = cosf(radians), sn = sinf(radians);
+        auto local = [&](float lx, float lz) {
+            return Vector3{site.x + c*lx + sn*lz, 0.0f, site.z - sn*lx + c*lz};
+        };
+        for (int hangar = 0; hangar < 3; ++hangar)
+        {
+            Vector3 pos = local(70.0f + hangar*38.0f, -70.0f + (hangar%2)*34.0f);
+            addBuilding(BuildingHangar, pos.x, pos.z, site.yaw + 90.0f, 32.0f, 12.0f, 24.0f, {225, 232, 220, 255});
+        }
+        Vector3 radarPos = local(132.0f, 20.0f);
+        addBuilding(BuildingRadarTower, radarPos.x, radarPos.z, site.yaw, 13.0f, 28.0f, 13.0f, WHITE);
+        for (int bunker = 0; bunker < 3; ++bunker)
+        {
+            Vector3 pos = local(-70.0f + bunker*72.0f, 96.0f + (bunker%2)*24.0f);
+            addBuilding(BuildingBunker, pos.x, pos.z, site.yaw + bunker*35.0f, 17.0f, 6.0f, 14.0f, WHITE);
+        }
+    }
+
+    // Towns: dense low-poly city blocks laid out in rough grids with varied heights.
+    struct TownSite { float x, z, yaw; int blocks; };
+    constexpr TownSite towns[] = {
+        {-4200.0f, -3600.0f, 12.0f, 15}, {4800.0f, -6800.0f, -18.0f, 14},
+        {-7600.0f, 5200.0f, 33.0f, 16}, {8100.0f, 3200.0f, -8.0f, 13},
+        {-1600.0f, 9400.0f, 21.0f, 14}, {2400.0f, -10800.0f, -30.0f, 15},
+        {-14500.0f, -8200.0f, 16.0f, 13}, {13600.0f, 11800.0f, -24.0f, 14},
+    };
+    for (const TownSite& town : towns)
+    {
+        float radians = town.yaw*DEG2RAD;
+        float c = cosf(radians), sn = sinf(radians);
+        for (int i = 0; i < town.blocks; ++i)
+        {
+            int gx = i%4;
+            int gz = i/4;
+            float lx = (gx - 1.5f)*58.0f + randomRange(-13.0f, 13.0f);
+            float lz = (gz - 1.5f)*62.0f + randomRange(-13.0f, 13.0f);
+            float x = town.x + c*lx + sn*lz;
+            float z = town.z - sn*lx + c*lz;
+            float w = randomRange(19.0f, 34.0f);
+            float d = randomRange(18.0f, 32.0f);
+            float h = randomRange(12.0f, 34.0f);
+            float yaw = town.yaw + (nextRandom() < 0.5f ? 0.0f : 90.0f) + randomRange(-5.0f, 5.0f);
+            unsigned char tone = static_cast<unsigned char>(randomRange(218.0f, 255.0f));
+            addBuilding(BuildingCityBlock, x, z, yaw, w, h, d, {tone, tone, static_cast<unsigned char>(tone*0.94f), 255});
+        }
+        addBuilding(BuildingBunker, town.x + 150.0f, town.z - 120.0f, town.yaw, 18.0f, 6.0f, 15.0f, WHITE);
+    }
+
+    // Industrial targets: factories, radar stations and defensive bunkers.
+    struct IndustrySite { float x, z, yaw; };
+    constexpr IndustrySite industry[] = {
+        {-9800.0f, -1600.0f, 18.0f}, {9700.0f, -1200.0f, -22.0f},
+        {-5200.0f, 10800.0f, 41.0f}, {10400.0f, 8600.0f, -14.0f},
+        {-15000.0f, 2400.0f, 28.0f}, {14500.0f, -9600.0f, -36.0f},
+    };
+    for (const IndustrySite& site : industry)
+    {
+        for (int factory = 0; factory < 4; ++factory)
+        {
+            float lx = (factory%2)*86.0f - 43.0f + randomRange(-10.0f, 10.0f);
+            float lz = (factory/2)*74.0f - 37.0f + randomRange(-10.0f, 10.0f);
+            float radians = site.yaw*DEG2RAD;
+            float c = cosf(radians), sn = sinf(radians);
+            float x = site.x + c*lx + sn*lz;
+            float z = site.z - sn*lx + c*lz;
+            addBuilding(BuildingFactory, x, z, site.yaw + randomRange(-7.0f, 7.0f),
+                        randomRange(42.0f, 62.0f), randomRange(16.0f, 24.0f), randomRange(34.0f, 52.0f),
+                        {235, 228, 214, 255});
+        }
+        addBuilding(BuildingRadarTower, site.x + 108.0f, site.z + 82.0f, site.yaw, 14.0f, 30.0f, 14.0f, WHITE);
+        addBuilding(BuildingBunker, site.x - 112.0f, site.z + 70.0f, site.yaw + 25.0f, 18.0f, 6.5f, 15.0f, WHITE);
+        addBuilding(BuildingBunker, site.x + 20.0f, site.z - 116.0f, site.yaw - 20.0f, 16.0f, 6.0f, 14.0f, WHITE);
+    }
+
+    terrain.patches.reserve(180);
+    terrain.hedgerows.reserve(340);
 
     Image grassImage = LoadTerrainImage(AppRelativePath("assets/textures/grass_ground_diff_1k.png").c_str());
     Image soilImage = LoadTerrainImage(AppRelativePath("assets/textures/farm_soil_diff_1k.png").c_str());
@@ -1771,13 +1895,13 @@ TerrainVisuals CreateTerrainVisuals()
     }
 
     int patchIndex = 0;
-    for (int gridX = -2; gridX <= 2; ++gridX)
+    for (int gridX = -8; gridX <= 8; ++gridX)
     {
-        for (int gridZ = -2; gridZ <= 2; ++gridZ)
+        for (int gridZ = -8; gridZ <= 8; ++gridZ)
         {
-            if (patchIndex >= 18 || GetRandomValue(0, 100) < 28) continue;
+            if (GetRandomValue(0, 100) < 42) continue;
 
-            constexpr float cellSize = 620.0f;
+            constexpr float cellSize = 2200.0f;
             float width = cellSize*RandomFloat(0.66f, 0.9f);
             float length = cellSize*RandomFloat(0.62f, 0.88f);
             int style = GetRandomValue(0, 2);
@@ -1793,9 +1917,9 @@ TerrainVisuals CreateTerrainVisuals()
             // whole patch instead of repeating the fade in a visible grid pattern.
             patch.model = CreateTexturedFieldModel(width, length, patch.texture, patchIndex*13 + 5);
             patch.position = {
-                gridX*cellSize + RandomFloat(-55.0f, 55.0f),
+                gridX*cellSize + RandomFloat(-135.0f, 135.0f),
                 -0.055f,
-                gridZ*cellSize + RandomFloat(-55.0f, 55.0f)
+                gridZ*cellSize + RandomFloat(-135.0f, 135.0f)
             };
             patch.rotation = RandomFloat(-8.0f, 8.0f);
             if (GetRandomValue(0, 100) < 22) patch.rotation += 90.0f;
@@ -2097,6 +2221,7 @@ void FillStatePacket(LanStatePacket& packet, const Aircraft& aircraft, uint8_t n
     packet.firingCannon = aircraft.controls.firing ? 1 : 0;
     packet.grounded = aircraft.grounded ? 1 : 0;
     packet.propellerAngle = aircraft.propellerAngle;
+    packet.shield = aircraft.shield;
 }
 
 
@@ -2121,6 +2246,7 @@ void ApplyStatePacket(Aircraft& aircraft, const LanStatePacket& packet)
     aircraft.controls.firing = packet.firing != 0;
     aircraft.grounded = packet.grounded != 0;
     aircraft.propellerAngle = packet.propellerAngle;
+    aircraft.shield = packet.shield;
 }
 
 

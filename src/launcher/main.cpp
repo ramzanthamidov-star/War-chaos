@@ -28,6 +28,7 @@
 #include <system_error>
 #include <thread>
 #include <atomic>
+#include <chrono>
 
 #if defined(_WIN32)
     #define WIN32_LEAN_AND_MEAN
@@ -406,8 +407,228 @@ static std::string JsonString(const std::string& json, const std::string& key)
     return json.substr(pos + 1, end - pos - 1);
 }
 
-int main()
+// Version embedded in this launcher binary. version.json carries the latest
+// available launcher version independently of the game client version.
+constexpr const char* kLauncherVersion = "0.3.0";
+
+static bool WriteTextFile(const std::string& path, const std::string& content)
 {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file) return false;
+    file << content;
+    return static_cast<bool>(file);
+}
+
+static unsigned long long CurrentProcessId()
+{
+#if defined(_WIN32)
+    return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+    return static_cast<unsigned long long>(getpid());
+#endif
+}
+
+// Numeric component comparison for simple versions such as 0.2.0. If the
+// numeric components are identical, use lexical order as a deterministic
+// tie-breaker for suffixes such as -hotfix.1.
+static int CompareVersions(const std::string& a, const std::string& b)
+{
+    auto numbers = [](const std::string& version)
+    {
+        std::vector<unsigned long long> parts;
+        unsigned long long value = 0;
+        bool inNumber = false;
+        for (char c : version)
+        {
+            if (c >= '0' && c <= '9')
+            {
+                value = value * 10 + static_cast<unsigned long long>(c - '0');
+                inNumber = true;
+            }
+            else if (inNumber)
+            {
+                parts.push_back(value);
+                value = 0;
+                inNumber = false;
+            }
+        }
+        if (inNumber) parts.push_back(value);
+        return parts;
+    };
+    std::vector<unsigned long long> av = numbers(a);
+    std::vector<unsigned long long> bv = numbers(b);
+    size_t count = std::max(av.size(), bv.size());
+    for (size_t i = 0; i < count; ++i)
+    {
+        unsigned long long x = i < av.size() ? av[i] : 0;
+        unsigned long long y = i < bv.size() ? bv[i] : 0;
+        if (x < y) return -1;
+        if (x > y) return 1;
+    }
+    if (a == b) return 0;
+    return a < b ? -1 : 1;
+}
+
+static bool IsNewerVersion(const std::string& remote, const std::string& current)
+{
+    return !remote.empty() && CompareVersions(remote, current) > 0;
+}
+
+#if defined(__APPLE__)
+// Start a detached shell helper which waits for this process to exit, merges
+// the newly extracted .app over the current bundle, relaunches it and removes
+// its temporary files. ditto merges rather than deletes first, so the already
+// installed game binary and assets survive a launcher-only update.
+static bool SpawnLauncherSelfUpdate(const std::string& binDir, const std::string& stageDir,
+                                    const std::string& zipPath, bool continueGameUpdate,
+                                    std::string& error)
+{
+    namespace fs = std::filesystem;
+    std::string bundlePath = MacAppBundlePath(binDir);
+    if (bundlePath.empty())
+    {
+        error = "launcher is not inside a macOS app bundle";
+        return false;
+    }
+    fs::path stagedApp = fs::path(stageDir) / "War Chaos Launcher.app";
+    fs::path stagedExe = stagedApp / "Contents" / "MacOS" / "WarChaosLauncher";
+    std::error_code ec;
+    if (!fs::exists(stagedExe, ec))
+    {
+        error = "launcher update payload is incomplete";
+        return false;
+    }
+
+    unsigned long long pid = CurrentProcessId();
+    fs::path scriptPath = fs::temp_directory_path() / ("warchaos-launcher-selfupdate-" + std::to_string(pid) + ".sh");
+    std::string script;
+    script += "#!/bin/sh\n";
+    script += "pid=" + std::to_string(pid) + "\n";
+    script += "src=" + ShellQuote(stagedApp.string()) + "\n";
+    script += "dest=" + ShellQuote(bundlePath) + "\n";
+    script += "zip=" + ShellQuote(zipPath) + "\n";
+    script += "stage=" + ShellQuote(stageDir) + "\n";
+    script += "script=" + ShellQuote(scriptPath.string()) + "\n";
+    script += "while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done\n";
+    script += "sleep 0.2\n";
+    script += "rc=1\n";
+    script += "if [ -d \"$src\" ] && [ -d \"$dest\" ]; then\n";
+    script += "  /usr/bin/ditto \"$src\" \"$dest\" 2>/dev/null\n";
+    script += "  rc=$?\n";
+    script += "fi\n";
+    script += "rm -f \"$zip\" 2>/dev/null\n";
+    script += "if [ \"$rc\" -eq 0 ]; then\n";
+    if (continueGameUpdate) script += "  /usr/bin/open \"$dest\" --args --update-game 2>/dev/null\n";
+    else script += "  /usr/bin/open \"$dest\" 2>/dev/null\n";
+    script += "else\n";
+    // The merge does not delete the old bundle first, so relaunching the old
+    // copy is better than leaving the user with no launcher if copying fails.
+    script += "  /usr/bin/open \"$dest\" 2>/dev/null\n";
+    script += "fi\n";
+    script += "case \"$stage\" in /var/folders/*|/tmp/*|/private/tmp/*) rm -rf \"$stage\" ;; esac\n";
+    script += "( sleep 1; rm -f \"$script\" ) >/dev/null 2>&1 &\n";
+
+    if (!WriteTextFile(scriptPath.string(), script))
+    {
+        error = "could not write the launcher update helper";
+        return false;
+    }
+    chmod(scriptPath.string().c_str(), 0755);
+    std::string cmd = "sh " + ShellQuote(scriptPath.string()) + " >/dev/null 2>&1 &";
+    if (std::system(cmd.c_str()) != 0)
+    {
+        error = "could not start the launcher update helper";
+        return false;
+    }
+    return true;
+}
+#elif defined(_WIN32)
+static std::string BatchPath(std::string path)
+{
+    std::replace(path.begin(), path.end(), '/', '\\');
+    return path;
+}
+
+// Start a detached batch helper which waits for this process to exit, copies
+// the extracted launcher files over the current installation, relaunches it
+// and cleans the staging directory. The copy is additive, so WarChaos.exe and
+// the game assets already present in the install directory are preserved.
+static bool SpawnLauncherSelfUpdate(const std::string& binDir, const std::string& stageDir,
+                                    const std::string& zipPath, bool continueGameUpdate,
+                                    std::string& error)
+{
+    namespace fs = std::filesystem;
+    fs::path stagedExe = fs::path(stageDir) / "WarChaosLauncher.exe";
+    std::error_code ec;
+    if (!fs::exists(stagedExe, ec))
+    {
+        error = "launcher update payload is incomplete";
+        return false;
+    }
+
+    unsigned long long pid = CurrentProcessId();
+    std::string targetDir = BatchPath(binDir);
+    std::string targetExe = BatchPath((fs::path(binDir) / "WarChaosLauncher.exe").string());
+    std::string sourceDir = BatchPath(stageDir);
+    std::string zip = BatchPath(zipPath);
+    fs::path scriptPath = fs::temp_directory_path() / ("warchaos-launcher-selfupdate-" + std::to_string(pid) + ".bat");
+    std::string script;
+    auto line = [&](const std::string& value) { script += value + "\r\n"; };
+
+    line("@echo off");
+    line("setlocal");
+    line("set \"PID=" + std::to_string(pid) + "\"");
+    line("set \"SRC=" + sourceDir + "\"");
+    line("set \"TARGETDIR=" + targetDir + "\"");
+    line("set \"TARGETEXE=" + targetExe + "\"");
+    line("set \"ZIP=" + zip + "\"");
+    line("powershell -NoProfile -NonInteractive -Command \"while (Get-Process -Id %PID% -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 200 }\" >NUL 2>NUL");
+    line("timeout /t 1 /nobreak >NUL 2>NUL");
+    line("if not exist \"%SRC%\\WarChaosLauncher.exe\" goto failed");
+    line("copy /Y \"%SRC%\\WarChaosLauncher.exe\" \"%TARGETEXE%\" >NUL 2>NUL");
+    line("if errorlevel 1 goto failed");
+    line("if exist \"%SRC%\\raylib.dll\" copy /Y \"%SRC%\\raylib.dll\" \"%TARGETDIR%\\raylib.dll\" >NUL 2>NUL");
+    line("if exist \"%SRC%\\libwinpthread-1.dll\" copy /Y \"%SRC%\\libwinpthread-1.dll\" \"%TARGETDIR%\\libwinpthread-1.dll\" >NUL 2>NUL");
+    line("if exist \"%SRC%\\audio\" xcopy \"%SRC%\\audio\" \"%TARGETDIR%\\audio\\\" /E /I /Y >NUL 2>NUL");
+    line(std::string("start \"\" \"%TARGETEXE%\"") + (continueGameUpdate ? " --update-game" : ""));
+    line("goto cleanup");
+    line(":failed");
+    line("if exist \"%TARGETEXE%\" start \"\" \"%TARGETEXE%\"");
+    line(":cleanup");
+    line("if exist \"%ZIP%\" del /f /q \"%ZIP%\" >NUL 2>NUL");
+    line("if exist \"%SRC%\" rmdir /s /q \"%SRC%\" >NUL 2>NUL");
+    line("(goto) 2>nul & del /f /q \"%~f0\"");
+
+    if (!WriteTextFile(scriptPath.string(), script))
+    {
+        error = "could not write the launcher update helper";
+        return false;
+    }
+    std::string cmd = "start \"\" /min cmd /c " + ShellQuote(BatchPath(scriptPath.string()));
+    if (std::system(cmd.c_str()) != 0)
+    {
+        error = "could not start the launcher update helper";
+        return false;
+    }
+    return true;
+}
+#else
+static bool SpawnLauncherSelfUpdate(const std::string&, const std::string&, const std::string&, bool, std::string& error)
+{
+    error = "launcher self-update is not supported on this platform";
+    return false;
+}
+#endif
+
+
+int main(int argc, char** argv)
+{
+    bool continueGameUpdate = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::string(argv[i]) == "--update-game") continueGameUpdate = true;
+    }
+
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(1024, 640, "War Chaos Launcher");
     SetTargetFPS(60);
@@ -416,9 +637,11 @@ int main()
     const std::string binDir = BinDir();
 #if defined(_WIN32)
     const std::string clientKey = "windows";
+    const std::string launcherUrlKey = "launcher_win_url";
     const std::string gameExe = binDir + "/WarChaos.exe";
 #else
     const std::string clientKey = "mac";
+    const std::string launcherUrlKey = "launcher_mac_url";
     const std::string gameExe = binDir + "/WarChaos";
 #endif
     const std::string musicPath = binDir + "/audio/war-theme.ogg";
@@ -459,7 +682,8 @@ int main()
                          static_cast<float>(GetRandomValue(0, 628)) / 100.0f});
 
     // ---------- auto-updater state ----------
-    enum class AppState { Checking, Downloading, Extracting, Installing, Ready, Failed };
+    enum class AppState { Checking, UpdateAvailable, Downloading, Extracting, Installing, SelfUpdating, Ready, Failed };
+    enum class DownloadKind { None, Game, Launcher };
     AppState state = AppState::Checking;
     std::string updateStatus = "checking for updates…";
     float downloadProgress = 0.0f;   // smoothed 0..1
@@ -468,7 +692,15 @@ int main()
 
     std::string versionJson;
     std::string clientUrl;
-    std::string versionStr = "0.2.0";
+    std::string launcherUrl;
+    std::string versionStr = "0.3.0";
+    std::string remoteLauncherVersion;
+    bool gameUpdateAvailable = false;
+    bool launcherUpdateAvailable = false;
+    DownloadKind downloadKind = DownloadKind::None;
+    std::string activeDownloadUrl;
+    std::string launcherStageDir;
+    long long downloadedBytes = 0;
     std::thread dlThread;
     std::atomic<bool> dlComplete{false};
     std::atomic<bool> dlSuccess{false};
@@ -488,6 +720,43 @@ int main()
     Vector2 dragStart = {0, 0};
     std::string installError;
     float installedExitTimer = -1.0f;
+    float selfUpdateExitTimer = -1.0f;
+
+    auto startDownload = [&](DownloadKind kind)
+    {
+        downloadKind = kind;
+        activeDownloadUrl = (kind == DownloadKind::Launcher) ? launcherUrl : clientUrl;
+        dlOut = binDir + ((kind == DownloadKind::Launcher) ? "/.wc-launcher-download.zip" : "/.wc-client-download.zip");
+        if (kind == DownloadKind::Launcher)
+        {
+            unsigned long long stamp = static_cast<unsigned long long>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+            launcherStageDir = (std::filesystem::temp_directory_path()
+                / ("warchaos-launcher-update-" + std::to_string(CurrentProcessId()) + "-" + std::to_string(stamp))).string();
+        }
+        state = AppState::Downloading;
+        updateStatus = (kind == DownloadKind::Launcher) ? "downloading launcher update…" : "downloading game client…";
+        dlStarted = false;
+        dlComplete = false;
+        dlSuccess = false;
+        extractStarted = false;
+        extractComplete = false;
+        extractSuccess = false;
+        dlTotal = -1;
+        downloadedBytes = 0;
+        downloadProgress = 0.0f;
+        targetProgress = 0.0f;
+    };
+
+    auto beginUpdate = [&]()
+    {
+        // A launcher update must win because the current process has to exit
+        // before its executable can be replaced. The helper relaunches with
+        // --update-game when a client update still needs to continue.
+        if (launcherUpdateAvailable) startDownload(DownloadKind::Launcher);
+        else if (gameUpdateAvailable) startDownload(DownloadKind::Game);
+    };
 
     auto beginCheck = [&]()
     {
@@ -511,39 +780,39 @@ int main()
         }
         versionStr = JsonString(versionJson, "version");
         if (versionStr.empty()) versionStr = "1.0.0";
+        remoteLauncherVersion = JsonString(versionJson, "launcher_version");
         clientUrl = JsonString(versionJson, clientKey);
-        // Decide whether we need the client: missing binary, or version changed.
-        bool needClient = !FileExists(gameExe);
-        if (!needClient)
+        launcherUrl = JsonString(versionJson, launcherUrlKey);
+
+        std::string installed;
         {
-            std::string versionFile = binDir + "/.launcher-version";
-            std::string installed;
-            {
-                std::ifstream vf(versionFile);
-                if (vf) std::getline(vf, installed);
-            }
-            if (installed != versionStr) needClient = true;
+            std::ifstream vf(binDir + "/.launcher-version");
+            if (vf) std::getline(vf, installed);
         }
-        if (needClient && !IsSafeHttpUrl(clientUrl))
+        gameUpdateAvailable = !FileExists(gameExe) || installed.empty() || IsNewerVersion(versionStr, installed);
+        launcherUpdateAvailable = IsNewerVersion(remoteLauncherVersion, kLauncherVersion);
+
+        if (gameUpdateAvailable && !IsSafeHttpUrl(clientUrl))
         {
             updateFailed = true;
             updateError = "update server returned an invalid client URL";
             state = AppState::Failed;
             return;
         }
-        if (needClient)
+        if (launcherUpdateAvailable && !IsSafeHttpUrl(launcherUrl))
         {
-            state = AppState::Downloading;
-            updateStatus = "downloading game client…";
-            dlStarted = false;
-            dlComplete = false;
-            dlSuccess = false;
-            extractStarted = false;
-            extractComplete = false;
-            extractSuccess = false;
-            dlTotal = -1;
-            downloadProgress = 0.0f;
-            targetProgress = 0.0f;
+            updateFailed = true;
+            updateError = "update server returned an invalid launcher URL";
+            state = AppState::Failed;
+            return;
+        }
+
+        if (launcherUpdateAvailable || gameUpdateAvailable)
+        {
+            state = AppState::UpdateAvailable;
+            if (launcherUpdateAvailable && gameUpdateAvailable) updateStatus = "launcher and game updates available";
+            else if (launcherUpdateAvailable) updateStatus = "New Launcher v" + remoteLauncherVersion + " available";
+            else updateStatus = "Update v" + versionStr + " ready";
         }
         else
         {
@@ -553,6 +822,8 @@ int main()
     };
 
     beginCheck();
+    if (continueGameUpdate && state == AppState::UpdateAvailable && gameUpdateAvailable && !launcherUpdateAvailable)
+        startDownload(DownloadKind::Game);
 
     float time = 0.0f;
     while (!WindowShouldClose())
@@ -569,12 +840,12 @@ int main()
         // Start the background download once total size is known.
         if (state == AppState::Downloading && !dlStarted)
         {
-            dlTotal = ContentLength(clientUrl);
+            dlTotal = ContentLength(activeDownloadUrl);
             dlStarted = true;
             dlComplete = false;
             dlSuccess = false;
             RemoveFile(dlOut);
-            std::string curlCmd = "curl -sL -o " + ShellQuote(dlOut) + " " + ShellQuote(clientUrl);
+            std::string curlCmd = "curl -sL -o " + ShellQuote(dlOut) + " " + ShellQuote(activeDownloadUrl);
             dlThread = std::thread([curlCmd, &dlComplete, &dlSuccess]()
             {
                 int rc = std::system(curlCmd.c_str());
@@ -593,6 +864,13 @@ int main()
                 uintmax_t bytes = std::filesystem::file_size(dlOut, ec);
                 if (!ec) have = static_cast<long long>(bytes);
             }
+            else if (FileExists(dlOut))
+            {
+                std::error_code ec;
+                uintmax_t bytes = std::filesystem::file_size(dlOut, ec);
+                if (!ec) have = static_cast<long long>(bytes);
+            }
+            downloadedBytes = have;
             if (dlTotal > 0)
             {
                 targetProgress = static_cast<float>(have) / static_cast<float>(dlTotal);
@@ -608,7 +886,8 @@ int main()
             downloadProgress = Lerp(downloadProgress, targetProgress, std::min(dt * speed, 1.0f));
             downloadProgress = std::clamp(downloadProgress, 0.0f, 1.0f);
             if (dlComplete.load() && dlSuccess.load() && downloadProgress > 0.995f) downloadProgress = 1.0f;
-            updateStatus = TextFormat("downloading game client... %.0f%%", downloadProgress * 100.0f);
+            const char* downloadLabel = downloadKind == DownloadKind::Launcher ? "launcher update" : "game client";
+            updateStatus = TextFormat("downloading %s... %.0f%%", downloadLabel, downloadProgress * 100.0f);
         }
 
         // Download thread finished: transition to extraction.
@@ -632,30 +911,70 @@ int main()
             }
         }
 
-        // Extracting: unzip runs here, then switch to the green PLAY button.
+        // Extracting: game payloads unpack beside the launcher; launcher
+        // payloads unpack to a private staging directory for the self-update helper.
         if (state == AppState::Extracting && !extractStarted)
         {
             extractStarted = true;
             extractComplete = false;
             extractSuccess = false;
-            extractThread = std::thread([dlOut, binDir, &extractComplete, &extractSuccess]()
+            bool canExtract = true;
+            if (downloadKind == DownloadKind::Launcher)
             {
-                extractSuccess = ExtractZip(dlOut, binDir);
+                std::error_code ec;
+                std::filesystem::create_directories(launcherStageDir, ec);
+                if (ec) canExtract = false;
+            }
+            if (!canExtract)
+            {
+                updateFailed = true;
+                updateError = "could not create launcher update staging folder";
+                state = AppState::Failed;
                 extractComplete = true;
-            });
+            }
+            else
+            {
+                extractThread = std::thread([dlOut, binDir, launcherStageDir, downloadKind, &extractComplete, &extractSuccess]()
+                {
+                    extractSuccess = downloadKind == DownloadKind::Launcher
+                        ? ExtractZip(dlOut, launcherStageDir)
+                        : ExtractZip(dlOut, binDir);
+                    extractComplete = true;
+                });
+            }
         }
         if (state == AppState::Extracting && extractComplete.load())
         {
             if (extractThread.joinable()) extractThread.join();
             if (extractSuccess.load())
             {
-                std::ofstream vf(binDir + "/.launcher-version");
-                if (vf) vf << versionStr << "\n";
-                RemoveFile(dlOut);
-                state = AppState::Installing;
-                updateStatus = "installing…";
+                if (downloadKind == DownloadKind::Launcher)
+                {
+                    std::string selfUpdateError;
+                    if (SpawnLauncherSelfUpdate(binDir, launcherStageDir, dlOut, gameUpdateAvailable, selfUpdateError))
+                    {
+                        state = AppState::SelfUpdating;
+                        updateStatus = "launcher update ready — restarting…";
+                        selfUpdateExitTimer = 0.9f;
+                    }
+                    else
+                    {
+                        updateFailed = true;
+                        updateError = selfUpdateError.empty() ? "could not start launcher self-update" : selfUpdateError;
+                        state = AppState::Failed;
+                    }
+                }
+                else
+                {
+                    std::ofstream vf(binDir + "/.launcher-version");
+                    if (vf) vf << versionStr << "\n";
+                    RemoveFile(dlOut);
+                    gameUpdateAvailable = false;
+                    state = AppState::Installing;
+                    updateStatus = "installing…";
+                }
             }
-            else
+            else if (!updateFailed)
             {
                 updateFailed = true;
                 updateError = "extraction failed";
@@ -819,6 +1138,19 @@ int main()
             if (installedExitTimer <= 0.0f) break;
         }
 
+        if (state == AppState::SelfUpdating && selfUpdateExitTimer >= 0.0f)
+        {
+            selfUpdateExitTimer -= dt;
+            if (selfUpdateExitTimer <= 0.0f) break;
+        }
+
+        if (state == AppState::UpdateAvailable)
+        {
+            Rectangle updateBtn = {w * 0.5f - 200.0f, h * 0.62f, 400.0f, 84.0f};
+            bool hover = CheckCollisionPointRec(mouse, updateBtn);
+            if ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_ENTER)) beginUpdate();
+        }
+
         if (state == AppState::Ready)
         {
             Rectangle playBtn = {w * 0.5f - 200.0f, h * 0.62f, 400.0f, 84.0f};
@@ -919,17 +1251,78 @@ int main()
         DrawText(TextFormat("v%s  %s", versionStr.c_str(), updateStatus.c_str()),
                  20, h - 30, 13, {110, 100, 88, 200});
 
-        // Update progress overlay (downloading + extracting).
-        if (state == AppState::Downloading || state == AppState::Extracting)
+        // Update choice, live download progress, extraction and restart states.
+        if (state == AppState::UpdateAvailable)
         {
-            int pbW = 400, pbH = 14;
+            int badgeY = static_cast<int>(h * 0.43f);
+            if (launcherUpdateAvailable)
+            {
+                std::string badge = "New Launcher v" + remoteLauncherVersion + " available";
+                DrawText(badge.c_str(), w / 2 - MeasureText(badge.c_str(), 22) / 2,
+                         badgeY, 22, {255, 170, 60, 255});
+                badgeY += 32;
+            }
+            if (gameUpdateAvailable)
+            {
+                std::string badge = "Update v" + versionStr + " ready";
+                DrawText(badge.c_str(), w / 2 - MeasureText(badge.c_str(), launcherUpdateAvailable ? 17 : 22) / 2,
+                         badgeY, launcherUpdateAvailable ? 17 : 22,
+                         launcherUpdateAvailable ? Color{210, 190, 150, 235} : Color{255, 170, 60, 255});
+            }
+
+            Rectangle updateBtn = {w * 0.5f - 200.0f, h * 0.62f, 400.0f, 84.0f};
+            bool hover = CheckCollisionPointRec(mouse, updateBtn);
+            Color plate = hover ? Color{92, 55, 22, 255} : Color{52, 36, 24, 255};
+            Color edge = hover ? Color{255, 177, 70, 255} : Color{217, 119, 6, 255};
+            DrawRectangleRec(updateBtn, plate);
+            DrawRectangleLinesEx(updateBtn, 2.5f, edge);
+            if (hover)
+            {
+                float shimmer = 0.5f + sinf(time * 6.0f) * 0.5f;
+                DrawRectangleLinesEx({updateBtn.x - 3, updateBtn.y - 3, updateBtn.width + 6, updateBtn.height + 6}, 1.5f,
+                                     {255, 170, 60, static_cast<unsigned char>(70 + shimmer * 70)});
+            }
+            const char* updateText = "UPDATE";
+            int uts = 36;
+            DrawText(updateText, static_cast<int>(updateBtn.x + updateBtn.width / 2 - MeasureText(updateText, uts) / 2),
+                     static_cast<int>(updateBtn.y + updateBtn.height / 2 - uts / 2), uts, {255, 220, 165, 255});
+            DrawText("download and install the available update", w / 2 - MeasureText("download and install the available update", 13) / 2,
+                     static_cast<int>(h * 0.76f), 13, {150, 160, 162, 210});
+        }
+        else if (state == AppState::Downloading || state == AppState::Extracting)
+        {
+            int pbW = 460, pbH = 30;
             Rectangle pb = {w * 0.5f - pbW * 0.5f, h * 0.5f - 20, static_cast<float>(pbW), static_cast<float>(pbH)};
             DrawRectangleRec(pb, {30, 30, 32, 255});
             DrawRectangleLinesEx(pb, 2.0f, {217, 119, 6, 255});
             float fill = (state == AppState::Extracting) ? 1.0f : downloadProgress;
             DrawRectangle(pb.x + 2, pb.y + 2, (pb.width - 4) * fill, pbH - 4, {217, 119, 6, 230});
+
+            double haveMb = static_cast<double>(downloadedBytes) / 1048576.0;
+            std::string mbText;
+            if (dlTotal > 0)
+            {
+                double totalMb = static_cast<double>(dlTotal) / 1048576.0;
+                mbText = TextFormat("%.1f / %.1f MB", haveMb, totalMb);
+            }
+            else
+            {
+                mbText = TextFormat("%.1f / -- MB", haveMb);
+            }
+            int mbFont = 15;
+            int mbX = static_cast<int>(pb.x + pb.width / 2 - MeasureText(mbText.c_str(), mbFont) / 2);
+            int mbY = static_cast<int>(pb.y + pb.height / 2 - mbFont / 2);
+            DrawText(mbText.c_str(), mbX + 1, mbY + 1, mbFont, {0, 0, 0, 190});
+            DrawText(mbText.c_str(), mbX, mbY, mbFont, RAYWHITE);
             DrawText(updateStatus.c_str(), w / 2 - MeasureText(updateStatus.c_str(), 14) / 2,
-                     pb.y + pbH + 8, 14, {217, 119, 6, 255});
+                     pb.y + pbH + 10, 14, {217, 119, 6, 255});
+        }
+        else if (state == AppState::SelfUpdating)
+        {
+            DrawText("Launcher update ready", w / 2 - MeasureText("Launcher update ready", 24) / 2,
+                     static_cast<int>(h * 0.45f), 24, {255, 170, 60, 255});
+            DrawText("restarting into the updated launcher…", w / 2 - MeasureText("restarting into the updated launcher…", 16) / 2,
+                     static_cast<int>(h * 0.52f), 16, {220, 210, 190, 240});
         }
         else if (state == AppState::Failed)
         {
@@ -1091,7 +1484,9 @@ int main()
                      h * 0.78f + 48, 12, {110, 100, 88, 200});
         }
 
-        const char* foot = "War Chaos Launcher  —  click PLAY  or press ENTER";
+        const char* foot = "War Chaos Launcher";
+        if (state == AppState::Ready) foot = "War Chaos Launcher  —  click PLAY  or press ENTER";
+        else if (state == AppState::UpdateAvailable) foot = "War Chaos Launcher  —  click UPDATE  or press ENTER";
         DrawText(foot, w / 2 - MeasureText(foot, 15) / 2, h - 56, 15, {110, 100, 88, 200});
         EndDrawing();
     }

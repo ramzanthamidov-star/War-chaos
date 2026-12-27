@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
-project(WarChaos LANGUAGES CXX VERSION 0.2.0)
+project(WarChaos LANGUAGES CXX VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -s")
-set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG -s")
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
+set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
 
 if(APPLE AND EXISTS "/opt/homebrew/opt/raylib")
     list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/raylib")
@@ -62,7 +62,7 @@ add_custom_command(TARGET WarChaos POST_BUILD
             $<TARGET_FILE_DIR:WarChaos>/assets)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(WarChaos PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(WarChaos PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 endif()
 
 # ── War Chaos Launcher — the double-clickable front door ─────────────────
@@ -82,7 +82,7 @@ if(APPLE)
     <key>CFBundleName</key><string>War Chaos Launcher</string>
     <key>CFBundleDisplayName</key><string>War Chaos Launcher</string>
     <key>CFBundleIdentifier</key><string>com.warchaos.launcher</string>
-    <key>CFBundleVersion</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>0.3.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
