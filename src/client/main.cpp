@@ -307,6 +307,7 @@ int main(int argc, char** argv)
     int locSpec = GetShaderLocation(worldShader, "specStrength");
     int locGroundAdjust = GetShaderLocation(worldShader, "groundAdjust");
     g_locGroundAdjust = locGroundAdjust;
+    g_locRimBoost = GetShaderLocation(worldShader, "rimBoost");
     Vector3 sunDirection = SafeNormalize({0.45f, 0.75f, 0.35f}, {0.0f, 1.0f, 0.0f});
     Vector3 sunCol = {0.55f, 0.52f, 0.46f};
     Vector3 skyAmb = {0.54f, 0.58f, 0.64f};
@@ -329,6 +330,8 @@ int main(int argc, char** argv)
     {
         float one = 1.0f;
         SetShaderValue(worldShader, locGroundAdjust, &one, SHADER_UNIFORM_FLOAT);
+        float rimLow = 0.30f;
+        SetShaderValue(worldShader, g_locRimBoost, &rimLow, SHADER_UNIFORM_FLOAT);
         float zero = 0.0f;
         SetShaderValue(worldShader, g_locDetailAmount, &zero, SHADER_UNIFORM_FLOAT);
         SetShaderValue(worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
@@ -2763,11 +2766,17 @@ int main(int argc, char** argv)
             DrawTerrain(trees, terrain, false);
             DrawClouds(clouds, camera, particleTexture);
             DrawTankObstacles(tankObstacles, terrain);
-            for (const Tank& tank : tanks)
             {
-                if (!tank.active) continue;
-                if (tankFirstPerson && tank.player) continue;
-                DrawTankVehicle(tank);
+                float rimHigh = 1.0f;
+                float rimLow = 0.30f;
+                if (g_locRimBoost >= 0) SetShaderValue(worldShader, g_locRimBoost, &rimHigh, SHADER_UNIFORM_FLOAT);
+                for (const Tank& tank : tanks)
+                {
+                    if (!tank.active) continue;
+                    if (tankFirstPerson && tank.player) continue;
+                    DrawTankVehicle(tank);
+                }
+                if (g_locRimBoost >= 0) SetShaderValue(worldShader, g_locRimBoost, &rimLow, SHADER_UNIFORM_FLOAT);
             }
             DrawTankShells(tankShells);
             // The kill shot leaves a lingering tracer — you watch the exact line
@@ -3984,10 +3993,32 @@ int main(int argc, char** argv)
         }
         for (const Airfield& field : airfields) DrawAirfieldDamage(field, (float)GetTime());
 
+        {
+            float rimHigh = 1.0f;
+            float rimLow = 0.30f;
+            if (g_locRimBoost >= 0) SetShaderValue(worldShader, g_locRimBoost, &rimHigh, SHADER_UNIFORM_FLOAT);
+            for (const Aircraft& craft : aircraft)
+            {
+                if (cockpitView && craft.player) continue;
+                DrawAircraft(craft);
+            }
+            if (g_locRimBoost >= 0) SetShaderValue(worldShader, g_locRimBoost, &rimLow, SHADER_UNIFORM_FLOAT);
+        }
+        // Contact shadows: soft silhouettes projected straight down onto the
+        // terrain. Altitude judgement is life at treetop level, so the shadow
+        // stays crisp near the ground and dissolves as the aircraft climbs —
+        // by 140 m it is gone entirely. Wrecks on the deck keep full shadow.
         for (const Aircraft& craft : aircraft)
         {
-            if (cockpitView && craft.player) continue;
-            DrawAircraft(craft);
+            if (!craft.active && !craft.wreck) continue;
+            float altitude = craft.position.y;
+            float shadowAlpha = craft.wreck ? 0.85f : std::clamp(1.0f - altitude/140.0f, 0.0f, 1.0f)*0.8f;
+            if (shadowAlpha > 0.02f)
+            {
+                Basis shadowBasis = GetBasis(craft);
+                float yaw = atan2f(shadowBasis.forward.x, shadowBasis.forward.z);
+                DrawBlobShadow({craft.position.x, 0.0f, craft.position.z}, 11.5f, 9.5f, yaw, shadowAlpha);
+            }
         }
 
         DrawBullets(bullets);

@@ -147,6 +147,7 @@ struct LanTankHitPacket;
 void LanQueueTankHit(uint8_t victim, uint8_t shooter, float damage, Vector3 pos);
 extern int g_locDetailAmount;
 extern int g_locGroundAdjust;
+extern int g_locRimBoost;
 extern int g_locTreadActive;
 extern int g_locUvOffL;
 extern int g_locUvOffR;

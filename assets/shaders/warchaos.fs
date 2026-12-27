@@ -22,6 +22,7 @@ uniform float uvOffL;         // tread UV scroll, left track — odometer driven
 uniform float uvOffR;         // tread UV scroll, right track
 uniform float treadActive;    // 1 while drawing a tank — gates the tread branch
 uniform float groundAdjust;   // 1 on open terrain — asphalt and concrete skip the pasture toning
+uniform float rimBoost;       // per-draw control: vehicles flash bright rims, terrain keeps a whisper
 
 out vec4 finalColor;
 
@@ -185,12 +186,31 @@ void main()
     // Hemisphere ambient: sky light from above, ground bounce from below.
     vec3 ambient = mix(groundAmbient, skyAmbient, N.y*0.5 + 0.5);
 
-    // Blinn specular — sun glints on metal plates.
+    // Blinn specular — sun glints on metal plates. Tighter lobe than before:
+    // a crisp highlight sells hard steel and ceramic armour far better than a
+    // broad sheen.
     vec3 V = normalize(viewPos - fragWorldPos);
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 28.0)*specStrength*ndl;
+    float spec = pow(max(dot(N, H), 0.0), 64.0)*specStrength*ndl*1.6;
 
     vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*1.12) + sunColor*spec;
+
+    // Fresnel environment rim: at grazing angles every surface picks up the
+    // sky around it. The reflection colour follows a cheap sky gradient —
+    // horizon haze low, deep blue high — so polished metal mirrors the world,
+    // edges of wings and hulls bloom with atmospheric light, and even open
+    // ground gains a faint aerial-perspective sheen. Strength scales with the
+    // same uniform as specular, so flat matte surfaces barely react.
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+    vec3 R = reflect(-V, N);
+    vec3 envLow = fogColor*1.06;
+    vec3 envHigh = vec3(0.17, 0.38, 0.70);
+    vec3 envCol = mix(envLow, envHigh, clamp(R.y*1.4, 0.0, 1.0));
+    lit += envCol*fres*specStrength*2.6*rimBoost;
+    // Sun-side rim boost: edges facing away from the viewer but toward the
+    // sun catch a warm halo — cheap back-scatter that makes silhouettes pop.
+    float sunBehind = clamp(dot(N, L)*0.5 + 0.5, 0.0, 1.0);
+    lit += sunColor*fres*fres*sunBehind*specStrength*1.1*rimBoost;
 
     // Gentle saturation lift — directional light plus flat ambient washes
     // colours toward pastel; pulling away from luminance restores the rich
