@@ -73,13 +73,61 @@ extern std::string gCloudCallsign;   // player's callsign (display name)
 extern std::string gCloudUserId;     // Supabase auth user id (uuid)
 extern std::string gCloudAccessToken; // JWT access token for authenticated requests
 extern std::string gCloudStatus;     // status message shown on the login screen
+extern std::string gCloudRole;       // profile role ("owner", etc.)
 extern std::atomic<bool> gCloudBusy; // true while a cloud request is in flight
 extern bool gCloudLoadDone;          // true once cloud save has been loaded
 extern bool gCloudIsDeveloper;       // true when the loaded profiles row has is_dev=true
 
+// Interactive tutorial: a two-phase guided training mission (Tank Basics,
+// then Flight & Strike Basics) driven entirely inside the normal combat
+// loops. Completion pays a one-time thunder_metal bonus, persisted so the
+// bonus can never be claimed twice.
+struct TutorialState
+{
+    bool active = false;
+    int phase = 0;          // 0 = Tank Basics, 1 = Flight & Strike Basics
+    int step = 0;
+    Vector3 anchor{};       // position the current step measures from
+    float progress = 0.0f;  // step-specific accumulator (distance, radians...)
+    float lastYaw = 0.0f;
+    float lastTurretYaw = 0.0f;
+    float stepStartHp = 0.0f;   // airfield hp when an ordnance step began
+    bool completionBanner = false;  // waiting for the pilot to acknowledge
+    int droneSpawned = 0;     // flight phase: the patrol drone is in the air
+};
+extern TutorialState g_tutorial;
+extern bool g_tutorialDone;        // one-time completion bonus already claimed
+extern bool g_cloudHasTutorial;    // true when the profiles row exposes tutorial_done
+constexpr int kTutorialBonus = 250;
+
+// Ordnance inventory (purchased with thunder_metal, persisted in the optional
+// profiles.ordnance text column as 6 digits: 3-digit bomb stock + 3-digit
+// rocket stock). Counts are account-wide; each sortie draws from the stock.
+extern int g_ordnanceBombs;        // bombs in the account stockpile
+extern int g_ordnanceRockets;      // rockets in the account stockpile
+extern bool g_cloudHasOrdnance;    // true when the profiles row exposes the ordnance column
+
+// The game owner's fixed Supabase auth user id. This account always has every
+// vehicle unlocked regardless of the stored bitmask.
+inline const char* OwnerUserId()
+{
+    return "0114cc46-405a-48f4-a034-32e6926f6629";
+}
+
+// True when the logged-in account is the owner: server-side is_dev flag,
+// profile role "owner", or the owner's fixed user id.
+inline bool IsOwnerAccount()
+{
+    return gCloudLoggedIn &&
+           (gCloudIsDeveloper || gCloudRole == "owner" || gCloudUserId == OwnerUserId());
+}
+
+// Dev / owner mode: the account owner (is_dev=true, role="owner", or the
+// owner's user id) can test any vehicle immediately. This affects only what
+// the UI treats as unlocked; the saved bitmasks are never rewritten.
 inline bool DeveloperUnlockAll()
 {
-    return gCloudLoggedIn && gCloudIsDeveloper;
+    return IsOwnerAccount();
 }
 
 // Convert a callsign to a Supabase Auth email: lowercase + @warchaos.com
@@ -114,6 +162,7 @@ enum class WingPlanform;
 struct Aircraft;
 struct AircraftPaint;
 struct AircraftSpec;
+struct Airfield;
 struct AirframeFeatures;
 struct ArmamentSpec;
 struct Basis;
@@ -139,6 +188,7 @@ struct LanStartPacket;
 struct LanStatePacket;
 struct Missile;
 struct MusicNote;
+struct Ordnance;
 struct Particle;
 struct Tank;
 struct TankArmorProfile;
@@ -177,6 +227,12 @@ extern int g_enemyTierOffset ;   // 0 equal, -1 weaker, -2 much weaker
 // 1 shells, 2 crew, 3 camo. Persisted in the save file.
 extern unsigned char g_tankUpgrades[64][4];
 int GetTankUpgradeCost(int specIndex, int line);
+
+// Fighter upgrade investment: [specIndex][line] where line is
+// 0 engine/compressor, 1 airframe/wing, 2 weapons/cooling, 3 countermeasures/avionics.
+// Persisted in the save file (fighter_upgrades column).
+extern unsigned char g_fighterUpgrades[64][4];
+int GetFighterUpgradeCost(int specIndex, int line);
 
 // ---- Function prototypes ----
 
@@ -265,6 +321,10 @@ void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSys
 void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects);
 void UpdateFlares(std::vector<Flare>& flares, EffectSystem& effects, float dt);
 void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircraft, std::vector<Flare>& flares, EffectSystem& effects, float dt, Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount);
+float DamageAirfieldsAt(Vector3 point, float blastRadius, float maxDamage);
+void DropBomb(Aircraft& aircraft, std::vector<Ordnance>& ordnance);
+void FireRocket(Aircraft& aircraft, std::vector<Ordnance>& ordnance);
+void UpdateOrdnance(std::vector<Ordnance>& ordnance, std::vector<Aircraft>& aircraft, EffectSystem& effects, float dt, Sound explosionSound, float& hitMarkerTimer, int& playerHitCount);
 void HandleAircraftCollisions(std::vector<Aircraft>& aircraft, EffectSystem& effects, Sound explosionSound, float dt);
 const Aircraft* PickAITarget(Aircraft& bot, std::vector<Aircraft>& aircraft, float dt);
 void UpdateEnemyAI(Aircraft& enemy, const Aircraft* target, float dt);
@@ -315,6 +375,9 @@ void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& playe
 void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, int screenWidth, int screenHeight);
 void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, const std::vector<Aircraft>& aircraft);
 void DrawHelpText(int screenHeight, bool cockpitView);
+int DrawOwnerBadge(int x, int y, int fontSize);
+void DrawOrdnance(const std::vector<Ordnance>& ordnance);
+void DrawAirfieldMarkers(Camera3D camera, const std::vector<Airfield>& airfields, int playerFaction, int screenWidth, int screenHeight);
 void DrawTankObstacles(const std::vector<TankObstacle>& obstacles, const TerrainVisuals& terrain);
 void DrawMovingTracks(const Tank& tank, float width, float length);
 void DrawVignette(int screenWidth, int screenHeight, float strength);
@@ -351,6 +414,8 @@ bool LanOpenSocket(LanSession& lan, bool host);
 void LanClose(LanSession& lan);
 void LanSendPacket(LanSession& lan, const void* packet, size_t size, const sockaddr_in& target);
 void LanBroadcastToClients(LanSession& lan, const void* packet, size_t size);
+void LanFillJoinIdentity(LanJoinPacket& join);
+bool LanPeerIsOwner(const LanPeer& peer);
 sockaddr_in LanMakeAddress(const std::string& ip, int port);
 void LanReportHit(LanSession& lan, const Aircraft& victim, int part, float damage, Vector3 hitPosition, AircraftDamageSource source = AircraftDamageSource::Generic);
 Rectangle GetLanHostButtonRect(int screenWidth, int screenHeight);
@@ -373,6 +438,8 @@ Rectangle GetClassTabRect(int tab, int screenWidth);
 void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask, float scroll);
 void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Nation playerNation, int thunderMetal);
 Rectangle GetUpgradeButtonRect(int screenWidth, int screenHeight, int line);
+Rectangle GetFighterUpgradeButtonRect(int screenWidth, int screenHeight, int line);
+Rectangle GetOrdnanceButtonRect(int screenWidth, int screenHeight, int line);
 void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign, bool armourMode);
 int GetTechNodeLane(int row);
 Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll);
@@ -666,6 +733,57 @@ struct ControlInput
     bool missileLaunchLong = false;
 };
 
+// Unpowered or rocket-boosted ground ordnance. Bombs are pure ballistic
+// drops; rockets fly shallow, fast, motor-assisted lines. Both end in a
+// blast that is the only meaningful threat to airfield structures.
+struct Ordnance
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    Vector3 previous = {0.0f, 0.0f, 0.0f};
+    Vector3 velocity = {0.0f, 0.0f, 0.0f};
+    float damage = 200.0f;        // peak blast damage at the centre
+    float blastRadius = 34.0f;    // metres of meaningful destruction
+    float airfieldDamage = 170.0f;// structural damage dealt to an airfield in radius
+    float life = 30.0f;
+    int ownerId = -1;
+    int faction = 0;
+    bool rocket = false;          // rockets keep motor thrust; bombs only fall
+    bool active = true;
+};
+
+// A team airfield with real structural hit points. Guns chip it; bombs and
+// rockets demolish it. Losing the field loses the battle.
+struct Airfield
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    float radius = 150.0f;        // horizontal extent that counts as a hit
+    float hp = 1200.0f;
+    float maxHp = 1200.0f;
+    int faction = 0;
+    bool destroyed = false;
+};
+
+// Live airfields for the running sortie, indexed [0]=friendly [1]=hostile.
+// The sim touches them through this pointer, the same pattern as gLanSession,
+// so UpdateBullets/UpdateOrdnance stay free of menu-state includes.
+extern std::vector<Airfield>* gAirfields;
+
+// Ordnance economy: bombs and rockets are bought in packs with Thunder Metal
+// and drawn down as sorties are flown.
+constexpr int kBombPackSize = 4;      // bombs per purchase
+constexpr int kBombPackCost = 320;    // Thunder Metal per pack
+constexpr int kRocketPackSize = 6;
+constexpr int kRocketPackCost = 300;
+constexpr int kMaxBombsCarried = 4;   // per-sortie aircraft loadout
+constexpr int kMaxRocketsCarried = 6;
+
+// Era-scaled progression: a 2040 machine earns twice the rewards of a 1940
+// machine, linear in between. Applies to Thunder Metal and score alike.
+inline float GetEraRewardScale(int year)
+{
+    return 1.0f + static_cast<float>(std::clamp(year, 1940, 2040) - 1940)/100.0f;
+}
+
 
 struct Aircraft
 {
@@ -709,6 +827,8 @@ struct Aircraft
     float missileCooldown = 0.0f;
     int missilesShort = 0;
     int missilesLong = 0;
+    int bombsCarried = 0;      // ordnance loaded for this sortie, drawn from the stockpile
+    int rocketsCarried = 0;
     float collisionCooldown = 0.0f;
     float smokeAccumulator = 0.0f;
     float vaporAccumulator = 0.0f;
@@ -1230,6 +1350,8 @@ struct LanJoinPacket
     uint8_t type = static_cast<uint8_t>(LanPacketType::Join);
     uint8_t netId = 0;
     int specIndex = 0;
+    uint8_t isDev = 0;         // sender's dev/owner flag
+    char role[32] = {};        // sender's role ("owner", etc.)
 };
 
 
@@ -1705,6 +1827,8 @@ struct LanPeer
     int specIndex = 0;
     double lastHeard = 0.0;
     bool connected = false;
+    bool isDev = false;        // synced from profile is_dev / role
+    std::string role;          // synced from profile role
 };
 
 

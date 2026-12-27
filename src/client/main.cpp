@@ -14,6 +14,9 @@ int main(int argc, char** argv)
     bool maneuverTestMode = false;
     bool gunneryTestMode = false;
     bool shieldTestMode = false;
+    bool ordnanceTestMode = false;
+    bool tutorialTestMode = false;
+    bool tutorialFlightOnlyTestMode = false;
     bool rollTestMode = false;
     bool stallTestMode = false;
     bool menuTestMode = false;
@@ -93,6 +96,24 @@ int main(int argc, char** argv)
             gunneryTestMode = true;
             chaseViewTestMode = true;
             shieldTestMode = true;
+        }
+        if (argument == "--ordnance-test")
+        {
+            screenshotMode = true;
+            combatTestMode = true;
+            ordnanceTestMode = true;
+        }
+        if (argument == "--tutorial-test")
+        {
+            screenshotMode = true;
+            tutorialTestMode = true;
+            tankTestMode = true;
+        }
+        if (argument == "--tutorial-flight-test")
+        {
+            screenshotMode = true;
+            tutorialTestMode = true;
+            tutorialFlightOnlyTestMode = true;
         }
         if (argument == "--roll-test")
         {
@@ -222,6 +243,7 @@ int main(int argc, char** argv)
     std::vector<TankShell> tankShells;
     float tankWaveTimer = 0.0f;
     float ricochetTimer = 0.0f;
+    if (tutorialTestMode) screen = GameScreen::NationSelect;
     if (tankTestMode)
     {
         // Straight into a mid-tier battle: the T-34/85 is the canonical middleweight.
@@ -331,6 +353,13 @@ int main(int argc, char** argv)
     std::vector<Bullet> bullets;
     std::vector<Missile> missiles;
     std::vector<Flare> flares;
+    std::vector<Ordnance> ordnance;
+    // Team airfields: [0] is the home strip the player services at, [1] the
+    // hostile complex whose destruction wins the battle.
+    std::vector<Airfield> airfields(2);
+    gAirfields = &airfields;
+    bool airfieldVictory = false;
+    float airfieldVictoryTimer = 0.0f;
     EffectSystem effects;
     if (shieldTestMode && HasEnergyShield(GetAircraftSpec(selectedSpecIndex)))
     {
@@ -364,6 +393,81 @@ int main(int argc, char** argv)
         printf("shield-probe mixed-overflow: shield=%.1f hull=%.1f\n", probe.shield, probe.damage.fuselage.integrity);
         probeEffects.particles.clear();
     }
+    if (ordnanceTestMode)
+    {
+        // Deterministic ordnance probe: validates inventory accounting,
+        // ballistic fall, ground detonation, blast credit and structural
+        // airfield damage without relying on live-fire scatter.
+        Sound silentSound = {};
+        float probeHitMarker = 0.0f;
+        int probeHitCount = 0;
+        EffectSystem probeEffects;
+        std::vector<Ordnance> probeOrdnance;
+
+        std::vector<Airfield> probeFields(1);
+        probeFields[0] = Airfield{{0.0f, 0.0f, 0.0f}, 120.0f, 1000.0f, 1000.0f, 1, false};
+        gAirfields = &probeFields;
+
+        // Inventory: releasing one bomb draws exactly one from both the wing
+        // and the account stockpile.
+        Aircraft carrier;
+        ResetAircraft(carrier, {0.0f, 400.0f, -800.0f}, 0.0f, true, 0, 0, 0);
+        g_ordnanceBombs = 4;
+        g_ordnanceRockets = 6;
+        carrier.bombsCarried = 4;
+        carrier.rocketsCarried = 6;
+        carrier.velocity = {0.0f, 0.0f, 120.0f};
+        DropBomb(carrier, probeOrdnance);
+        FireRocket(carrier, probeOrdnance);
+        printf("ordnance-probe inventory: wingBombs=%d stockBombs=%d wingRockets=%d stockRockets=%d spawned=%d\n",
+               carrier.bombsCarried, g_ordnanceBombs, carrier.rocketsCarried, g_ordnanceRockets,
+               static_cast<int>(probeOrdnance.size()));
+
+        // A parked target at the impact point validates blast credit and the
+        // critical-damage bookkeeping in one blast.
+        std::vector<Aircraft> probeTargets(1);
+        ResetAircraft(probeTargets[0], {0.0f, 0.0f, 100.0f}, 0.0f, false, 7, 1, 0);
+        probeTargets[0].velocity = {0.0f, 0.0f, 0.0f};
+
+        // Steer the bomb onto the target/airfield centre deterministically:
+        // overwrite the release velocity with a straight-down dive.
+        for (Ordnance& round : probeOrdnance)
+        {
+            round.position = {0.0f, 300.0f, 100.0f};
+            round.previous = round.position;
+            round.velocity = round.rocket ? Vector3{0.0f, -260.0f, 0.0f} : Vector3{0.0f, -140.0f, 0.0f};
+        }
+
+        float bombStructuralBefore = probeFields[0].hp;
+        for (int step = 0; step < 2400 && !probeOrdnance.empty(); ++step)
+            UpdateOrdnance(probeOrdnance, probeTargets, probeEffects, 1.0f/60.0f, silentSound, probeHitMarker, probeHitCount);
+        printf("ordnance-probe blast: targetHull=%.1f targetCritical=%d hitCount=%d hitMarker=%.2f airfieldHp=%.0f/%.0f residual=%d\n",
+               probeTargets[0].damage.fuselage.integrity,
+               IsAircraftCriticallyDamaged(probeTargets[0]) ? 1 : 0,
+               probeHitCount, probeHitMarker, probeFields[0].hp, bombStructuralBefore,
+               static_cast<int>(probeOrdnance.size()));
+
+        // Airfield falloff: a strike at the blast fringe must do strictly less
+        // structural damage than the direct hit above.
+        probeFields[0].hp = 1000.0f;
+        probeFields[0].destroyed = false;
+        float centreDamage = DamageAirfieldsAt({0.0f, 0.0f, 0.0f}, 34.0f, 170.0f);
+        probeFields[0].hp = 1000.0f;
+        probeFields[0].destroyed = false;
+        float fringeDamage = DamageAirfieldsAt({0.0f, 0.0f, 130.0f}, 34.0f, 170.0f);
+        probeFields[0].hp = 1000.0f;
+        probeFields[0].destroyed = false;
+        float outsideDamage = DamageAirfieldsAt({0.0f, 0.0f, 500.0f}, 34.0f, 170.0f);
+        printf("ordnance-probe falloff: centre=%.1f fringe=%.1f outside=%.1f\n", centreDamage, fringeDamage, outsideDamage);
+
+        // Destruction flag and zero-clamping.
+        probeFields[0].hp = 30.0f;
+        DamageAirfieldsAt({0.0f, 0.0f, 0.0f}, 34.0f, 170.0f);
+        printf("ordnance-probe destroy: hp=%.1f destroyed=%d\n", probeFields[0].hp, probeFields[0].destroyed ? 1 : 0);
+
+        gAirfields = &airfields;
+        probeEffects.particles.clear();
+    }
     ResetScenario(aircraft, selectedSpecIndex, takeoffTestMode);
     if (flightTestMode) aircraft.resize(1);
     if (wingTestMode)
@@ -390,6 +494,23 @@ int main(int argc, char** argv)
         aircraft.resize(2);
         ResetAircraft(aircraft[1], {0.0f, 1000.0f, 300.0f}, PI, false, 1, 1, 0);
         aircraft[1].controls.throttle = 1.0f;
+    }
+
+    if (tutorialFlightOnlyTestMode)
+    {
+        // Fast iteration harness: straight into Flight & Strike Basics with
+        // the same state the tank-phase transition would have produced.
+        g_tutorial = TutorialState{};
+        g_tutorial.active = true;
+        g_tutorial.phase = 1;
+        armourMode = false;
+        ResetScenario(aircraft, selectedSpecIndex, true);
+        aircraft.resize(1);
+        aircraft[0].bombsCarried = kMaxBombsCarried;
+        aircraft[0].rocketsCarried = kMaxRocketsCarried;
+        airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+        airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        screen = GameScreen::Combat;
     }
 
     // Automated LAN verification: host starts a battle immediately, the client
@@ -423,6 +544,7 @@ int main(int argc, char** argv)
             LanJoinPacket join;
             join.netId = lan.localNetId;
             join.specIndex = selectedSpecIndex;
+            LanFillJoinIdentity(join);
             for (int attempt = 0; attempt < 5; ++attempt) LanSendPacket(lan, &join, sizeof(join), hostPeer.address);
             lan.battleStarted = false;
             screen = GameScreen::Combat;
@@ -488,8 +610,24 @@ int main(int argc, char** argv)
         bullets.clear();
         missiles.clear();
         flares.clear();
+        ordnance.clear();
         effects.particles.clear();
         effects.debris.clear();
+        // Airfields reset each sortie: home strip at the player base, hostile
+        // complex on the north-west dispersal site among its hangars.
+        airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+        airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        airfieldVictory = false;
+        airfieldVictoryTimer = 0.0f;
+        // The airframe is loaded from the account stockpile; unbought ordnance
+        // simply is not there to load. The stockpile itself is only drawn down
+        // when a piece physically leaves the wing, so unused ordnance never
+        // needs refunding no matter how the sortie ends.
+        if (!aircraft.empty())
+        {
+            aircraft[0].bombsCarried = std::min(kMaxBombsCarried, g_ordnanceBombs);
+            aircraft[0].rocketsCarried = std::min(kMaxRocketsCarried, g_ordnanceRockets);
+        }
         score = 0;
         sortieMetal = 0;
         playerHitCount = 0;
@@ -542,6 +680,8 @@ int main(int argc, char** argv)
                     existing->specIndex = join.specIndex;
                     existing->connected = true;
                     existing->lastHeard = GetTime();
+                    existing->isDev = join.isDev != 0;
+                    existing->role = join.role;
                 }
                 else if (static_cast<int>(lan.peers.size()) < kMaxLanPlayers - 1)
                 {
@@ -551,6 +691,8 @@ int main(int argc, char** argv)
                     peer.specIndex = join.specIndex;
                     peer.lastHeard = GetTime();
                     peer.connected = true;
+                    peer.isDev = join.isDev != 0;
+                    peer.role = join.role;
                     lan.peers.push_back(peer);
                     snprintf(lan.statusLine, sizeof(lan.statusLine), "Pilot P%d joined the lobby", join.netId);
                     if (lanHostTestMode) { printf("lan-test: CLIENT JOINED netId=%d\n", join.netId); fflush(stdout); }
@@ -779,6 +921,8 @@ int main(int argc, char** argv)
                         peer.specIndex = join.specIndex;
                         peer.connected = true;
                         peer.lastHeard = GetTime();
+                        peer.isDev = join.isDev != 0;
+                        peer.role = join.role;
                         known = true;
                     }
                 }
@@ -790,6 +934,8 @@ int main(int argc, char** argv)
                     peer.specIndex = join.specIndex;
                     peer.lastHeard = GetTime();
                     peer.connected = true;
+                    peer.isDev = join.isDev != 0;
+                    peer.role = join.role;
                     lan.peers.push_back(peer);
                     snprintf(lan.statusLine, sizeof(lan.statusLine), "Tanker P%d rolled in", join.netId);
                 }
@@ -1222,6 +1368,44 @@ int main(int argc, char** argv)
             }
             if (IsKeyPressed(KEY_TAB)) armourMode = !armourMode;
 
+            // TUTORIAL: a guided two-phase training mission — Tank Basics
+            // first, then Flight & Strike Basics. Completion pays a one-time
+            // thunder metal bonus, so it is also worth a new pilot's time.
+            Rectangle tutorialButton = {screenWidth/2.0f - 120.0f, static_cast<float>(screenHeight) - 132.0f, 240.0f, 42.0f};
+            bool tutorialRequested = IsKeyPressed(KEY_U) || tutorialTestMode
+                || (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(menuMouse, tutorialButton));
+            if (tutorialRequested)
+            {
+                g_tutorial = TutorialState{};
+                g_tutorial.active = true;
+                armourMode = true;
+                Nation tutorialNation = static_cast<Nation>(menuNation);
+                int tutorialTankSpec = GetTankNationBase(tutorialNation);
+                ResetTankScenario(tanks, tutorialTankSpec, tutorialNation);
+                // Training field: the player and one passive target dummy,
+                // nothing else. No hostile fire, no distractions.
+                tanks.resize(1);
+                Tank dummy;
+                ResetTank(dummy, {430.0f, 0.0f, 120.0f}, PI, false, 5, 1, tutorialTankSpec);
+                tanks.push_back(dummy);
+                tankShells.clear();
+                effects.particles.clear();
+                effects.debris.clear();
+                score = 0;
+                sortieMetal = 0;
+                playerHitCount = 0;
+                tankWaveTimer = 0.0f;
+                hitMarkerTimer = 0.0f;
+                playerHitTimer = 0.0f;
+                lossTimer = 0.0f;
+                g_tutorial.anchor = tanks[0].position;
+                g_tutorial.lastYaw = tanks[0].hullYaw;
+                g_tutorial.lastTurretYaw = tanks[0].turretYaw;
+                screen = GameScreen::Combat;
+                DisableCursor();
+                continue;
+            }
+
             if (openTree)
             {
                 if (armourMode)
@@ -1257,6 +1441,16 @@ int main(int argc, char** argv)
             {
                 const char* hint = "Armour selected: pick a nation for its WW2 tank line";
                 DrawText(hint, screenWidth/2 - MeasureText(hint, 15)/2, 186, 15, Color{220, 200, 150, 230});
+            }
+            // TUTORIAL button: gold-trimmed when the bonus is still unclaimed.
+            {
+                Rectangle tutorialButton = {screenWidth/2.0f - 120.0f, static_cast<float>(screenHeight) - 132.0f, 240.0f, 42.0f};
+                bool hover = CheckCollisionPointRec(GetMousePosition(), tutorialButton);
+                DrawRectangleRounded(tutorialButton, 0.2f, 8, hover ? Color{62, 70, 50, 250} : Color{26, 34, 30, 240});
+                DrawRectangleRoundedLines(tutorialButton, 0.2f, 8, g_tutorialDone ? Color{110, 118, 112, 255} : GOLD);
+                const char* label = g_tutorialDone ? "TUTORIAL  (U)" : "TUTORIAL  +250 TM";
+                DrawText(label, static_cast<int>(tutorialButton.x + tutorialButton.width/2 - MeasureText(label, 18)/2),
+                         static_cast<int>(tutorialButton.y + 12), 18, g_tutorialDone ? Color{170, 176, 172, 255} : RAYWHITE);
             }
             EndDrawing();
 
@@ -1324,6 +1518,39 @@ int main(int argc, char** argv)
                 }
                 if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
                 if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
+                // Fighter upgrade workshop: buy the next level of a line for the
+                // selected aircraft. The purchase is permanent progression, so it
+                // saves to the cloud immediately like a research unlock.
+                if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+                {
+                    for (int line = 0; line < 4; ++line)
+                    {
+                        if (!CheckCollisionPointRec(menuMouse, GetFighterUpgradeButtonRect(screenWidth, screenHeight, line))) continue;
+                        int level = g_fighterUpgrades[selectedSpecIndex][line];
+                        int cost = GetFighterUpgradeCost(selectedSpecIndex, line);
+                        if (level < 3 && thunderMetal >= cost)
+                        {
+                            thunderMetal -= cost;
+                            ++g_fighterUpgrades[selectedSpecIndex][line];
+                            SaveProgress(thunderMetal, unlockedMask, tankMask);
+                        }
+                    }
+                }
+                // Ordnance shop: bombs and rockets join the account stockpile
+                // and are drawn down as sorties load them onto the wings.
+                for (int line = 0; line < 2; ++line)
+                {
+                    if (!CheckCollisionPointRec(menuMouse, GetOrdnanceButtonRect(screenWidth, screenHeight, line))) continue;
+                    int cost = line == 0 ? kBombPackCost : kRocketPackCost;
+                    int packSize = line == 0 ? kBombPackSize : kRocketPackSize;
+                    if (thunderMetal >= cost)
+                    {
+                        thunderMetal -= cost;
+                        if (line == 0) g_ordnanceBombs = std::min(999, g_ordnanceBombs + packSize);
+                        else g_ordnanceRockets = std::min(999, g_ordnanceRockets + packSize);
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    }
+                }
                 if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
                     && CheckCollisionPointRec(menuMouse, GetLanTreeButtonRect(screenWidth, screenHeight)))
                 {
@@ -1613,6 +1840,7 @@ int main(int argc, char** argv)
                     LanJoinPacket join;
                     join.netId = lan.localNetId;
                     join.specIndex = lan.localSpecIndex;
+                    LanFillJoinIdentity(join);
                     for (int i = 0; i < 4; ++i) LanSendBroadcast(lan, &join, sizeof(join));
                     snprintf(lan.statusLine, sizeof(lan.statusLine), "Joined - waiting for the host to launch");
                 }
@@ -1664,6 +1892,7 @@ int main(int argc, char** argv)
                     LanJoinPacket rejoin;
                     rejoin.netId = lan.localNetId;
                     rejoin.specIndex = lan.localSpecIndex;
+                    LanFillJoinIdentity(rejoin);
                     LanSendBroadcast(lan, &rejoin, sizeof(rejoin));
                 }
             }
@@ -1903,6 +2132,7 @@ int main(int argc, char** argv)
                         LanJoinPacket join;
                         join.netId = lan.localNetId;
                         join.specIndex = selectedSpecIndex;
+                        LanFillJoinIdentity(join);
                         LanSendPacket(lan, &join, sizeof(join), lan.peers[0].address);
                     }
                 }
@@ -2045,21 +2275,11 @@ int main(int argc, char** argv)
             const bool tankMultiplayer = g_tankNetActive && lan.active && lan.tankMode;
 
             if (IsKeyPressed(KEY_ESCAPE)) break;
-            if (!tankMultiplayer && IsKeyPressed(KEY_R) && !playerTank.wreck)
-            {
-                ResetTankScenario(tanks, tanks[0].specIndex, GetTankSpec(tanks[0].specIndex).nation);
-                tankShells.clear();
-                effects.particles.clear();
-                effects.debris.clear();
-                score = 0;
-                sortieMetal = 0;
-                playerHitCount = 0;
-                hitMarkerTimer = 0.0f;
-                playerHitTimer = 0.0f;
-                ricochetTimer = 0.0f;
-            }
+            // Instant mid-battle restarts were removed: losses flow through the
+            // debrief screen, whose RETRY button is the single restart path.
             if (IsKeyPressed(KEY_T))
             {
+                g_tutorial.active = false;
                 screen = GameScreen::TankSelect;
                     continue;
             }
@@ -2093,6 +2313,12 @@ int main(int argc, char** argv)
                     const TankSpec& playerSpec = GetTankSpec(playerTank.specIndex);
                     Vector3 toTarget = testTarget->position - playerTank.position;
                     float desiredYaw = atan2f(toTarget.x, toTarget.z);
+                    // Tutorial harness: during the aiming exercise the perfect
+                    // autopilot aim would barely move the turret — swing the
+                    // aim point in a wide sweep so the traverse accumulates the
+                    // way a new player's mouse-work would.
+                    if (tutorialTestMode && g_tutorial.active && g_tutorial.phase == 0 && g_tutorial.step == 2)
+                        desiredYaw += sinf(static_cast<float>(GetTime())*1.6f)*0.9f;
                     float yawErr = desiredYaw - playerTank.turretYaw;
                     while (yawErr > PI) yawErr -= 2.0f*PI;
                     while (yawErr < -PI) yawErr += 2.0f*PI;
@@ -2103,9 +2329,35 @@ int main(int argc, char** argv)
                     float hd = (testTarget->position.y + 0.62f) - (playerTank.position.y + 1.66f);
                     float elev = atan2f(hd + drop, testBest);
                     playerTank.gunElevation += (elev - playerTank.gunElevation)*std::min(dt*4.0f, 1.0f);
-                    if (fabsf(yawErr) < 0.03f && fabsf(elev - playerTank.gunElevation) < 0.0025f && playerTank.reloadTimer <= 0.0f)
+                    // In the tutorial harness the trigger is held until the
+                    // exercise actually calls for fire — an early kill would
+                    // remove the only aim target and deadlock the aiming step.
+                    bool harnessHoldFire = tutorialTestMode && g_tutorial.active && g_tutorial.phase == 0 && g_tutorial.step < 3;
+                    if (!harnessHoldFire && fabsf(yawErr) < 0.03f && fabsf(elev - playerTank.gunElevation) < 0.0025f && playerTank.reloadTimer <= 0.0f)
                         FireTankGun(playerTank, tankShells, effects, false, cannonSound);
                 }
+            }
+            if (tutorialTestMode && g_tutorial.active && !playerTank.wreck)
+            {
+                // Harness driver: spiral forward until the drive and hull
+                // rotation steps are done, then close with the dummy while the
+                // tank-test autopilot works the turret and trigger.
+                float steer = 0.55f;
+                float throttle = 0.8f;
+                // Keep spiralling through the aim step too: the hull rotation
+                // forces the autopilot to keep re-tracking the turret, which is
+                // what the step measures. A stationary aligned tank would
+                // deadlock the exercise.
+                if (g_tutorial.step >= 3 && tanks.size() > 1)
+                {
+                    Vector3 toDummy = tanks[1].position - playerTank.position;
+                    float desiredYaw = atan2f(toDummy.x, toDummy.z);
+                    float err = desiredYaw - playerTank.hullYaw;
+                    while (err > PI) err -= 2.0f*PI;
+                    while (err < -PI) err += 2.0f*PI;
+                    steer = std::clamp(err*2.0f, -0.5f, 0.5f);
+                }
+                DriveTank(playerTank, throttle, steer, dt);
             }
             if (!tankTestMode && !playerTank.wreck)
             {
@@ -2154,7 +2406,9 @@ int main(int argc, char** argv)
             {
                 if (tank.remoteControlled) continue;  // state arrives over the wire
                 if (!tank.player) tank.reloadTimer = std::max(0.0f, tank.reloadTimer - dt);
-                UpdateTankAI(tank, tanks, tankShells, effects, dt, cannonSound);
+                // Training dummies are passive steel: no AI, no return fire.
+                if (!(g_tutorial.active && !tank.player))
+                    UpdateTankAI(tank, tanks, tankShells, effects, dt, cannonSound);
                 UpdateTankPhysics(tank, dt);
                 ResolveTankObstacleCollision(tank, tankObstacles);
                 UpdateTankBurning(tank, effects, dt);
@@ -2371,13 +2625,20 @@ int main(int argc, char** argv)
                 }
             }
 
-            // Hits to Thunder Metal, same rule as the aircraft.
+            // Hits to Thunder Metal, era-scaled like the aircraft: a 2040s
+            // vehicle earns double what a 1940 vehicle earns per hit. Training
+            // hits pay nothing — the reward is the one-time completion bonus.
             if (playerHitCount > 0)
             {
-                thunderMetal += playerHitCount*100;
-                sortieMetal += playerHitCount*100;
+                if (!g_tutorial.active)
+                {
+                    float tankEraScale = GetEraRewardScale(GetTankSpec(playerTank.specIndex).year);
+                    int tankHitReward = static_cast<int>(playerHitCount*100*tankEraScale);
+                    thunderMetal += tankHitReward;
+                    sortieMetal += tankHitReward;
+                    progressDirty = true;
+                }
                 playerHitCount = 0;
-                progressDirty = true;
             }
 
             // Wave reinforcement: fresh enemy armour rolls in once the field is clear.
@@ -2386,7 +2647,7 @@ int main(int argc, char** argv)
             {
                 if (!tank.player && tank.faction == 1 && tank.active && !tank.wreck) ++aliveEnemies;
             }
-            if (!g_tankNetActive && aliveEnemies < 4)
+            if (!g_tankNetActive && !g_tutorial.active && aliveEnemies < 4)
             {
                 tankWaveTimer += dt;
                 if (tankWaveTimer > 7.0f)
@@ -2568,6 +2829,21 @@ int main(int argc, char** argv)
                 {
                     const char* label = TextFormat("%s %dm", hostile ? markerSpec.name : "ALLY", static_cast<int>(distance));
                     DrawText(label, x - MeasureText(label, 11)/2, y - 24, 11, markerColor);
+                }
+                // LAN nametag above remote player-controlled tanks, with the
+                // golden #OWNER badge when that peer is the account owner.
+                if (tank.remoteControlled && tank.netId > 0)
+                {
+                    const char* nameText = TextFormat("P%d", tank.netId);
+                    int nameWidth = MeasureText(nameText, 12);
+                    int nameY = y - 40;
+                    DrawText(nameText, x - nameWidth/2, nameY, 12, Color{235, 235, 220, 230});
+                    bool peerOwner = false;
+                    for (const LanPeer& peer : lan.peers)
+                    {
+                        if (peer.netId == tank.netId && LanPeerIsOwner(peer)) { peerOwner = true; break; }
+                    }
+                    if (peerOwner) DrawOwnerBadge(x - nameWidth/2 - 4, nameY - 16, 11);
                 }
             }
 
@@ -2801,8 +3077,15 @@ int main(int argc, char** argv)
                 {
                     if (t.netId == 0 || t.netId == lan.localNetId) continue;
                     const TankSpec& ts = GetTankSpec(t.specIndex);
-                    DrawText(TextFormat("P%d %s - %d lives, %d kills", t.netId, ts.name, t.lives, t.mpKills),
-                             screenWidth - 330, boardY, 14, t.lives > 0 ? Color{190, 175, 150, 235} : Color{120, 100, 90, 200});
+                    const char* boardText = TextFormat("P%d %s - %d lives, %d kills", t.netId, ts.name, t.lives, t.mpKills);
+                    DrawText(boardText, screenWidth - 330, boardY, 14, t.lives > 0 ? Color{190, 175, 150, 235} : Color{120, 100, 90, 200});
+                    // Golden #OWNER badge on the scoreboard row of the owner's tank.
+                    bool rowOwner = false;
+                    for (const LanPeer& peer : lan.peers)
+                    {
+                        if (peer.netId == t.netId && LanPeerIsOwner(peer)) { rowOwner = true; break; }
+                    }
+                    if (rowOwner) DrawOwnerBadge(screenWidth - 330 + MeasureText(boardText, 14) + 8, boardY + 1, 11);
                     boardY += 18;
                 }
                 if (playerTank.wreck && playerTank.lives > 0)
@@ -2829,7 +3112,115 @@ int main(int argc, char** argv)
             if (tankMultiplayer)
                 DrawText("W/S drive | A/D steer hull | mouse turret+elevation | LMB fire | SPACE mg | V gunner sight | T menu | ESC quit", 20, 14, 16, RAYWHITE);
             else
-                DrawText("W/S drive | A/D steer hull | mouse turret+elevation | LMB fire | SPACE mg | V gunner sight | R restart | T menu | ESC quit", 20, 14, 16, RAYWHITE);
+                DrawText("W/S drive | A/D steer hull | mouse turret+elevation | LMB fire | SPACE mg | V gunner sight | T menu | ESC quit", 20, 14, 16, RAYWHITE);
+
+            // ---- Interactive tutorial, phase 0: Tank Basics ----
+            if (g_tutorial.active && g_tutorial.phase == 0)
+            {
+                TutorialState& tut = g_tutorial;
+                auto wrappedDelta = [](float now, float before) {
+                    float d = now - before;
+                    while (d > PI) d -= 2.0f*PI;
+                    while (d < -PI) d += 2.0f*PI;
+                    return d;
+                };
+                if (tut.step == 1) tut.progress += fabsf(wrappedDelta(playerTank.hullYaw, tut.lastYaw));
+                if (tut.step == 2) tut.progress += fabsf(wrappedDelta(playerTank.turretYaw, tut.lastTurretYaw));
+                tut.lastYaw = playerTank.hullYaw;
+                tut.lastTurretYaw = playerTank.turretYaw;
+
+                auto advanceTankStep = [&]() {
+                    tut.step += 1;
+                    tut.progress = 0.0f;
+                    tut.anchor = playerTank.position;
+                    // Reused as the shot-counter baseline for the fire step.
+                    tut.stepStartHp = static_cast<float>(g_dbgTankShotsFired);
+                    if (tutorialTestMode) { printf("tutorial-test: tank step -> %d\n", tut.step); fflush(stdout); }
+                };
+
+                switch (tut.step)
+                {
+                case 0:  // drive 25 metres from the start line
+                {
+                    float dx = playerTank.position.x - tut.anchor.x;
+                    float dz = playerTank.position.z - tut.anchor.z;
+                    tut.progress = sqrtf(dx*dx + dz*dz);
+                    if (tut.progress >= 25.0f) advanceTankStep();
+                    break;
+                }
+                case 1:  // rotate the hull through 90 degrees of travel
+                    if (tut.progress >= 1.6f) advanceTankStep();
+                    break;
+                case 2:  // swing the turret through ~45 degrees
+                    if (tut.progress >= 0.8f) advanceTankStep();
+                    break;
+                case 3:  // fire the main gun at least once
+                    if (g_dbgTankShotsFired > static_cast<int>(tut.stepStartHp)) advanceTankStep();
+                    break;
+                case 4:  // destroy the target dummy
+                    if (tanks.size() > 1 && tanks[1].wreck) advanceTankStep();
+                    break;
+                default: break;
+                }
+
+                static const char* tankStepText[] = {
+                    "STEP 1/5 - DRIVE: hold W or S and move 25 metres",
+                    "STEP 2/5 - STEER: use A/D to turn the hull",
+                    "STEP 3/5 - AIM: move the mouse to swing the turret",
+                    "STEP 4/5 - FIRE: left click to fire the main gun",
+                    "STEP 5/5 - DESTROY the target dummy ahead",
+                };
+                if (tut.step < 5)
+                {
+                    const char* stepText = tankStepText[tut.step];
+                    DrawRectangle(0, 64, screenWidth, 52, {8, 10, 8, 190});
+                    DrawText("TANK BASICS", 24, 78, 18, GOLD);
+                    DrawText(stepText, screenWidth/2 - MeasureText(stepText, 20)/2, 76, 20, RAYWHITE);
+                    if (tut.step == 0)
+                    {
+                        const char* driveMeter = TextFormat("%.0f / 25 m", tut.progress);
+                        DrawText(driveMeter, screenWidth/2 - MeasureText(driveMeter, 14)/2, 98, 14, {200, 200, 170, 220});
+                    }
+                }
+                else
+                {
+                    DrawRectangle(0, screenHeight/2 - 92, screenWidth, 128, {8, 10, 8, 215});
+                    const char* done = "TANK BASICS COMPLETE";
+                    DrawText(done, screenWidth/2 - MeasureText(done, 30)/2, screenHeight/2 - 72, 30, GOLD);
+                    const char* cont = "ENTER - continue to FLIGHT & STRIKE BASICS";
+                    DrawText(cont, screenWidth/2 - MeasureText(cont, 18)/2, screenHeight/2 - 22, 18, RAYWHITE);
+                    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || tutorialTestMode)
+                    {
+                        // Phase transition: a fresh airfield, a fully loaded
+                        // aircraft on the runway, and free training munitions.
+                        if (tutorialTestMode) { printf("tutorial-test: entering flight phase\n"); fflush(stdout); }
+                        armourMode = false;
+                        g_tutorial.phase = 1;
+                        g_tutorial.step = 0;
+                        g_tutorial.progress = 0.0f;
+                        g_tutorial.droneSpawned = 0;
+                        ResetScenario(aircraft, selectedSpecIndex, true);
+                        aircraft.resize(1);
+                        aircraft[0].bombsCarried = kMaxBombsCarried;
+                        aircraft[0].rocketsCarried = kMaxRocketsCarried;
+                        effects.particles.clear();
+                        effects.debris.clear();
+                        score = 0;
+                        playerHitCount = 0;
+                        lossTimer = 0.0f;
+                        hitMarkerTimer = 0.0f;
+                        playerHitTimer = 0.0f;
+                        airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+                        airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+                        ordnance.clear();
+                        bullets.clear();
+                        missiles.clear();
+                        flares.clear();
+                        airfieldVictory = false;
+                        airfieldVictoryTimer = 0.0f;
+                    }
+                }
+            }
 
             // Once-per-second telemetry for the harness.
             static double lastTankTelemetry = 0.0;
@@ -2896,12 +3287,11 @@ int main(int argc, char** argv)
         }
 
         Aircraft& player = aircraft[0];
-        const bool aircraftMultiplayer = lan.active && !lan.tankMode;
-
         if (IsKeyPressed(KEY_ESCAPE)) break;
 
         if (IsKeyPressed(KEY_T))
         {
+            g_tutorial.active = false;
             screen = GameScreen::TechTree;
             SetSoundVolume(engineSound, 0.0f);
             continue;
@@ -2945,6 +3335,8 @@ int main(int argc, char** argv)
                     else if (!lan.peers.empty()) LanSendPacket(lan, &flareBurst, sizeof(flareBurst), lan.peers[0].address);
                 }
             }
+            if (IsKeyPressed(KEY_B)) DropBomb(player, ordnance);
+            if (IsKeyPressed(KEY_G)) FireRocket(player, ordnance);
             if (IsKeyPressed(KEY_ONE)) player.shellType = ShellType::HE;
             if (IsKeyPressed(KEY_TWO)) player.shellType = ShellType::AP;
         }
@@ -2998,6 +3390,100 @@ int main(int argc, char** argv)
                     }
                 }
             }
+            if (tutorialTestMode && g_tutorial.active && g_tutorial.phase == 1)
+            {
+                int fstep = g_tutorial.step;
+                player.controls.throttle = 1.0f;
+                if (fstep <= 1)
+                {
+                    // Takeoff and climb-out, same pattern as the takeoff harness.
+                    float groundSpeedNow = Vector3Length(player.velocity);
+                    player.controls.pitch = groundSpeedNow > 24.0f ? 0.8f : 0.0f;
+                }
+                else if (fstep == 2)
+                {
+                    player.controls.firing = true;
+                    player.controls.pitch = 0.12f;
+                }
+                else if (fstep == 3)
+                {
+                    // Pursue the drone with the dogfight gun solution.
+                    const Aircraft* dfTarget = nullptr;
+                    float dfBestDist = 1e9f;
+                    for (const Aircraft& candidate : aircraft)
+                    {
+                        if (candidate.player || !candidate.active || candidate.wreck) continue;
+                        float d = Vector3Distance(candidate.position, player.position);
+                        if (d < dfBestDist) { dfBestDist = d; dfTarget = &candidate; }
+                    }
+                    if (dfTarget != nullptr)
+                    {
+                        Basis pb = GetBasis(player);
+                        Vector3 aimPoint = dfTarget->position + dfTarget->velocity*(dfBestDist/380.0f);
+                        Vector3 dir = SafeNormalize(aimPoint - player.position);
+                        float rightErr = Vector3DotProduct(pb.right, dir);
+                        float upErr = Vector3DotProduct(pb.up, dir);
+                        player.controls.roll = std::clamp(-rightErr*2.0f, -1.0f, 1.0f);
+                        player.controls.yaw = std::clamp(-rightErr*1.6f, -1.0f, 1.0f);
+                        player.controls.pitch = std::clamp(upErr*2.2f, -1.0f, 1.0f);
+                        float align = Vector3DotProduct(pb.forward, dir);
+                        if (align > 0.94f && dfBestDist < 700.0f) player.controls.firing = true;
+                        if (align > 0.9f && dfBestDist < 1400.0f) player.controls.missileLaunch = true;
+                    }
+                }
+                else if (fstep >= 4)
+                {
+                    // Level bombing run: hold altitude on the run-in — diving at
+                    // a target kilometres away just crashes short of it — and
+                    // release on a first-order ballistic solution, forward
+                    // speed times fall time. The airfield is wide, so the
+                    // estimate only needs to be honest, not exact.
+                    Vector3 target = airfields[1].position;
+                    float dx = player.position.x - target.x;
+                    float dz = player.position.z - target.z;
+                    float horizontal = sqrtf(dx*dx + dz*dz);
+                    // Level flight all the way in: the release solution
+                    // assumes horizontal flight, and a diving release throws
+                    // the fall-time estimate off enough to miss the field.
+                    // The run-in rides low: less fall time, less drag erosion
+                    // of the throw, a more honest solution.
+                    target.y = player.position.y;
+                    if (player.position.y > 420.0f && horizontal < 6000.0f) target.y = 320.0f;
+                    if (horizontal < 1400.0f) target.y = 320.0f;
+                    Basis pb = GetBasis(player);
+                    Vector3 dir = SafeNormalize(target - player.position);
+                    float rightErr = Vector3DotProduct(pb.right, dir);
+                    float upErr = Vector3DotProduct(pb.up, dir);
+                    player.controls.roll = std::clamp(-rightErr*2.0f, -1.0f, 1.0f);
+                    player.controls.yaw = std::clamp(-rightErr*1.6f, -1.0f, 1.0f);
+                    player.controls.pitch = std::clamp(upErr*2.2f, -1.0f, 1.0f);
+                    player.controls.throttle = 0.62f;
+                    float horizontalSpeed = sqrtf(player.velocity.x*player.velocity.x + player.velocity.z*player.velocity.z);
+                    // Solve the real ballistic quadratic: the bomb leaves with
+                    // the carrier's vertical velocity, so a descending release
+                    // arrives much sooner than sqrt(2h/g) suggests. Releasing
+                    // on the level estimate while diving throws every bomb
+                    // far beyond the aim point.
+                    float dropHeight = std::max(50.0f, player.position.y);
+                    float vy = player.velocity.y;
+                    float fallTime = (vy + sqrtf(vy*vy + 2.0f*9.8f*dropHeight))/9.8f;
+                    // Drag costs roughly 8-15% of the vacuum throw at these
+                    // altitudes; the stick spread absorbs the rest.
+                    float releaseDistance = horizontalSpeed*fallTime*0.85f;
+                    // Stick bombing: one bomb per half second while inside the
+                    // release window, so the four bombs string out along the
+                    // run-in line instead of overlapping at a single point.
+                    static float lastStickDrop = -10.0f;
+                    if (fstep == 4 && player.bombsCarried > 0 && horizontal < releaseDistance
+                        && (float)GetTime() - lastStickDrop > 0.5f)
+                    {
+                        DropBomb(player, ordnance);
+                        lastStickDrop = (float)GetTime();
+                    }
+                    if (fstep == 5 && player.rocketsCarried > 0 && horizontal < 650.0f)
+                        FireRocket(player, ordnance);
+                }
+            }
             if (combatTestMode) player.controls.firing = true;
             if (shieldTestMode && aircraft.size() > 1 && aircraft[1].shield < 10.0f) shieldTestHoldFire = true;
             if (shieldTestHoldFire) player.controls.firing = false;
@@ -3018,6 +3504,7 @@ int main(int argc, char** argv)
                     LanJoinPacket join;
                     join.netId = lan.localNetId;
                     join.specIndex = selectedSpecIndex;
+                    LanFillJoinIdentity(join);
                     LanSendPacket(lan, &join, sizeof(join), lan.peers[0].address);
                 }
             }
@@ -3067,6 +3554,24 @@ int main(int argc, char** argv)
             craft.cannonCooldown = std::max(0.0f, craft.cannonCooldown - dt);
             craft.missileCooldown = std::max(0.0f, craft.missileCooldown - dt);
             craft.collisionCooldown = std::max(0.0f, craft.collisionCooldown - dt);
+
+            // Training drone: the AI's decisions are overridden after the AI
+            // pass — a wide gentle circuit at half throttle, guns silent. This
+            // is a target-tow, not a dogfight opponent.
+            if (g_tutorial.active && g_tutorial.phase == 1 && !craft.player && !craft.remoteControlled)
+            {
+                craft.controls.firing = false;
+                craft.controls.missileLaunch = false;
+                craft.controls.missileLaunchLong = false;
+                craft.controls.roll = 0.25f;
+                // Banked flight sinks the nose, so without correction the tow
+                // would spiral into the terrain before the trainee ever
+                // engages. A simple altitude hold keeps the circuit flyable.
+                craft.controls.pitch = craft.position.y < 280.0f ? 0.35f
+                    : (craft.position.y > 560.0f ? -0.12f : 0.06f);
+                craft.controls.yaw = 0.08f;
+                craft.controls.throttle = 0.5f;
+            }
 
             if (craft.remoteControlled)
             {
@@ -3123,6 +3628,131 @@ int main(int argc, char** argv)
         UpdateFlares(flares, effects, dt);
         UpdateBullets(bullets, aircraft, effects, dt, hitMarkerTimer, playerHitTimer, playerHitCount);
         UpdateMissiles(missiles, aircraft, flares, effects, dt, explosionSound, hitMarkerTimer, playerHitTimer, playerHitCount);
+        UpdateOrdnance(ordnance, aircraft, effects, dt, explosionSound, hitMarkerTimer, playerHitCount);
+        if (tutorialTestMode)
+        {
+            // Harness diagnostics: count ordnance that detonated this frame by
+            // diffing the vector before/after the update is fragile (the sim
+            // erase-removes in place), so instead remember how many pieces we
+            // saw and report net disappearances with rough positions.
+            static size_t lastCount = 0;
+            static Vector3 lastPos[16] = {};
+            if (ordnance.size() > lastCount)
+            {
+                for (size_t oi = lastCount; oi < ordnance.size() && oi < 16; ++oi) lastPos[oi] = ordnance[oi].position;
+            }
+            for (size_t oi = 0; oi < ordnance.size() && oi < 16; ++oi) lastPos[oi] = ordnance[oi].position;
+            lastCount = ordnance.size();
+        }
+
+        // ---- Interactive tutorial, phase 1: Flight & Strike Basics ----
+        if (g_tutorial.active && g_tutorial.phase == 1)
+        {
+            TutorialState& tut = g_tutorial;
+            // Training invulnerability: the airframe is constantly restored,
+            // and a wreck or crash — a routine outcome while learning — resets
+            // to straight and level flight high above the field instead of
+            // ending the sortie. ResetAircraft revives the inactive airframe.
+            player.damage.fuselage.integrity = 100.0f;
+            player.damage.leftWing.integrity = 100.0f;
+            player.damage.rightWing.integrity = 100.0f;
+            player.damage.tail.integrity = 100.0f;
+            player.damage.engine.integrity = 100.0f;
+            player.damage.fireIntensity = 0.0f;
+            player.damage.fuelLeak = false;
+            if (player.wreck || !player.active)
+            {
+                Vector3 safePosition = {player.position.x, 1500.0f, player.position.z};
+                int keepSpec = player.specIndex;
+                int keepFaction = player.faction;
+                ResetAircraft(player, safePosition, 0.0f, true, 0, keepFaction, keepSpec);
+                player.throttle = 0.85f;
+                player.controls.throttle = 0.85f;
+                player.bombsCarried = kMaxBombsCarried;
+                player.rocketsCarried = kMaxRocketsCarried;
+            }
+
+            auto advanceFlightStep = [&]() {
+                tut.step += 1;
+                tut.progress = 0.0f;
+                tut.stepStartHp = airfields[1].hp;
+                if (tutorialTestMode) { printf("tutorial-test: flight step -> %d\n", tut.step); fflush(stdout); }
+            };
+
+            switch (tut.step)
+            {
+            case 0:  // throttle up, rotate, wheels off the runway
+                if (!player.grounded && player.position.y > 25.0f) advanceFlightStep();
+                break;
+            case 1:  // climb out above 250 metres
+                if (player.position.y >= 250.0f) advanceFlightStep();
+                break;
+            case 2:  // guns: any round in the air is the player's own
+                if (!bullets.empty()) advanceFlightStep();
+                break;
+            case 3:
+            {
+                // The patrol drone: a slow biplane on a wide circuit, spawning
+                // as this step begins. Guns or a locked missile both count —
+                // the point is the lock-on and launch experience.
+                if (tut.droneSpawned == 0)
+                {
+                    Aircraft drone;
+                    Basis pb = GetBasis(player);
+                    Vector3 dronePos = player.position + pb.forward*1800.0f;
+                    dronePos.y = std::max(300.0f, player.position.y);
+                    ResetAircraft(drone, dronePos, 0.0f, false, 60, 1 - player.faction, 0);
+                    drone.controls.throttle = 0.55f;
+                    aircraft.push_back(drone);
+                    tut.droneSpawned = 1;
+                }
+                // Completion is deliberately forgiving: a missile away, solid
+                // hits on the drone, or its destruction all prove the engage-
+                // ment. Starter aircraft without missiles are not soft-locked.
+                bool droneDown = false;
+                bool droneHit = false;
+                for (const Aircraft& hostile : aircraft)
+                {
+                    if (hostile.player) continue;
+                    if (!hostile.active || hostile.wreck) droneDown = true;
+                    if (hostile.damagedByPlayer) droneHit = true;
+                }
+                if (droneDown || droneHit || !missiles.empty()) advanceFlightStep();
+                break;
+            }
+            case 4:  // bombs on the target airfield
+                if (airfields[1].hp < tut.stepStartHp - 20.0f) advanceFlightStep();
+                break;
+            case 5:  // rockets on the target airfield
+                if (airfields[1].hp < tut.stepStartHp - 20.0f) advanceFlightStep();
+                break;
+            default: break;
+            }
+        }
+
+        // Airfield victory: reducing the hostile complex ends the battle with
+        // a massive era-scaled bonus. The fireball keeps burning while the
+        // banner runs, then the debrief reports the strike.
+        if (!airfieldVictory && airfields[1].destroyed && !lan.active && !g_tutorial.active)
+        {
+            airfieldVictory = true;
+            airfieldVictoryTimer = 0.0f;
+            float victoryScale = GetEraRewardScale(GetAircraftSpec(player.specIndex).year);
+            int victoryBonus = static_cast<int>(1500*victoryScale);
+            thunderMetal += victoryBonus;
+            sortieMetal += victoryBonus;
+            progressDirty = true;
+            effects.SpawnExplosion(airfields[1].position + Vector3{0.0f, 6.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 5.0f);
+            shake = std::max(shake, 0.3f);
+        }
+        if (airfieldVictory) airfieldVictoryTimer += dt;
+        // Burning wreckage for a destroyed hostile field, visible for kilometres.
+        if (airfields[1].destroyed && GetRandomValue(0, 100) < 30)
+        {
+            Vector3 burnPos = airfields[1].position + Vector3{RandomFloat(-80.0f, 80.0f), 4.0f, RandomFloat(-80.0f, 80.0f)};
+            effects.SpawnFire(burnPos, {0.0f, 6.0f, 0.0f}, 2.2f, 0.4f);
+            effects.SpawnSmoke(burnPos, {0.0f, 14.0f, 0.0f}, 3.0f, 3.0f, Color{30, 28, 26, 120});
+        }
         HandleAircraftCollisions(aircraft, effects, explosionSound, dt);
         effects.Update(dt);
         hitMarkerTimer = std::max(0.0f, hitMarkerTimer - dt);
@@ -3163,15 +3793,31 @@ int main(int argc, char** argv)
             if ((static_cast<int>(GetTime()*2.0f) % 2) == 0 && player.missilesLong < longMax) ++player.missilesLong;
             int flareMax = playerSpec.propulsion == PropulsionType::Jet ? 24 : 0;
             if ((static_cast<int>(GetTime()*2.0f) % 2) == 0 && player.flaresRemaining < flareMax) ++player.flaresRemaining;
+            // Ordnance reloads one piece at a time while the stockpile can
+            // cover it — the ground crew cannot conjure unbought bombs.
+            if ((static_cast<int>(GetTime()*2.0f) % 2) == 0)
+            {
+                if (player.bombsCarried < kMaxBombsCarried && (g_tutorial.active || player.bombsCarried < g_ordnanceBombs))
+                    ++player.bombsCarried;
+                else if (player.rocketsCarried < kMaxRocketsCarried && (g_tutorial.active || player.rocketsCarried < g_ordnanceRockets))
+                    ++player.rocketsCarried;
+            }
         }
 
-        // Every bullet or missile hit landed by the player is worth one Thunder Metal.
+        // Every bullet or missile hit landed by the player is worth Thunder
+        // Metal, scaled by the tech era of the machine being flown: a 2040
+        // airframe pays double what a 1940 airframe pays.
+        float eraScale = GetEraRewardScale(GetAircraftSpec(player.specIndex).year);
         if (playerHitCount > 0)
         {
-            thunderMetal += playerHitCount*100;
-            sortieMetal += playerHitCount*100;
+            if (!g_tutorial.active)
+            {
+                int hitReward = static_cast<int>(playerHitCount*100*eraScale);
+                thunderMetal += hitReward;
+                sortieMetal += hitReward;
+                progressDirty = true;
+            }
             playerHitCount = 0;
-            progressDirty = true;
         }
 
         int oldScore = score;
@@ -3185,19 +3831,25 @@ int main(int argc, char** argv)
                     // Kill: the player inflicted the decisive damage - torn wing or
                     // tail, dead engine, serious fire. Whether the enemy came apart
                     // in the air or rode the damage into the ground, the kill is
-                    // yours either way. One Thunder Metal.
+                    // yours either way. One Thunder Metal. Training kills pay
+                    // nothing — the reward is the completion bonus.
                     ++score;
-                    thunderMetal += 100;
-                    sortieMetal += 100;
-                    progressDirty = true;
+                    if (!g_tutorial.active)
+                    {
+                        int killReward = static_cast<int>(100*eraScale);
+                        thunderMetal += killReward;
+                        sortieMetal += killReward;
+                        progressDirty = true;
+                    }
                 }
-                else if (enemy.damagedByPlayer)
+                else if (enemy.damagedByPlayer && !g_tutorial.active)
                 {
                     // Assist: the player hit the aircraft before or after, but the
-                    // critical damage was someone else's work. One Thunder Metal,
-                    // no kill credit.
-                    thunderMetal += 100;
-                    sortieMetal += 100;
+                    // critical damage was someone else's work. Era-scaled Thunder
+                    // Metal, no kill credit.
+                    int assistReward = static_cast<int>(100*eraScale);
+                    thunderMetal += assistReward;
+                    sortieMetal += assistReward;
                     progressDirty = true;
                 }
                 else if (enemy.wreck)
@@ -3228,7 +3880,7 @@ int main(int argc, char** argv)
             if (!enemy.player && enemy.faction != player.faction && enemy.active && !enemy.wreck) anyEnemyFlying = true;
         }
 
-        if (!anyEnemyFlying)
+        if (!anyEnemyFlying && !g_tutorial.active)
         {
             waveResetTimer += dt;
             if (waveResetTimer > 5.0f)
@@ -3261,6 +3913,21 @@ int main(int argc, char** argv)
         else lossTimer = 0.0f;
 
         if (lossTimer > 1.7f)
+        {
+            if (progressDirty)
+            {
+                SaveProgress(thunderMetal, unlockedMask, tankMask);
+                progressDirty = false;
+                saveTimer = 0.0f;
+            }
+            screen = GameScreen::Debrief;
+            SetSoundVolume(engineSound, 0.0f);
+            continue;
+        }
+
+        // A won battle still ends at the debrief: four seconds of banner while
+        // the airfield complex burns, then the pilot files the report.
+        if (airfieldVictory && airfieldVictoryTimer > 4.0f)
         {
             if (progressDirty)
             {
@@ -3307,12 +3974,14 @@ int main(int argc, char** argv)
 
         DrawBullets(bullets);
         DrawMissiles(missiles);
+        DrawOrdnance(ordnance);
         DrawEffects(effects, camera, particleTexture);
         EndMode3D();
         EndShaderMode();
         DrawVignette(screenWidth, screenHeight, 0.8f);
 
         DrawTargetMarkers(camera, aircraft, screenWidth, screenHeight);
+        DrawAirfieldMarkers(camera, airfields, player.faction, screenWidth, screenHeight);
         if (cockpitView) DrawCockpitOverlay(screenWidth, screenHeight, player, virtualMouse);
         else
         {
@@ -3387,7 +4056,75 @@ int main(int argc, char** argv)
             }
         }
 
-        const char* restartText = aircraftMultiplayer ? "Multiplayer loss - local restart disabled" : "Press R to restart or T for tech tree";
+        if (airfieldVictory)
+        {
+            DrawRectangle(0, screenHeight/2 - 100, screenWidth, 120, Color{0, 0, 0, 150});
+            const char* victoryText = "ENEMY AIRFIELD DESTROYED";
+            DrawText(victoryText, screenWidth/2 - MeasureText(victoryText, 40)/2, screenHeight/2 - 70, 40, Color{255, 215, 90, 255});
+            float victoryScale2 = GetEraRewardScale(GetAircraftSpec(player.specIndex).year);
+            const char* bonusText = TextFormat("STRIKE BONUS +%d THUNDER METAL", static_cast<int>(1500*victoryScale2));
+            DrawText(bonusText, screenWidth/2 - MeasureText(bonusText, 20)/2, screenHeight/2 - 18, 20, GOLD);
+        }
+
+        // Flight & Strike Basics: instruction banner and the completion award.
+        if (g_tutorial.active && g_tutorial.phase == 1)
+        {
+            TutorialState& tut = g_tutorial;
+            static const char* flightStepText[] = {
+                "STEP 1/6 - TAKE OFF: hold W for full throttle, pull back at speed",
+                "STEP 2/6 - CLIMB above 250 metres",
+                "STEP 3/6 - GUNS: left click or SPACE to fire",
+                "STEP 4/6 - INTERCEPT: destroy the patrol drone - centre it, wait for LOCK, press M",
+                "STEP 5/6 - STRIKE: dive on the enemy airfield, press B to drop bombs",
+                "STEP 6/6 - ROCKETS: press G for a precision strike on the airfield",
+            };
+            if (tut.step < 6)
+            {
+                const char* stepText = flightStepText[tut.step];
+                DrawRectangle(0, 64, screenWidth, 52, {8, 10, 8, 190});
+                DrawText("FLIGHT & STRIKE BASICS", 24, 78, 18, GOLD);
+                DrawText(stepText, screenWidth/2 - MeasureText(stepText, 19)/2, 76, 19, RAYWHITE);
+                if (tut.step == 1)
+                {
+                    const char* altMeter = TextFormat("ALT %.0f / 250 m", player.position.y);
+                    DrawText(altMeter, screenWidth/2 - MeasureText(altMeter, 14)/2, 98, 14, {200, 200, 170, 220});
+                }
+                if (tut.step >= 4)
+                {
+                    const char* ordnanceMeter = TextFormat("bombs %d  rockets %d  -  airfield hp %.0f",
+                                                           player.bombsCarried, player.rocketsCarried, airfields[1].hp);
+                    DrawText(ordnanceMeter, screenWidth/2 - MeasureText(ordnanceMeter, 14)/2, 98, 14, {255, 200, 110, 220});
+                }
+            }
+            else
+            {
+                DrawRectangle(0, screenHeight/2 - 96, screenWidth, 140, {8, 10, 8, 220});
+                const char* done = "TRAINING COMPLETE";
+                DrawText(done, screenWidth/2 - MeasureText(done, 34)/2, screenHeight/2 - 76, 34, GOLD);
+                const char* award = g_tutorialDone ? "ENTER - return to headquarters"
+                                                   : "ENTER - claim +250 THUNDER METAL and return to headquarters";
+                DrawText(award, screenWidth/2 - MeasureText(award, 18)/2, screenHeight/2 - 24, 18, RAYWHITE);
+                if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || tutorialTestMode)
+                {
+                    if (!g_tutorialDone)
+                    {
+                        g_tutorialDone = true;
+                        thunderMetal += kTutorialBonus;
+                        sortieMetal += kTutorialBonus;
+                        progressDirty = true;
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    }
+                    if (tutorialTestMode) { printf("tutorial-test: TRAINING COMPLETE bonus=%d tutorialDone=%d\n", kTutorialBonus, g_tutorialDone ? 1 : 0); fflush(stdout); }
+                    g_tutorial.active = false;
+                    armourMode = false;
+                    screen = GameScreen::NationSelect;
+                    EnableCursor();
+                    continue;
+                }
+            }
+        }
+
+        const char* restartText = "Loss recorded - proceeding to debrief";
         if (!player.active)
         {
             DrawRectangle(0, screenHeight/2 - 70, screenWidth, 130, Color{0, 0, 0, 145});
@@ -3424,6 +4161,21 @@ int main(int argc, char** argv)
                 for (const Aircraft& craft : aircraft)
                 {
                     if (craft.remoteControlled && craft.netId == 2) net2Shield = craft.shield;
+                }
+                if (tutorialTestMode)
+                {
+                    float tdx = player.position.x - airfields[1].position.x;
+                    float tdz = player.position.z - airfields[1].position.z;
+                    printf("   tut-step=%d afDist=%.0f afHp=%.0f bombs=%d rkts=%d pos=(%.0f,%.0f) ordnance=%d\n",
+                           g_tutorial.step, sqrtf(tdx*tdx + tdz*tdz), airfields[1].hp,
+                           player.bombsCarried, player.rocketsCarried, player.position.x, player.position.z,
+                           static_cast<int>(ordnance.size()));
+                    for (size_t oi = 0; oi < ordnance.size() && oi < 3; ++oi)
+                        if (ordnance[oi].active)
+                            printf("   ord[%zu] pos=(%.0f,%.0f,%.0f) vel=(%.0f,%.0f,%.0f) life=%.1f\n", oi,
+                                   ordnance[oi].position.x, ordnance[oi].position.y, ordnance[oi].position.z,
+                                   ordnance[oi].velocity.x, ordnance[oi].velocity.y, ordnance[oi].velocity.z,
+                                   ordnance[oi].life);
                 }
                 printf("t=%02ds alt=%.1f speed=%.1f vy=%.2f pitch=%.2f fx=%.2f fz=%.2f throttle=%.2f score=%d hits=%d wrecks=%d playerHull=%.1f playerShield=%.1f enemyHull=%.1f enemyShield=%.1f enemyTail=%.1f enemyFire=%.1f msl=%d h2=%.1f h3=%.1f n2sh=%.1f activeMsl=%d\n",
                        screenshotFrame/60, player.position.y, Vector3Length(player.velocity),

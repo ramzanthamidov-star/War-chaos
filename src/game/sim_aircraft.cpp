@@ -102,6 +102,22 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
     float speed = Vector3Length(aircraft.velocity);
     float forwardSpeed = Vector3DotProduct(aircraft.velocity, basis.forward);
 
+    // ---- Fighter upgrades (player-owned aircraft only) ----
+    // Line 0: Engine / Compressor Tuning → speed & climb
+    // Line 1: Airframe & Wing Reinforcements → turn rate & HP
+    // Line 2: Weapons & Cannon Cooling → fire rate, overheat, shell velocity
+    // Line 3: Countermeasures / Avionics → flares, missile lock-on
+    float engineMult = 1.0f;      // thrust multiplier
+    float agilityMult = 1.0f;     // turn rate multiplier
+    if (aircraft.player && !DeveloperUnlockAll())
+    {
+        int lvl0 = g_fighterUpgrades[aircraft.specIndex][0];
+        int lvl1 = g_fighterUpgrades[aircraft.specIndex][1];
+        engineMult = 1.0f + 0.10f*static_cast<float>(lvl0);
+        agilityMult = 1.0f + 0.08f*static_cast<float>(lvl1);
+        // Fire-rate multiplier is computed inside FireWeapon.
+    }
+
     if (aircraft.wreck)
     {
         aircraft.controls.pitch = 0.0f;
@@ -158,7 +174,7 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
         }
 
         float engineOut = aircraft.damage.engine.detached || aircraft.damage.engine.integrity <= 0.0f || aircraft.fuel <= 0.0f ? 0.0f : 1.0f;
-        float thrust = 11.5f*spec.speedFactor*spec.speedFactor*aircraft.throttle*engineOut;
+        float thrust = 11.5f*spec.speedFactor*spec.speedFactor*aircraft.throttle*engineOut*engineMult;
         float rollingDrag = 1.3f + 0.0009f*groundSpeed*groundSpeed;
         float acceleration = (thrust - rollingDrag)*dt;
         float signedSpeed = Vector3DotProduct(aircraft.velocity, levelForward);
@@ -197,9 +213,9 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
     float yawAuthority = controlSpeedFactor*(0.2f + 0.8f*tailFactor);
     float rollAuthority = controlSpeedFactor*(0.35f + 0.65f*wingLiftFactor);
 
-    float targetPitchRate = aircraft.controls.pitch*0.95f*pitchAuthority*spec.agilityFactor;
-    float targetYawRate = aircraft.controls.yaw*0.58f*yawAuthority*spec.agilityFactor;
-    float targetRollRate = aircraft.controls.roll*2.35f*rollAuthority*spec.agilityFactor;
+    float targetPitchRate = aircraft.controls.pitch*0.95f*pitchAuthority*spec.agilityFactor*agilityMult;
+    float targetYawRate = aircraft.controls.yaw*0.58f*yawAuthority*spec.agilityFactor*agilityMult;
+    float targetRollRate = aircraft.controls.roll*2.35f*rollAuthority*spec.agilityFactor*agilityMult;
 
     float currentBank = -asinf(std::clamp(basis.right.y, -1.0f, 1.0f));
     if (aircraft.bankCommand)
@@ -270,7 +286,7 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
     float assistedThrottle = aircraft.throttle;
     if (aircraft.bankCommand) assistedThrottle = std::max(assistedThrottle, lowSpeedAssist*0.9f);
 
-    float thrustAcceleration = 11.5f*spec.speedFactor*spec.speedFactor*assistedThrottle*engineFactor;
+    float thrustAcceleration = 11.5f*spec.speedFactor*spec.speedFactor*assistedThrottle*engineFactor*engineMult;
     if (aircraft.wreck || aircraft.fuel <= 0.0f) thrustAcceleration = 0.0f;
 
     float dragCoefficient = 0.00068f + (1.0f - wingLiftFactor)*0.00035f;
@@ -369,7 +385,9 @@ void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& 
         if (count <= 0 || rpm <= 0.0f) return;
         float& cooldown = cannon ? aircraft.cannonCooldown : aircraft.machineGunCooldown;
         if (cooldown > 0.0f) return;
-        cooldown = 60.0f/rpm;
+        // Weapons & Cannon Cooling upgrade (fighter_upgrades line 2) increases fire rate.
+        float lvl2 = aircraft.player ? static_cast<float>(g_fighterUpgrades[aircraft.specIndex][2]) : 0.0f;
+        cooldown = 60.0f/(rpm*(1.0f + 0.12f*lvl2));
         fired = true;
         firedCannon = firedCannon || cannon;
 
@@ -385,7 +403,9 @@ void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& 
             Bullet bullet;
             bullet.position = muzzle;
             bullet.previous = muzzle;
-            bullet.velocity = direction*muzzleSpeed + aircraft.velocity;
+            // Weapons upgrade also increases muzzle velocity.
+            float velMult = aircraft.player ? (1.0f + 0.08f*lvl2) : 1.0f;
+            bullet.velocity = direction*(muzzleSpeed*velMult) + aircraft.velocity;
             bullet.ownerId = aircraft.id;
             bullet.faction = aircraft.faction;
             bullet.shellType = shell;
@@ -686,6 +706,10 @@ void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft
             {
                 Color dirtColor = {90, 68, 45, 70};
                 effects.SpawnSmoke(bullet.position, {0.0f, 4.0f, 0.0f}, 0.8f, 0.9f, dirtColor);
+                // Strafing an airfield chips the structures: rifle-calibre
+                // damage is real but faint next to any explosive payload.
+                if (!bullet.visualOnly && bullet.ownerId == 0)
+                    DamageAirfieldsAt(bullet.position, 2.0f, bullet.explosive ? 3.0f : 1.2f);
             }
             continue;
         }
@@ -1095,6 +1119,191 @@ void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircr
     missiles.erase(std::remove_if(missiles.begin(), missiles.end(), [](const Missile& missile) {
         return !missile.active;
     }), missiles.end());
+}
+
+
+
+// ---- Air-to-ground ordnance: bombs and rockets ----
+
+// The shared airfield damage rule: explosions and strafing converge here so a
+// bomb crater, a rocket impact and a bullet burst all mean the same thing to
+// the structure. Returns the structural damage actually dealt.
+float DamageAirfieldsAt(Vector3 point, float blastRadius, float maxDamage)
+{
+    if (gAirfields == nullptr) return 0.0f;
+    float dealt = 0.0f;
+    for (Airfield& field : *gAirfields)
+    {
+        if (field.destroyed) continue;
+        float dx = point.x - field.position.x;
+        float dz = point.z - field.position.z;
+        float horizontal = sqrtf(dx*dx + dz*dz);
+        float effective = field.radius + blastRadius;
+        if (horizontal > effective) continue;
+        // Full structural damage inside the core, fading to nothing at the
+        // blast edge — a bomb on the runway centre wrecks buildings, one
+        // dropping in the outfield grass barely scorches them.
+        float falloff = 1.0f - horizontal/effective;
+        float damage = maxDamage*falloff;
+        field.hp = std::max(0.0f, field.hp - damage);
+        dealt = std::max(dealt, damage);
+        if (field.hp <= 0.0f) field.destroyed = true;
+    }
+    return dealt;
+}
+
+
+
+void DropBomb(Aircraft& aircraft, std::vector<Ordnance>& ordnance)
+{
+    if (!aircraft.active || aircraft.wreck || aircraft.bombsCarried <= 0) return;
+    --aircraft.bombsCarried;
+    // The account stockpile is drawn down at the moment of release — the one
+    // point where the weapon is truly and irrevocably spent. Training
+    // munitions are free issue: the tutorial never touches the account.
+    if (aircraft.player && !g_tutorial.active) g_ordnanceBombs = std::max(0, g_ordnanceBombs - 1);
+    Basis basis = GetBasis(aircraft);
+    Ordnance bomb;
+    bomb.position = aircraft.position - basis.up*1.6f;
+    bomb.previous = bomb.position;
+    // A bomb leaves the rack with exactly the carrier's velocity — the
+    // ballistic arc the player aims is the aircraft's own flight path.
+    bomb.velocity = aircraft.velocity;
+    bomb.rocket = false;
+    bomb.damage = 210.0f;
+    bomb.blastRadius = 34.0f;
+    bomb.airfieldDamage = 170.0f;
+    bomb.ownerId = aircraft.id;
+    bomb.faction = aircraft.faction;
+    ordnance.push_back(bomb);
+}
+
+
+
+void FireRocket(Aircraft& aircraft, std::vector<Ordnance>& ordnance)
+{
+    if (!aircraft.active || aircraft.wreck || aircraft.rocketsCarried <= 0) return;
+    --aircraft.rocketsCarried;
+    if (aircraft.player && !g_tutorial.active) g_ordnanceRockets = std::max(0, g_ordnanceRockets - 1);
+    Basis basis = GetBasis(aircraft);
+    Ordnance rocket;
+    rocket.position = aircraft.position + basis.forward*4.0f - basis.up*1.2f;
+    rocket.previous = rocket.position;
+    rocket.velocity = aircraft.velocity + basis.forward*150.0f;
+    rocket.rocket = true;
+    rocket.damage = 95.0f;
+    rocket.blastRadius = 15.0f;
+    rocket.airfieldDamage = 62.0f;
+    rocket.life = 12.0f;
+    rocket.ownerId = aircraft.id;
+    rocket.faction = aircraft.faction;
+    ordnance.push_back(rocket);
+}
+
+
+
+void UpdateOrdnance(std::vector<Ordnance>& ordnance, std::vector<Aircraft>& aircraft, EffectSystem& effects, float dt,
+                    Sound explosionSound, float& hitMarkerTimer, int& playerHitCount)
+{
+    for (Ordnance& round : ordnance)
+    {
+        if (!round.active) continue;
+
+        round.previous = round.position;
+        if (round.rocket)
+        {
+            // Rocket motor: strong early thrust along the current velocity
+            // vector, then a coasting ballistic finish.
+            float speed = Vector3Length(round.velocity);
+            if (speed > 1.0f && round.life > 10.0f)
+            {
+                Vector3 thrust = (round.velocity/speed)*55.0f;
+                round.velocity += thrust*dt;
+            }
+            round.velocity.y -= kGravity*0.35f*dt;
+            if (GetRandomValue(0, 100) < 55)
+                effects.SpawnSmoke(round.position, round.velocity*0.05f, 0.5f, 0.35f, Color{200, 200, 195, 90});
+        }
+        else
+        {
+            // Free-fall bomb: gravity in full, a whisper of drag.
+            round.velocity.y -= kGravity*dt;
+            round.velocity = round.velocity*(1.0f - 0.02f*dt);
+        }
+        round.position += round.velocity*dt;
+        round.life -= dt;
+
+        if (round.life <= 0.0f)
+        {
+            round.active = false;
+            continue;
+        }
+
+        // Rockets proximity-detonate against aircraft: they are direct-fire
+        // weapons, so a near miss still bursts. Bombs only ever hit the ground.
+        bool detonate = false;
+        Vector3 detonation = round.position;
+        if (round.rocket)
+        {
+            for (Aircraft& target : aircraft)
+            {
+                if (!target.active || target.faction == round.faction || target.id == round.ownerId) continue;
+                if (Vector3Distance(target.position, round.position) < 9.0f)
+                {
+                    detonate = true;
+                    detonation = round.position;
+                    break;
+                }
+            }
+        }
+        if (!detonate && round.position.y <= 0.0f)
+        {
+            detonate = true;
+            detonation = {round.position.x, 0.0f, round.position.z};
+        }
+        if (!detonate) continue;
+
+        round.active = false;
+        effects.SpawnExplosion(detonation, {0.0f, 0.0f, 0.0f}, round.rocket ? 1.2f : 2.6f);
+        if (round.ownerId == 0 && explosionSound.frameCount > 0) PlaySound(explosionSound);
+        // Ground bursts throw a dirt column; the scale sells the payload.
+        if (detonation.y < 1.0f)
+        {
+            Color dirtColor = {96, 74, 48, 130};
+            for (int i = 0; i < (round.rocket ? 3 : 9); ++i)
+                effects.SpawnSmoke(detonation, {RandomFloat(-6.0f, 6.0f), RandomFloat(9.0f, 22.0f), RandomFloat(-6.0f, 6.0f)},
+                                   1.6f, round.rocket ? 1.4f : 3.2f, dirtColor);
+        }
+
+        // Single damage application through the shared radial rule (shield
+        // absorption, toughness scaling, part loss), with the player-credit
+        // bookkeeping snapshotted around it.
+        std::vector<bool> criticalBefore(aircraft.size(), false);
+        for (size_t i = 0; i < aircraft.size(); ++i) criticalBefore[i] = IsAircraftCriticallyDamaged(aircraft[i]);
+        ApplyRadialDamage(detonation, round.blastRadius, round.damage, aircraft, round.faction, effects, AircraftDamageSource::Missile, nullptr);
+        bool criticalCredit = false;
+        if (round.ownerId == 0)
+        {
+            for (size_t i = 0; i < aircraft.size(); ++i)
+            {
+                Aircraft& target = aircraft[i];
+                if (!target.active || target.player || target.faction == round.faction) continue;
+                if (Vector3Distance(target.position, detonation) > round.blastRadius) continue;
+                target.damagedByPlayer = true;
+                target.hitFlashTimer = 0.5f;
+                if (!criticalBefore[i] && IsAircraftCriticallyDamaged(target)) target.criticallyDamagedByPlayer = true;
+                ++playerHitCount;
+                criticalCredit = true;
+            }
+        }
+
+        float structural = DamageAirfieldsAt(detonation, round.blastRadius, round.airfieldDamage);
+        if (round.ownerId == 0 && (criticalCredit || structural > 0.0f)) hitMarkerTimer = 0.25f;
+    }
+
+    ordnance.erase(std::remove_if(ordnance.begin(), ordnance.end(), [](const Ordnance& round) {
+        return !round.active;
+    }), ordnance.end());
 }
 
 
@@ -1952,6 +2161,31 @@ TerrainVisuals CreateTerrainVisuals()
 
     UnloadImage(grassImage);
     UnloadImage(soilImage);
+
+    // raylib draws models with their own material shader, so BeginShaderMode
+    // never reaches DrawModel content — the terrain must carry the world
+    // shader in its materials explicitly. Without this the ground renders
+    // with the flat default shader: no sun/ambient grading, no fog response,
+    // and none of the earthy tone correction the shader applies to upward
+    // faces. Primitives (cubes, cylinders) already used the mode shader,
+    // which is why buildings and tanks graded differently from the grass.
+    if (g_worldShader.id != 0)
+    {
+        auto assignShader = [](Model& model)
+        {
+            for (int m = 0; m < model.materialCount; ++m) model.materials[m].shader = g_worldShader;
+        };
+        assignShader(terrain.grassModel);
+        assignShader(terrain.runwayModel);
+        assignShader(terrain.hedgeModel);
+        for (Model& chunk : terrain.clutterChunks) assignShader(chunk);
+        for (GroundPatch& patch : terrain.patches) assignShader(patch.model);
+        for (Model& building : terrain.buildingModels)
+        {
+            if (building.meshCount > 0) assignShader(building);
+        }
+    }
+
     terrain.loaded = true;
     return terrain;
 }

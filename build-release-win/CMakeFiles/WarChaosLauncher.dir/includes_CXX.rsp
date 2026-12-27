@@ -1,1 +1,1 @@
--isystem "/Applications/ww2-dogfight/vendor/win64/include"
+-I"/Applications/ww2-dogfight/vendor/include" -isystem "/Applications/ww2-dogfight/vendor/win64/include"

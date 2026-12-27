@@ -75,9 +75,16 @@ std::string gCloudCallsign;
 std::string gCloudUserId;
 std::string gCloudAccessToken;
 std::string gCloudStatus;
+std::string gCloudRole;
 std::atomic<bool> gCloudBusy{false};
 bool gCloudLoadDone = false;
 bool gCloudIsDeveloper = false;
+int g_ordnanceBombs = 0;
+int g_ordnanceRockets = 0;
+TutorialState g_tutorial;
+bool g_tutorialDone = false;
+bool g_cloudHasTutorial = false;
+bool g_cloudHasOrdnance = false;
 
 std::string CloudEmailForCallsign(const std::string& callsign)
 {
@@ -115,7 +122,9 @@ bool ParseProfilesPayload(const std::string& resp,
                           int& thunderMetal,
                           unsigned long long& unlockedMask,
                           unsigned long long& tankMask,
-                          bool& isDeveloper)
+                          bool& isDeveloper,
+                          std::string& role,
+                          std::string& fighterUpgrades)
 {
     try
     {
@@ -127,10 +136,28 @@ bool ParseProfilesPayload(const std::string& resp,
         }
         if (!value.is_object()) return false;
 
-        thunderMetal = value.value("thunder_metal", 0);
-        unlockedMask = static_cast<unsigned long long>(value.value("unlocked_aircraft", 0ULL));
-        tankMask = static_cast<unsigned long long>(value.value("unlocked_tanks", 0ULL));
-        isDeveloper = value.value("is_dev", false);
+        // Null-safe scalar extraction: a NULL column must never abort the whole
+        // profile load. The unlock bitmasks live in signed int8 columns, so a
+        // fully unlocked roster arrives as a negative number whose bits must be
+        // preserved exactly (bit 63 = vehicle index 63).
+        auto readInt = [&value](const char* key, long long fallback) -> long long
+        {
+            if (!value.contains(key) || !value[key].is_number()) return fallback;
+            return value[key].get<long long>();
+        };
+
+        thunderMetal = static_cast<int>(readInt("thunder_metal", 0));
+        unlockedMask = static_cast<unsigned long long>(readInt("unlocked_aircraft", 0));
+        tankMask = static_cast<unsigned long long>(readInt("unlocked_tanks", 0));
+        isDeveloper = value.contains("is_dev") && value["is_dev"].is_boolean() && value["is_dev"].get<bool>();
+        if (value.contains("role") && value["role"].is_string())
+            role = value["role"].get<std::string>();
+
+        // fighter_upgrades is a 256-char string of digits 0-3: [spec][line].
+        if (value.contains("fighter_upgrades") && value["fighter_upgrades"].is_string())
+        {
+            fighterUpgrades = value["fighter_upgrades"].get<std::string>();
+        }
 
         // tank_upgrades is a 256-char string of digits 0-3: [spec][line].
         if (value.contains("tank_upgrades") && value["tank_upgrades"].is_string())
@@ -143,6 +170,22 @@ bool ParseProfilesPayload(const std::string& resp,
             }
         }
 
+        // Optional columns: their presence in the row JSON proves the column
+        // exists in the table, so the PATCH may safely include them. Missing
+        // columns degrade gracefully (in-session progress only).
+        g_cloudHasOrdnance = value.contains("ordnance");
+        g_cloudHasTutorial = value.contains("tutorial_done");
+        if (g_cloudHasTutorial && value["tutorial_done"].is_boolean())
+            g_tutorialDone = g_tutorialDone || value["tutorial_done"].get<bool>();
+        if (g_cloudHasOrdnance && value["ordnance"].is_string())
+        {
+            const std::string ordnance = value["ordnance"].get<std::string>();
+            if (ordnance.size() >= 6)
+            {
+                g_ordnanceBombs = std::clamp((ordnance[0] - '0') * 100 + (ordnance[1] - '0') * 10 + (ordnance[2] - '0'), 0, 999);
+                g_ordnanceRockets = std::clamp((ordnance[3] - '0') * 100 + (ordnance[4] - '0') * 10 + (ordnance[5] - '0'), 0, 999);
+            }
+        }
         return true;
     }
     catch (...) {}
@@ -357,6 +400,7 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
 {
     if (!gCloudLoggedIn || gCloudUserId.empty()) return;
     gCloudIsDeveloper = false;
+    gCloudRole.clear();
     std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
     std::string cmd = "curl -s " + ShellQuote(url.c_str()) +
                       " -H \"apikey: " + kSupabaseKey + "\" " +
@@ -366,8 +410,18 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     if (resp.empty()) return;
 
     bool isDeveloper = false;
-    if (!ParseProfilesPayload(resp, thunderMetal, unlockedMask, tankMask, isDeveloper)) return;
+    std::string role;
+    std::string fighterUpgrades;
+    if (!ParseProfilesPayload(resp, thunderMetal, unlockedMask, tankMask, isDeveloper, role, fighterUpgrades)) return;
     gCloudIsDeveloper = isDeveloper;
+    gCloudRole = role;
+
+    // Apply fighter_upgrades from the cloud profile.
+    if (!fighterUpgrades.empty() && fighterUpgrades.size() >= 64 * 4)
+    {
+        for (int i = 0; i < 64 * 4; ++i)
+            g_fighterUpgrades[i / 4][i % 4] = static_cast<unsigned char>(std::min(3, fighterUpgrades[i] - '0'));
+    }
 
     gCloudStatus = "Cloud save loaded";
 }
@@ -376,21 +430,43 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
 {
     if (!gCloudLoggedIn || gCloudUserId.empty()) return;
 
-    std::string upgrades;
-    upgrades.reserve(256);
+    std::string tankUpgrades;
+    tankUpgrades.reserve(256);
     for (int i = 0; i < 64; ++i)
         for (int line = 0; line < 4; ++line)
-            upgrades += static_cast<char>('0' + g_tankUpgrades[i][line]);
+            tankUpgrades += static_cast<char>('0' + g_tankUpgrades[i][line]);
+
+    std::string fighterUpgrades;
+    fighterUpgrades.reserve(256);
+    for (int i = 0; i < 64; ++i)
+        for (int line = 0; line < 4; ++line)
+            fighterUpgrades += static_cast<char>('0' + g_fighterUpgrades[i][line]);
 
     const std::string userId = gCloudUserId;
     const std::string accessToken = gCloudAccessToken;
 
+    // Encode the ordnance stockpile as 6 digits: 3-digit bomb + 3-digit rocket.
+    char ordnance[7];
+    snprintf(ordnance, sizeof(ordnance), "%03d%03d",
+             std::clamp(g_ordnanceBombs, 0, 999), std::clamp(g_ordnanceRockets, 0, 999));
+
     // Build the patch body with nlohmann::json (correct escaping, no manual string concat).
+    // NOTE: is_dev and role are intentionally NOT written here — they are account
+    // attributes managed server-side, not player-editable progress.
+    // The unlock bitmasks are signed int8 columns: bit 63 (vehicle index 63) makes
+    // the unsigned value exceed the int8 range, so the identical bit pattern is
+    // sent as a negative signed number. Owner accounts keep their real bitmasks
+    // untouched here — the unlock-all is purely client-side.
+    const long long signedAircraft = static_cast<long long>(unlockedMask);
+    const long long signedTanks = static_cast<long long>(tankMask);
     json patchBody;
     patchBody["thunder_metal"] = thunderMetal;
-    patchBody["unlocked_aircraft"] = unlockedMask;
-    patchBody["unlocked_tanks"] = tankMask;
-    patchBody["tank_upgrades"] = upgrades;
+    patchBody["unlocked_aircraft"] = signedAircraft;
+    patchBody["unlocked_tanks"] = signedTanks;
+    patchBody["tank_upgrades"] = tankUpgrades;
+    patchBody["fighter_upgrades"] = fighterUpgrades;
+    if (g_cloudHasOrdnance) patchBody["ordnance"] = ordnance;
+    if (g_cloudHasTutorial) patchBody["tutorial_done"] = g_tutorialDone;
     std::string patchJson = patchBody.dump();
 
     std::string patchUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles?id=eq." + userId;
@@ -399,9 +475,12 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
     json upsertBody;
     upsertBody["id"] = userId;
     upsertBody["thunder_metal"] = thunderMetal;
-    upsertBody["unlocked_aircraft"] = unlockedMask;
-    upsertBody["unlocked_tanks"] = tankMask;
-    upsertBody["tank_upgrades"] = upgrades;
+    upsertBody["unlocked_aircraft"] = signedAircraft;
+    upsertBody["unlocked_tanks"] = signedTanks;
+    upsertBody["tank_upgrades"] = tankUpgrades;
+    upsertBody["fighter_upgrades"] = fighterUpgrades;
+    if (g_cloudHasOrdnance) upsertBody["ordnance"] = ordnance;
+    if (g_cloudHasTutorial) upsertBody["tutorial_done"] = g_tutorialDone;
     std::string upsertJson = upsertBody.dump();
     std::string upsertUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles";
 
@@ -425,6 +504,7 @@ int g_locUvOffL = -1;
 int g_locUvOffR = -1;
 
 TankKillAnalysis g_killAnalysis;
+std::vector<Airfield>* gAirfields = nullptr;
 std::vector<TankObstacle>* gTankObstacles = nullptr;
 int g_dbgTankShotsFired = 0;
 int g_dbgTankHits = 0;
@@ -591,6 +671,9 @@ void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player,
     aircraft.missilesLong = longLoadout;
     // Jets carry flare countermeasures; piston aircraft predate them.
     aircraft.flaresRemaining = GetAircraftSpec(specIndex).propulsion == PropulsionType::Jet ? 24 : 0;
+    // Countermeasures/Avionics upgrade (fighter_upgrades line 3) adds flares.
+    if (player)
+        aircraft.flaresRemaining += 8*g_fighterUpgrades[specIndex][3];
     if (HasEnergyShield(GetAircraftSpec(specIndex))) aircraft.shield = kEnergyShieldMax;
     aircraft.missileCooldown = player ? 0.0f : RandomFloat(9.0f, 16.0f);
     aircraft.aiPhase = RandomFloat(0.0f, 10.0f);
@@ -819,6 +902,8 @@ bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
 
 unsigned char g_tankUpgrades[64][4] = {};
 
+unsigned char g_fighterUpgrades[64][4] = {};
+
 // Upgrade costs scale with machine tier and level — endgame machines demand
 // endgame earnings. Level 1 is cheap enough to taste, level 3 is an investment.
 int GetTankUpgradeCost(int specIndex, int line)
@@ -827,6 +912,16 @@ int GetTankUpgradeCost(int specIndex, int line)
     if (level >= 3) return 0;   // maxed
     int tier = GetTankSpec(specIndex).tier;
     static const int base[4] = {1200, 1600, 900, 700};
+    return base[line]*(level + 1)*tier;
+}
+
+// Fighter upgrade costs mirror the tank system but scale with aircraft tier.
+int GetFighterUpgradeCost(int specIndex, int line)
+{
+    int level = g_fighterUpgrades[specIndex][line];
+    if (level >= 3) return 0;   // maxed
+    int tier = GetAircraftSpec(specIndex).tier;
+    static const int base[4] = {1000, 1400, 900, 800};
     return base[line]*(level + 1)*tier;
 }
 
@@ -856,6 +951,22 @@ void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned 
             for (int i = 0; i < 64*4 && p[i] != 0 && p[i] != '\n'; ++i)
                 g_tankUpgrades[i/4][i%4] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
         }
+        if (line.rfind("fighter_upgrades=", 0) == 0)
+        {
+            const char* p = line.c_str() + 17;
+            for (int i = 0; i < 64*4 && p[i] != 0 && p[i] != '\n'; ++i)
+                g_fighterUpgrades[i/4][i%4] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
+        }
+        if (line.rfind("ordnance=", 0) == 0)
+        {
+            int bombs = 0, rockets = 0;
+            if (sscanf(line.c_str() + 9, "%d,%d", &bombs, &rockets) == 2)
+            {
+                g_ordnanceBombs = std::clamp(bombs, 0, 999);
+                g_ordnanceRockets = std::clamp(rockets, 0, 999);
+            }
+        }
+        if (line.rfind("tutorial_done=", 0) == 0) g_tutorialDone = std::atoi(line.c_str() + 14) != 0;
     }
 }
 
@@ -873,6 +984,13 @@ void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned lo
         for (int line = 0; line < 4; ++line)
             file << static_cast<int>(g_tankUpgrades[i][line]);
     file << "\n";
+    file << "fighter_upgrades=";
+    for (int i = 0; i < 64; ++i)
+        for (int line = 0; line < 4; ++line)
+            file << static_cast<int>(g_fighterUpgrades[i][line]);
+    file << "\n";
+    file << "ordnance=" << std::clamp(g_ordnanceBombs, 0, 999) << "," << std::clamp(g_ordnanceRockets, 0, 999) << "\n";
+    file << "tutorial_done=" << (g_tutorialDone ? 1 : 0) << "\n";
 
     // Also push to Supabase when logged into a cloud account (detached, non-blocking).
     if (gCloudLoggedIn && !gCloudUserId.empty())

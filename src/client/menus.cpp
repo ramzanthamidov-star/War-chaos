@@ -297,11 +297,17 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
     DrawText(TextFormat("THUNDER METAL  %05d", thunderMetal), screenWidth - 280, 30, 22, GOLD);
     DrawText(kGameVersion, screenWidth - 280, 54, 16, Color{150, 160, 162, 180});
 
-    // Logged-in callsign in the top-left corner.
+    // Logged-in callsign in the top-left corner, with the golden #OWNER badge
+    // when the account is the owner (is_dev, role=owner, or the owner user id).
     if (!callsign.empty())
     {
-        DrawText(TextFormat("PILOT: %s", callsign.c_str()), 24, 32, 18, GOLD);
-        if (DeveloperUnlockAll()) DrawText("DEVELOPER ACCESS", 24, 56, 14, Color{255, 120, 64, 255});
+        const char* pilotText = TextFormat("PILOT: %s", callsign.c_str());
+        DrawText(pilotText, 24, 32, 18, GOLD);
+        if (IsOwnerAccount())
+        {
+            DrawOwnerBadge(24 + MeasureText(pilotText, 18) + 10, 33, 14);
+            DrawText("ALL VEHICLES UNLOCKED", 24, 56, 14, Color{255, 215, 0, 200});
+        }
     }
 
     // Pixel-art logo: drawn with point filtering so the pixels stay crisp.
@@ -408,6 +414,8 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
 
     DrawText("Left/Right: choose division   |   Enter/click: open tree   |   Esc: quit",
              24, screenHeight - 30, 13, Color{150, 160, 162, 200});
+    const char* supportText = "Support & Bug Reports: warchaossupport@duck.com";
+    DrawText(supportText, screenWidth - MeasureText(supportText, 13) - 24, screenHeight - 30, 13, Color{150, 160, 162, 170});
 }
 
 
@@ -451,6 +459,14 @@ Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight)
 }
 
 
+
+// Workshop rects are captured as the sidebar draws itself every frame: the
+// content flows top-down with variable height, so the only positions that are
+// guaranteed to match the pixels are the ones the draw pass itself used.
+// Clicks therefore hit-test against last frame's capture — exact in practice,
+// because the layout only moves when the selection changes.
+static Rectangle s_fighterRects[4] = {};
+static Rectangle s_ordnanceRects[2] = {};
 
 void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation)
 {
@@ -596,7 +612,7 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
     // Hangar preview viewport: the rotating aircraft is rendered offscreen in
     // the menu loop because BeginMode3D always resets the viewport to the full
     // window, which would escape any scissored sub-rectangle.
-    float previewHeight = std::min(sidebar.height*0.36f, 300.0f);
+    float previewHeight = std::min(sidebar.height*0.25f, 210.0f);
     Rectangle previewRect = {sidebar.x + 14.0f, sidebar.y + 92.0f, sidebar.width - 28.0f, previewHeight};
     Rectangle previewSource = {0.0f, 0.0f, static_cast<float>(previewTexture.width), -static_cast<float>(previewTexture.height)};
     DrawTexturePro(previewTexture, previewSource, previewRect, {0.0f, 0.0f}, 0.0f, WHITE);
@@ -661,13 +677,79 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
         lineY += 20;
     }
 
-    // Status line just above the start button.
-    Rectangle startButton = GetStartButtonRect(screenWidth, screenHeight);
+    // ---- Fighter Upgrades workshop (fighter_upgrades column) ----
     if (selectedUnlocked)
     {
-        DrawText("STATUS: READY FOR SORTIE", sideX, static_cast<int>(startButton.y) - 30, 14, Color{95, 215, 120, 255});
+        static const char* fighterNames[4] = {"ENGINE", "AIRFRAME", "WEAPONS", "TACTICS"};
+        Vector2 mpos = GetMousePosition();
+        // 2x2 grid flowing directly under the armament list: the sidebar has
+        // no room for four full-width rows, and caching the cells as they are
+        // drawn keeps the click handling in exact agreement with the pixels.
+        int upgradeY = lineY + 8;
+        DrawText("FIGHTER UPGRADES", sideX, upgradeY, 13, GOLD);
+        DrawText("engine spd  airframe turn+hp  weapons fire  tactics flares", sideX + 130, upgradeY + 2, 10, Color{130, 128, 116, 255});
+        upgradeY += 20;
+        float cellWidth = (sideWidth - 8.0f)*0.5f;
+        for (int line = 0; line < 4; ++line)
+        {
+            int gridX = line%2;
+            int gridY = line/2;
+            Rectangle cell = {static_cast<float>(sideX) + gridX*(cellWidth + 8.0f),
+                              static_cast<float>(upgradeY) + gridY*30.0f, cellWidth, 26.0f};
+            s_fighterRects[line] = cell;
+            int rx = static_cast<int>(cell.x);
+            int ry = static_cast<int>(cell.y);
+            int rw = static_cast<int>(cell.width);
+            int fLevel = g_fighterUpgrades[selectedSpecIndex][line];
+            int fCost = GetFighterUpgradeCost(selectedSpecIndex, line);
+            bool fMaxed = fLevel >= 3;
+            bool fAffordable = !fMaxed && thunderMetal >= fCost;
+            bool fHover = CheckCollisionPointRec(mpos, cell);
+            DrawRectangle(rx, ry, rw, 26, fHover && fAffordable ? Color{52, 58, 38, 255} : Color{30, 34, 26, 255});
+            DrawRectangleLines(rx, ry, rw, 26, fAffordable ? Color{150, 170, 100, 255} : Color{80, 84, 70, 255});
+            DrawText(fighterNames[line], rx + 7, ry + 3, 11, fAffordable ? Color{230, 230, 205, 255} : Color{150, 150, 140, 255});
+            for (int p = 0; p < 3; ++p)
+                DrawRectangle(rx + 7 + p*12, ry + 16, 9, 6, p < fLevel ? Color{255, 200, 90, 255} : Color{64, 64, 58, 255});
+            const char* fCostText = fMaxed ? "MAX" : TextFormat("%d", fCost);
+            DrawText(fCostText, rx + rw - MeasureText(fCostText, 12) - 7, ry + 7, 12,
+                     fMaxed ? Color{255, 200, 90, 255} : (fAffordable ? GOLD : Color{150, 110, 80, 255}));
+        }
+        lineY = upgradeY + 62;
     }
-    else
+
+    // ---- Ordnance shop (account-wide stockpile, cloud-persisted) ----
+    // Flows directly under the workshop content, cells cached for the clicks.
+    {
+        Vector2 mpos = GetMousePosition();
+        DrawText("ORDNANCE", sideX, lineY + 4, 13, GOLD);
+        float cellWidth = (sideWidth - 8.0f)*0.5f;
+        for (int line = 0; line < 2; ++line)
+        {
+            Rectangle cell = {static_cast<float>(sideX) + line*(cellWidth + 8.0f),
+                              static_cast<float>(lineY) + 24.0f, cellWidth, 26.0f};
+            s_ordnanceRects[line] = cell;
+            int rx = static_cast<int>(cell.x);
+            int ry = static_cast<int>(cell.y);
+            int rw = static_cast<int>(cell.width);
+            bool bombs = line == 0;
+            int stock = bombs ? g_ordnanceBombs : g_ordnanceRockets;
+            int packSize = bombs ? kBombPackSize : kRocketPackSize;
+            int cost = bombs ? kBombPackCost : kRocketPackCost;
+            bool affordable = thunderMetal >= cost;
+            bool hover = CheckCollisionPointRec(mpos, cell);
+            DrawRectangle(rx, ry, rw, 26, hover && affordable ? Color{58, 48, 30, 255} : Color{34, 30, 24, 255});
+            DrawRectangleLines(rx, ry, rw, 26, affordable ? Color{190, 150, 90, 255} : Color{86, 78, 66, 255});
+            const char* ordnanceName = bombs ? "BOMB x" : "RKT x";
+            DrawText(TextFormat("%s%d", ordnanceName, stock), rx + 7, ry + 3, 11,
+                     stock > 0 ? Color{255, 200, 110, 255} : Color{150, 142, 128, 255});
+            const char* costText = TextFormat("+%d/%dTM", packSize, cost);
+            DrawText(costText, rx + 7, ry + 15, 10, affordable ? GOLD : Color{150, 110, 80, 255});
+        }
+    }
+
+    // Status line just above the start button.
+    Rectangle startButton = GetStartButtonRect(screenWidth, screenHeight);
+    if (!selectedUnlocked)
     {
         int cost = GetAircraftUnlockCost(selected);
         bool affordable = thunderMetal >= cost;
@@ -789,7 +871,20 @@ void DrawLanLobby(int screenWidth, int screenHeight, const LanSession& lan, int 
     {
         int y = 190 + row*66;
         const AircraftSpec& rowAircraft = GetAircraftSpec(rowSpec);
-        DrawText(TextFormat("P%d", netId), static_cast<int>(panel.x) + 26, y, 20, GOLD);
+        const char* idText = TextFormat("P%d", netId);
+        DrawText(idText, static_cast<int>(panel.x) + 26, y, 20, GOLD);
+        // Golden #OWNER badge for the owner's row: the local row uses the
+        // account flags directly, remote rows use the identity from their join.
+        bool rowOwner = isSelf ? IsOwnerAccount() : false;
+        if (!rowOwner && !isSelf)
+        {
+            for (const LanPeer& peer : lan.peers)
+            {
+                if (peer.netId == netId && LanPeerIsOwner(peer)) { rowOwner = true; break; }
+            }
+        }
+        // The badge sits under the net id where the row is otherwise empty.
+        if (rowOwner) DrawOwnerBadge(static_cast<int>(panel.x) + 26, y + 26, 12);
         DrawText(rowAircraft.name, static_cast<int>(panel.x) + 90, y, 19, RAYWHITE);
         DrawText(GetNationName(rowAircraft.nation), static_cast<int>(panel.x) + 90, y + 26, 13,
                  GetNationInterfaceColor(rowAircraft.nation));
@@ -957,6 +1052,22 @@ Rectangle GetUpgradeButtonRect(int screenWidth, int screenHeight, int line)
     return {lx + 16.0f, rowY, static_cast<float>(panelW) - 32.0f, 34.0f};
 }
 
+Rectangle GetFighterUpgradeButtonRect(int screenWidth, int screenHeight, int line)
+{
+    (void)screenWidth;
+    (void)screenHeight;
+    if (line < 0 || line > 3) return {};
+    return s_fighterRects[line];
+}
+
+Rectangle GetOrdnanceButtonRect(int screenWidth, int screenHeight, int line)
+{
+    (void)screenWidth;
+    (void)screenHeight;
+    if (line < 0 || line > 1) return {};
+    return s_ordnanceRects[line];
+}
+
 // The pre-battle lobby: the last screen before the shooting starts. Left panel
 // is your machine's full dossier plus the thunder-metal upgrade workshop,
 // right panel is everything intelligence knows about the opposition and the
@@ -1070,7 +1181,7 @@ void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Natio
     DrawText("conceals flanking moves. Houses stop shells; groves only hide you.", rx, ry, 15, Color{200, 195, 182, 255}); ry += 30;
 
     DrawText("W/S drive  A/D steer  mouse turret  LMB cannon  SPACE mg", rx, ry, 14, Color{140, 136, 122, 255}); ry += 20;
-    DrawText("1/2/3 shells  V gunner sight  R restart", rx, ry, 14, Color{140, 136, 122, 255});
+    DrawText("1/2/3 shells  V gunner sight", rx, ry, 14, Color{140, 136, 122, 255});
 
     // ---- Deploy bar ----
     int btnW = 320, btnH = 56;

@@ -67,6 +67,27 @@ void LanBroadcastToClients(LanSession& lan, const void* packet, size_t size)
 
 
 
+// Stamp the sender's owner/developer identity onto a join packet so every peer
+// can render the golden #OWNER badge. isDev is the single source of truth
+// (it already covers is_dev, role=="owner" and the owner's user id); the role
+// string rides along for display/debug purposes.
+void LanFillJoinIdentity(LanJoinPacket& join)
+{
+    join.isDev = IsOwnerAccount() ? 1 : 0;
+    strncpy(join.role, gCloudRole.c_str(), sizeof(join.role) - 1);
+    join.role[sizeof(join.role) - 1] = '\0';
+}
+
+
+
+// True when a remote peer should wear the golden #OWNER badge.
+bool LanPeerIsOwner(const LanPeer& peer)
+{
+    return peer.isDev != 0 || peer.role == "owner";
+}
+
+
+
 sockaddr_in LanMakeAddress(const std::string& ip, int port)
 {
     sockaddr_in address = {};

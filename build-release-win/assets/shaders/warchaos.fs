@@ -134,8 +134,12 @@ void main()
         // The raw scan is nursery-poster saturated; real pasture is olive.
         // Partial desaturation plus a slight darken, ground surfaces only.
         float lum = dot(albedo.rgb, vec3(0.299, 0.587, 0.114));
-        albedo.rgb = mix(albedo.rgb, vec3(lum), 0.22*upness);
-        albedo.rgb *= 1.0 - 0.10*upness;
+        albedo.rgb = mix(albedo.rgb, vec3(lum), 0.38*upness);
+        // Pull the surviving green toward olive-khaki pasture: blue bleeds off
+        // fastest, red is preserved, and the whole ground plane darkens into
+        // the earthy range instead of the raw scan's vivid green.
+        albedo.rgb *= mix(vec3(1.0), vec3(1.02, 0.95, 0.84), upness);
+        albedo.rgb *= 1.0 - 0.16*upness;
         float patch = fbm2(rp*0.023);
         float patch2 = fbm2(rp*0.061 + vec2(97.0, 43.0));
         float toneShift = (patch - 0.5)*0.9 + (patch2 - 0.5)*0.5;

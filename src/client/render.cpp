@@ -750,7 +750,7 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 {
     if (terrain.loaded)
     {
-        DrawModel(terrain.grassModel, {0.0f, -0.12f, 0.0f}, 1.0f, Color{245, 248, 240, 255});
+        DrawModel(terrain.grassModel, {0.0f, -0.12f, 0.0f}, 1.0f, Color{232, 226, 208, 255});
 
         // Field patches are authored for viewing from altitude: seen from
         // ground level they read as giant flat blotches that bury the real
@@ -1041,6 +1041,15 @@ void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& playe
     {
         DrawText(TextFormat("FLR %d", player.flaresRemaining), hudX, screenHeight - 35, 18,
                  player.flaresRemaining > 0 ? Color{255, 190, 90, 255} : Color{120, 128, 132, 255});
+        hudX += 76;
+    }
+    // Ordnance counters: what is on the wings right now, dimmed when empty.
+    {
+        DrawText(TextFormat("BMB %d", player.bombsCarried), hudX, screenHeight - 35, 18,
+                 player.bombsCarried > 0 ? Color{255, 150, 70, 255} : Color{120, 128, 132, 255});
+        hudX += 76;
+        DrawText(TextFormat("RKT %d", player.rocketsCarried), hudX, screenHeight - 35, 18,
+                 player.rocketsCarried > 0 ? Color{255, 220, 110, 255} : Color{120, 128, 132, 255});
     }
 
     // Fuel as a clock: one hour at full throttle, longer if you cruise.
@@ -1152,7 +1161,26 @@ void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, i
                         : TextFormat("%s  %dm", targetSpec.name, static_cast<int>(distance)))
             : (friendly ? TextFormat("ALLY  %dm", static_cast<int>(distance))
                         : TextFormat("%dm", static_cast<int>(distance)));
-        DrawText(targetLabel, static_cast<int>(screenPosition.x) + 12, static_cast<int>(screenPosition.y) + 8, 12, markerColor);
+        int labelX = static_cast<int>(screenPosition.x) + 12;
+        int labelY = static_cast<int>(screenPosition.y) + 8;
+        // LAN nametag: remote pilots are identified by their net id above the
+        // spec label, with the golden #OWNER badge when the peer is the owner.
+        if (target.remoteControlled && target.netId > 0)
+        {
+            const char* nameText = TextFormat("P%d", target.netId);
+            int nameY = labelY - 16;
+            DrawText(nameText, labelX, nameY, 12, Color{235, 235, 220, 230});
+            bool peerOwner = false;
+            if (gLanSession != nullptr)
+            {
+                for (const LanPeer& peer : gLanSession->peers)
+                {
+                    if (peer.netId == target.netId && LanPeerIsOwner(peer)) { peerOwner = true; break; }
+                }
+            }
+            if (peerOwner) DrawOwnerBadge(labelX + MeasureText(nameText, 12) + 6, nameY, 11);
+        }
+        DrawText(targetLabel, labelX, labelY, 12, markerColor);
         if (target.id == missileTargetId)
         {
             DrawCircleLines(static_cast<int>(screenPosition.x), static_cast<int>(screenPosition.y), 19, Color{95, 220, 255, 230});
@@ -1255,11 +1283,111 @@ void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, c
 
 
 
+// Falling bombs and rocket motor streaks. Small geometry, big visibility:
+// bombs are dark cylinders with box fins, rockets thin bright darts.
+void DrawOrdnance(const std::vector<Ordnance>& ordnance)
+{
+    for (const Ordnance& round : ordnance)
+    {
+        if (!round.active) continue;
+        float speed = Vector3Length(round.velocity);
+        if (speed < 1.0f) continue;
+        Vector3 dir = round.velocity/speed;
+        if (round.rocket)
+        {
+            Vector3 nose = round.position + dir*1.4f;
+            Vector3 tail = round.position - dir*1.4f;
+            DrawCylinderEx(tail, nose, 0.09f, 0.05f, 6, Color{190, 192, 186, 255});
+            DrawSphere(round.position - dir*1.5f, 0.16f, Color{255, 200, 90, 220});
+        }
+        else
+        {
+            Vector3 nose = round.position + dir*1.1f;
+            Vector3 tailPos = round.position - dir*1.1f;
+            DrawCylinderEx(tailPos, nose, 0.32f, 0.22f, 8, Color{64, 68, 58, 255});
+            // Box fins at the tail, the classic bomb silhouette.
+            Vector3 fin = tailPos - dir*0.3f;
+            DrawCubeV(fin, {0.9f, 0.08f, 0.5f}, Color{58, 62, 52, 255});
+        }
+    }
+}
+
+
+
+// World-anchored airfield markers with structural health bars: the hostile
+// complex in strike-red with its remaining HP, home in blue. These are the
+// objectives of the air war — always visible, no spotting required.
+void DrawAirfieldMarkers(Camera3D camera, const std::vector<Airfield>& airfields, int playerFaction, int screenWidth, int screenHeight)
+{
+    Vector3 cameraForward = SafeNormalize(camera.target - camera.position, {0.0f, 0.0f, -1.0f});
+    for (const Airfield& field : airfields)
+    {
+        Vector3 toField = field.position - camera.position;
+        if (Vector3DotProduct(toField, cameraForward) <= 0.0f) continue;
+        float distance = Vector3Length(toField);
+        if (distance < 60.0f) continue;   // on top of it — the bar would fill the sky
+        Vector2 screenPosition = GetWorldToScreen({field.position.x, field.position.y + 26.0f, field.position.z}, camera);
+        if (screenPosition.x < -80.0f || screenPosition.x > screenWidth + 80.0f ||
+            screenPosition.y < -80.0f || screenPosition.y > screenHeight + 80.0f) continue;
+
+        bool hostile = field.faction != playerFaction;
+        int mx = static_cast<int>(screenPosition.x);
+        int my = static_cast<int>(screenPosition.y);
+        Color markerColor = field.destroyed ? Color{120, 116, 110, 200} : (hostile ? Color{255, 120, 80, 235} : Color{90, 160, 255, 235});
+
+        // Structure glyph: a flat-topped hangar outline.
+        DrawLine(mx - 12, my + 6, mx - 12, my - 2, markerColor);
+        DrawLine(mx - 12, my - 2, mx, my - 10, markerColor);
+        DrawLine(mx, my - 10, mx + 12, my - 2, markerColor);
+        DrawLine(mx + 12, my - 2, mx + 12, my + 6, markerColor);
+        DrawLine(mx - 12, my + 6, mx + 12, my + 6, markerColor);
+
+        const char* label = field.destroyed
+            ? TextFormat("%s AIRFIELD DESTROYED", hostile ? "ENEMY" : "HOME")
+            : TextFormat("%s AIRFIELD  %.1fkm", hostile ? "ENEMY" : "HOME", distance/1000.0f);
+        DrawText(label, mx - MeasureText(label, 13)/2, my + 12, 13, markerColor);
+
+        if (!field.destroyed)
+        {
+            int barWidth = 56;
+            float fraction = std::clamp(field.hp/field.maxHp, 0.0f, 1.0f);
+            DrawRectangle(mx - barWidth/2 - 1, my + 27, barWidth + 2, 6, {10, 10, 12, 215});
+            Color fill = fraction > 0.6f ? Color{110, 220, 110, 240}
+                : (fraction > 0.3f ? Color{235, 200, 70, 240} : Color{235, 80, 60, 240});
+            if (hostile) fill = Color{255, 130, 70, 240};
+            DrawRectangle(mx - barWidth/2, my + 28, static_cast<int>(barWidth*fraction), 4, fill);
+        }
+    }
+}
+
+
+
+// Golden "#OWNER" badge drawn next to the account owner's name in menus,
+// lobby rows and 3D nametags. Returns the badge width in pixels so callers
+// can continue their layout after it.
+int DrawOwnerBadge(int x, int y, int fontSize)
+{
+    const char* text = "#OWNER";
+    int textWidth = MeasureText(text, fontSize);
+    int pad = 4;
+    int plateHeight = fontSize + 4;
+    DrawRectangleRounded({static_cast<float>(x), static_cast<float>(y - 2),
+                          static_cast<float>(textWidth + pad*2), static_cast<float>(plateHeight)},
+                         0.45f, 6, Color{38, 30, 8, 220});
+    DrawRectangleRoundedLines({static_cast<float>(x), static_cast<float>(y - 2),
+                               static_cast<float>(textWidth + pad*2), static_cast<float>(plateHeight)},
+                              0.45f, 1.0f, Color{255, 215, 0, 255});
+    DrawText(text, x + pad, y, fontSize, Color{255, 215, 0, 255});
+    return textWidth + pad*2;
+}
+
+
+
 void DrawHelpText(int screenHeight, bool cockpitView)
 {
     const char* cameraText = cockpitView ? "C cockpit" : "C chase";
-    DrawText("Mouse steer | LMB/SPACE guns | RMB/M short missile | N long missile | W/S throttle | A/D rudder", 20, 14, 16, RAYWHITE);
-    DrawText(TextFormat("%s | T tech tree | R restart | ESC quit", cameraText), 20, 34, 16, RAYWHITE);
+    DrawText("Mouse steer | LMB/SPACE guns | RMB/M short msl | N long msl | B bomb | G rocket | W/S throttle | A/D rudder", 20, 14, 16, RAYWHITE);
+    DrawText(TextFormat("%s | T tech tree | ESC quit", cameraText), 20, 34, 16, RAYWHITE);
     DrawText("Hold the mouse away from centre to turn; bring it back to centre to straighten out.", 20, screenHeight - 76, 14, Color{230, 230, 230, 170});
 }
 
