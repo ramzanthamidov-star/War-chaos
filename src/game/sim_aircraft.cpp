@@ -181,13 +181,13 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
         signedSpeed = std::max(0.0f, signedSpeed + acceleration);
         aircraft.velocity = levelForward*signedSpeed;
         aircraft.position += aircraft.velocity*dt;
-        aircraft.position.y = 1.15f;
+        aircraft.position.y = TerrainHeight(aircraft.position.x, aircraft.position.z) + 1.15f;
 
         // Rotation: once past rotation speed with the nose up, lift takes over.
         if (pitchAngle > 0.06f && signedSpeed > rotationSpeed*1.05f)
         {
             aircraft.grounded = false;
-            aircraft.position.y = 1.6f;
+            aircraft.position.y = TerrainHeight(aircraft.position.x, aircraft.position.z) + 1.6f;
             aircraft.velocity += Vector3{0.0f, 4.5f, 0.0f};
         }
         aircraft.angularRates = {0.0f, 0.0f, 0.0f};
@@ -723,10 +723,10 @@ void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft
         bullet.velocity.y -= kGravity*0.18f*dt;
         bullet.life -= dt;
 
-        if (bullet.life <= 0.0f || bullet.position.y < 0.0f)
+        if (bullet.life <= 0.0f || bullet.position.y < TerrainHeight(bullet.position.x, bullet.position.z))
         {
             bullet.active = false;
-            if (bullet.position.y < 0.0f)
+            if (bullet.position.y < TerrainHeight(bullet.position.x, bullet.position.z))
             {
                 Color dirtColor = {90, 68, 45, 70};
                 effects.SpawnSmoke(bullet.position, {0.0f, 4.0f, 0.0f}, 0.8f, 0.9f, dirtColor);
@@ -1012,7 +1012,7 @@ void UpdateFlares(std::vector<Flare>& flares, EffectSystem& effects, float dt)
     {
         if (!flare.active) continue;
         flare.life -= dt;
-        if (flare.life <= 0.0f || flare.position.y < 0.0f)
+        if (flare.life <= 0.0f || flare.position.y < TerrainHeight(flare.position.x, flare.position.z))
         {
             flare.active = false;
             continue;
@@ -1134,9 +1134,9 @@ void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircr
         }
         if (exploded) continue;
 
-        if (missile.position.y < 0.0f || missile.life <= 0.0f)
+        if (missile.position.y < TerrainHeight(missile.position.x, missile.position.z) || missile.life <= 0.0f)
         {
-            if (missile.position.y < 0.0f)
+            if (missile.position.y < TerrainHeight(missile.position.x, missile.position.z))
             {
                 ExplodeMissile(missile, aircraft, effects, explosionSound, hitMarkerTimer, playerHitTimer, nullptr, 0, playerHitCount);
             }
@@ -1297,7 +1297,7 @@ void UpdateOrdnance(std::vector<Ordnance>& ordnance, std::vector<Aircraft>& airc
                 }
             }
         }
-        if (!detonate && round.position.y <= 0.0f)
+        if (!detonate && round.position.y <= TerrainHeight(round.position.x, round.position.z))
         {
             detonate = true;
             detonation = {round.position.x, 0.0f, round.position.z};
@@ -1753,7 +1753,7 @@ void UpdateEnemyAI(Aircraft& enemy, const Aircraft* target, float dt)
 void CrashAircraft(Aircraft& aircraft, EffectSystem& effects, Sound explosionSound)
 {
     if (!aircraft.active) return;
-    effects.SpawnExplosion({aircraft.position.x, 1.5f, aircraft.position.z}, aircraft.velocity*0.25f, 1.8f);
+    effects.SpawnExplosion({aircraft.position.x, TerrainHeight(aircraft.position.x, aircraft.position.z) + 1.5f, aircraft.position.z}, aircraft.velocity*0.25f, 1.8f);
     SetSoundPitch(explosionSound, RandomFloat(0.82f, 1.05f));
     PlaySound(explosionSound);
     aircraft.active = false;
@@ -1765,12 +1765,13 @@ void CrashAircraft(Aircraft& aircraft, EffectSystem& effects, Sound explosionSou
 void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound explosionSound)
 {
     if (!aircraft.active) return;
+    float groundHeight = TerrainHeight(aircraft.position.x, aircraft.position.z);
     if (aircraft.grounded)
     {
-        aircraft.position.y = std::max(aircraft.position.y, 1.15f);
+        aircraft.position.y = std::max(aircraft.position.y, groundHeight + 1.15f);
         return;
     }
-    if (aircraft.position.y < 1.2f)
+    if (aircraft.position.y < groundHeight + 1.2f)
     {
         // Landing evaluation: a gentle, wings-level, controlled touchdown is a
         // landing rather than a crash. Anything fast, steep, or broken is not.
@@ -1783,7 +1784,7 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
         if (gentle && !wrecked)
         {
             aircraft.grounded = true;
-            aircraft.position.y = 1.15f;
+            aircraft.position.y = groundHeight + 1.15f;
             aircraft.velocity.y = 0.0f;
             aircraft.angularRates = {0.0f, 0.0f, 0.0f};
             // Only the player (and remote humans) ever land intentionally. An AI
@@ -2007,7 +2008,20 @@ TerrainVisuals CreateTerrainVisuals()
     // ~5m keeps blades near true scale (slightly enlarged reads fine at
     // combat distance). The shader adds aperiodic large-scale variation so
     // the repeat never reads as a lattice.
-    terrain.grassModel = CreateTexturedPlane(kWorldSize, kWorldSize, kWorldSize/4.0f, kWorldSize/4.0f, terrain.grassTexture);
+    // Rolling hills: a 6x6 lattice of heightfield tiles. 9000 m tiles at 128
+    // segments resolve the pasture swells at ~70 m while every tile stays
+    // under the 16-bit index ceiling.
+    terrain.grassTileCount = 6;
+    terrain.grassTileSize = kWorldSize/terrain.grassTileCount;
+    for (int tz = 0; tz < terrain.grassTileCount; ++tz)
+    {
+        for (int tx = 0; tx < terrain.grassTileCount; ++tx)
+        {
+            float ox = -kWorldSize*0.5f + tx*terrain.grassTileSize;
+            float oz = -kWorldSize*0.5f + tz*terrain.grassTileSize;
+            terrain.grassTiles.push_back(CreateTerrainHeightfield(ox, oz, terrain.grassTileSize, 128, 4.0f, terrain.grassTexture));
+        }
+    }
 
     // Five chunk variations — tiled with per-tile rotations the repetition is
     // invisible amongst noise-like clutter.
@@ -2039,7 +2053,9 @@ TerrainVisuals CreateTerrainVisuals()
     };
     auto randomRange = [&](float lo, float hi) { return lo + (hi - lo)*nextRandom(); };
     auto addBuilding = [&](int type, float x, float z, float yaw, float w, float h, float d, Color tint) {
-        terrain.buildings.push_back({{x, 0.0f, z}, yaw, {w, h, d}, type, tint});
+        // Sink foundations 0.4 m into the local slope so sills never float on
+        // a hillside edge.
+        terrain.buildings.push_back({{x, TerrainHeight(x, z) - 0.4f, z}, yaw, {w, h, d}, type, tint});
     };
 
     // Central airfield: the same buildings tanks can collide with around the home strip.
@@ -2165,7 +2181,8 @@ TerrainVisuals CreateTerrainVisuals()
 
             // Field textures have soft transparent borders, so their UVs cover the
             // whole patch instead of repeating the fade in a visible grid pattern.
-            patch.model = CreateTexturedFieldModel(width, length, patch.texture, patchIndex*13 + 5);
+            if (!terrain.grassTiles.empty()) { UnloadTexture(patch.texture); patch.texture = {}; }
+            else patch.model = CreateTexturedFieldModel(width, length, patch.texture, patchIndex*13 + 5);
             patch.position = {
                 gridX*cellSize + RandomFloat(-135.0f, 135.0f),
                 -0.055f,
@@ -2174,7 +2191,7 @@ TerrainVisuals CreateTerrainVisuals()
             patch.rotation = RandomFloat(-8.0f, 8.0f);
             if (GetRandomValue(0, 100) < 22) patch.rotation += 90.0f;
             patch.tint = WHITE;
-            terrain.patches.push_back(patch);
+            if (terrain.grassTiles.empty()) terrain.patches.push_back(patch);
 
             // Broken hedgerows make the field boundaries legible from the air and
             // disguise the transition between the textured field and grass.
@@ -2217,6 +2234,7 @@ TerrainVisuals CreateTerrainVisuals()
             for (int m = 0; m < model.materialCount; ++m) model.materials[m].shader = g_worldShader;
         };
         assignShader(terrain.grassModel);
+        for (Model& tile : terrain.grassTiles) assignShader(tile);
         assignShader(terrain.runwayModel);
         assignShader(terrain.hedgeModel);
         for (Model& chunk : terrain.clutterChunks) assignShader(chunk);

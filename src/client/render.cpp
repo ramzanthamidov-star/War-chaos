@@ -1251,6 +1251,84 @@ Texture2D LoadTerrainTexture(const char* relativePath)
 
 
 
+// Rolling-terrain heightfield tile: a grid displaced by the shared analytic
+// TerrainHeight() ground truth, with per-vertex normals derived from the
+// height gradient so slopes light correctly. raylib mesh indices are 16-bit,
+// so the world is assembled from tiles — each stays far under the 65535
+// vertex ceiling while the assembled field reaches ~70 m resolution. The
+// render mesh and every gameplay height query sample the same field: the
+// visual ground IS the physical ground.
+Model CreateTerrainHeightfield(float originX, float originZ, float tileSize, int segments,
+                               float uvWorldScale, Texture2D texture)
+{
+    int vertsPerSide = segments + 1;
+    int vertexCount = vertsPerSide*vertsPerSide;
+    int triangleCount = segments*segments*2;
+
+    Mesh mesh = {};
+    mesh.vertexCount = vertexCount;
+    mesh.triangleCount = triangleCount;
+    mesh.vertices = static_cast<float*>(MemAlloc(vertexCount*3*sizeof(float)));
+    mesh.normals = static_cast<float*>(MemAlloc(vertexCount*3*sizeof(float)));
+    mesh.texcoords = static_cast<float*>(MemAlloc(vertexCount*2*sizeof(float)));
+    mesh.indices = static_cast<unsigned short*>(MemAlloc(triangleCount*3*sizeof(unsigned short)));
+
+    float step = tileSize/segments;
+    for (int gz = 0; gz < vertsPerSide; ++gz)
+    {
+        for (int gx = 0; gx < vertsPerSide; ++gx)
+        {
+            int vi = gz*vertsPerSide + gx;
+            float wx = originX + gx*step;
+            float wz = originZ + gz*step;
+            float h = TerrainHeight(wx, wz);
+            // Vertices are authored in tile-local space so the model matrix
+            // carries the tile's world position — keeps float precision tight
+            // at the far edges of the 36 km map.
+            mesh.vertices[vi*3] = gx*step;
+            mesh.vertices[vi*3 + 1] = h;
+            mesh.vertices[vi*3 + 2] = gz*step;
+
+            // Normal from the analytic gradient — central differences at a
+            // scale slightly wider than the grid so micro-noise doesn't
+            // sparkle but every swell shades.
+            constexpr float eps = 30.0f;
+            float hx = TerrainHeight(wx + eps, wz) - TerrainHeight(wx - eps, wz);
+            float hz = TerrainHeight(wx, wz + eps) - TerrainHeight(wx, wz - eps);
+            Vector3 n = {-hx/(2.0f*eps), 1.0f, -hz/(2.0f*eps)};
+            n = Vector3Normalize(n);
+            mesh.normals[vi*3] = n.x;
+            mesh.normals[vi*3 + 1] = n.y;
+            mesh.normals[vi*3 + 2] = n.z;
+
+            mesh.texcoords[vi*2] = wx/uvWorldScale;
+            mesh.texcoords[vi*2 + 1] = wz/uvWorldScale;
+        }
+    }
+    int ti = 0;
+    for (int gz = 0; gz < segments; ++gz)
+    {
+        for (int gx = 0; gx < segments; ++gx)
+        {
+            int i00 = gz*vertsPerSide + gx;
+            int i10 = i00 + 1;
+            int i01 = i00 + vertsPerSide;
+            int i11 = i01 + 1;
+            mesh.indices[ti++] = static_cast<unsigned short>(i00);
+            mesh.indices[ti++] = static_cast<unsigned short>(i01);
+            mesh.indices[ti++] = static_cast<unsigned short>(i10);
+            mesh.indices[ti++] = static_cast<unsigned short>(i10);
+            mesh.indices[ti++] = static_cast<unsigned short>(i01);
+            mesh.indices[ti++] = static_cast<unsigned short>(i11);
+        }
+    }
+
+    UploadMesh(&mesh, false);
+    Model model = LoadModelFromMesh(mesh);
+    SetMaterialTexture(&model.materials[0], MATERIAL_MAP_DIFFUSE, texture);
+    return model;
+}
+
 Model CreateTexturedPlane(float width, float length, float repeatX, float repeatZ, Texture2D texture)
 {
     Mesh mesh = GenMeshPlane(width, length, 1, 1);
@@ -1613,7 +1691,23 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 {
     if (terrain.loaded)
     {
-        DrawModel(terrain.grassModel, {0.0f, -0.12f, 0.0f}, 1.0f, Color{232, 226, 208, 255});
+        if (!terrain.grassTiles.empty())
+        {
+            rlDisableBackfaceCulling();
+            for (int t = 0; t < static_cast<int>(terrain.grassTiles.size()); ++t)
+            {
+                int tx = t%terrain.grassTileCount;
+                int tz = t/terrain.grassTileCount;
+                Vector3 tilePos = {-kWorldSize*0.5f + tx*terrain.grassTileSize, -0.12f,
+                                   -kWorldSize*0.5f + tz*terrain.grassTileSize};
+                DrawModel(terrain.grassTiles[t], tilePos, 1.0f, Color{232, 226, 208, 255});
+            }
+            rlEnableBackfaceCulling();
+        }
+        else
+        {
+            DrawModel(terrain.grassModel, {0.0f, -0.12f, 0.0f}, 1.0f, Color{232, 226, 208, 255});
+        }
 
         // Field patches are authored for viewing from altitude: seen from
         // ground level they read as giant flat blotches that bury the real
@@ -1635,7 +1729,7 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 
         for (const HedgeRow& hedge : terrain.hedgerows)
         {
-            DrawModelEx(terrain.hedgeModel, {hedge.position.x, 0.34f, hedge.position.z}, {0.0f, 1.0f, 0.0f},
+            DrawModelEx(terrain.hedgeModel, {hedge.position.x, TerrainHeight(hedge.position.x, hedge.position.z) + 0.34f, hedge.position.z}, {0.0f, 1.0f, 0.0f},
                         hedge.rotation, {0.85f, 0.68f, hedge.length}, {31, 72, 34, 255});
         }
 
@@ -1697,7 +1791,7 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
                     unsigned hash = static_cast<unsigned>(cx*73856093 ^ cz*19349663);
                     int variation = static_cast<int>(hash%static_cast<unsigned>(terrain.clutterChunks.size()));
                     float rot = static_cast<float>((hash>>8)%4)*90.0f;
-                    DrawModelEx(terrain.clutterChunks[variation], {wx, 0.0f, wz}, {0.0f, 1.0f, 0.0f}, rot,
+                    DrawModelEx(terrain.clutterChunks[variation], {wx, TerrainHeight(wx, wz), wz}, {0.0f, 1.0f, 0.0f}, rot,
                                 {1.0f, 1.0f, 1.0f}, WHITE);
                 }
             }

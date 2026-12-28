@@ -595,6 +595,108 @@ float RandomFloat(float minimum, float maximum)
 
 
 
+// ---------------------------------------------------------------------------
+// Terrain height field. Rolling pasture hills across the 36 km map, flattened
+// analytically around every airfield strip, town and the central battlefield
+// so runways, buildings and the tank brawl keep the flat ground they were
+// authored for. The function is pure and deterministic — the render mesh,
+// aircraft crash logic, tank driving and shell impacts all sample the exact
+// same ground truth.
+// ---------------------------------------------------------------------------
+namespace
+{
+// Precision-stable lattice hash — same family as the world shader's hash2.
+inline float TerrainHash(int ix, int iz)
+{
+    unsigned h = static_cast<unsigned>(ix)*0x8da6b343u ^ static_cast<unsigned>(iz)*0xd8163841u;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
+    return static_cast<float>(h & 0xFFFFFF)/static_cast<float>(0xFFFFFF);
+}
+
+inline float TerrainSmoothNoise(float x, float z, float wavelength)
+{
+    float gx = x/wavelength;
+    float gz = z/wavelength;
+    int ix = static_cast<int>(floorf(gx));
+    int iz = static_cast<int>(floorf(gz));
+    float fx = gx - ix;
+    float fz = gz - iz;
+    fx = fx*fx*(3.0f - 2.0f*fx);
+    fz = fz*fz*(3.0f - 2.0f*fz);
+    float a = TerrainHash(ix, iz);
+    float b = TerrainHash(ix + 1, iz);
+    float c = TerrainHash(ix, iz + 1);
+    float d = TerrainHash(ix + 1, iz + 1);
+    return (a + (b - a)*fx) + ((c + (d - c)*fx) - (a + (b - a)*fx))*fz - 0.5f;
+}
+
+struct FlattenSpot { float x, z, inner, outer; };
+
+// Inner radius is genuinely flat; height fades in smoothly out to the outer
+// radius. Central strip + tank battlefield first, then the dispersal strips,
+// then the town grids — matching the layout in CreateTerrainVisuals.
+constexpr FlattenSpot kFlattenSpots[] = {
+    {0.0f, 250.0f, 1500.0f, 2600.0f},        // home strip + tank battlefield
+    {-6800.0f, -5200.0f, 950.0f, 1700.0f},
+    {7200.0f, 6400.0f, 950.0f, 1700.0f},
+    {300.0f, 11200.0f, 950.0f, 1700.0f},
+    {-4200.0f, -3600.0f, 320.0f, 720.0f},    // towns
+    {4800.0f, -6800.0f, 320.0f, 720.0f},
+    {-7600.0f, 5200.0f, 320.0f, 720.0f},
+    {8100.0f, 3200.0f, 320.0f, 720.0f},
+    {-1600.0f, 9400.0f, 320.0f, 720.0f},
+    {2400.0f, -10800.0f, 320.0f, 720.0f},
+    {-14500.0f, -8200.0f, 320.0f, 720.0f},
+    {13600.0f, 11800.0f, 320.0f, 720.0f},
+};
+} // namespace
+
+float TerrainHeight(float x, float z)
+{
+    // Rolling hills: long swells at 3.4 km plus shorter undulation at 1.3 km
+    // and a whisper of 420m texture. Amplitudes stay modest — this is
+    // pasture, not mountains — but the swells are tall enough to hide a tank
+    // behind a crest and to make the horizon genuinely uneven.
+    float h = TerrainSmoothNoise(x, z, 3400.0f)*34.0f
+            + TerrainSmoothNoise(x + 7919.0f, z + 3111.0f, 1300.0f)*11.0f
+            + TerrainSmoothNoise(x + 5177.0f, z + 9013.0f, 420.0f)*2.4f;
+
+    // Tame the field near the map centre so the home strip region is gentle
+    // even before the hard flattening masks.
+    float flatten = 1.0f;
+    for (const FlattenSpot& spot : kFlattenSpots)
+    {
+        float dx = x - spot.x;
+        float dz = z - spot.z;
+        float dist = sqrtf(dx*dx + dz*dz);
+        if (dist < spot.outer)
+        {
+            float t = dist <= spot.inner ? 0.0f : (dist - spot.inner)/(spot.outer - spot.inner);
+            t = t*t*(3.0f - 2.0f*t);
+            flatten = std::min(flatten, t);
+        }
+    }
+    return h*flatten;
+}
+
+float TerrainHeightSlope(float x, float z, Vector3* outNormal)
+{
+    float h = TerrainHeight(x, z);
+    if (outNormal)
+    {
+        constexpr float eps = 2.5f;
+        float hx = TerrainHeight(x + eps, z) - TerrainHeight(x - eps, z);
+        float hz = TerrainHeight(x, z + eps) - TerrainHeight(x, z - eps);
+        Vector3 n = {-hx/(2.0f*eps), 1.0f, -hz/(2.0f*eps)};
+        *outNormal = Vector3Normalize(n);
+    }
+    return h;
+}
+
+
+
 float ClampUnit(float value)
 {
     return std::clamp(value, -1.0f, 1.0f);

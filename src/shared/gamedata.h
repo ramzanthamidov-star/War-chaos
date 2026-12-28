@@ -277,6 +277,10 @@ enum class AircraftDamageSource
 const AircraftSpec& GetAircraftSpec(int index);
 const char* GetNationName(Nation nation);
 float RandomFloat(float minimum, float maximum);
+// Rolling-hills terrain height field — deterministic world-space ground truth
+// shared by the render mesh, collision logic, and prop placement.
+float TerrainHeight(float x, float z);
+float TerrainHeightSlope(float x, float z, Vector3* outNormal);
 float ClampUnit(float value);
 Vector3 SafeNormalize(Vector3 value, Vector3 fallback = {0.0f, 0.0f, -1.0f});
 Vector3 RandomVector(float magnitude);
@@ -369,6 +373,8 @@ void DrawNationWingMarking(Nation nation, float side);
 void DrawAircraft(const Aircraft& aircraft);
 Texture2D LoadTerrainTexture(const char* relativePath);
 Model CreateTexturedPlane(float width, float length, float repeatX, float repeatZ, Texture2D texture);
+Model CreateTerrainHeightfield(float originX, float originZ, float tileSize, int segments,
+                               float uvWorldScale, Texture2D texture);
 Texture2D CreateFieldTexture(Image sourceImage, Color tint, int seed);
 Model CreateTexturedFieldModel(float width, float length, Texture2D texture, int seed);
 void UnloadTerrainVisuals(TerrainVisuals& terrain);
@@ -1211,6 +1217,11 @@ struct TerrainVisuals
     Texture2D soilTexture = {};
     Texture2D runwayTexture = {};
     Model grassModel = {};
+    // Rolling-hills ground: a regular lattice of heightfield tiles covering
+    // the world. Replaces the single flat grass plane once built.
+    std::vector<Model> grassTiles;
+    int grassTileCount = 0;        // tiles per side
+    float grassTileSize = 0.0f;    // world metres per tile
     Model runwayModel = {};
     Model hedgeModel = {};
     std::vector<GroundPatch> patches;

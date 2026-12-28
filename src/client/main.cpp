@@ -613,6 +613,7 @@ int main(int argc, char** argv)
         bool onRunway = std::fabs(position.x) < 42.0f && position.z > -330.0f && position.z < 830.0f;
         bool onAirfield = position.x > 42.0f && position.x < 125.0f && position.z > 360.0f && position.z < 505.0f;
         if (onRunway || onAirfield) continue;
+        position.y = TerrainHeight(position.x, position.z) - 0.3f;
         trees.push_back({position, RandomFloat(8.0f, 17.0f)});
     }
 
@@ -4198,13 +4199,13 @@ int main(int argc, char** argv)
         for (const Aircraft& craft : aircraft)
         {
             if (!craft.active && !craft.wreck) continue;
-            float altitude = craft.position.y;
+            float altitude = craft.position.y - TerrainHeight(craft.position.x, craft.position.z);
             float shadowAlpha = craft.wreck ? 0.85f : std::clamp(1.0f - altitude/140.0f, 0.0f, 1.0f)*0.8f;
             if (shadowAlpha > 0.02f)
             {
                 Basis shadowBasis = GetBasis(craft);
                 float yaw = atan2f(shadowBasis.forward.x, shadowBasis.forward.z);
-                DrawBlobShadow({craft.position.x, 0.0f, craft.position.z}, 11.5f, 9.5f, yaw, shadowAlpha);
+                DrawBlobShadow({craft.position.x, TerrainHeight(craft.position.x, craft.position.z), craft.position.z}, 11.5f, 9.5f, yaw, shadowAlpha);
             }
         }
 

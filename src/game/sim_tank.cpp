@@ -247,7 +247,7 @@ void UpdateTankPhysics(Tank& tank, float dt)
     // Soft world bounds.
     tank.position.x = std::clamp(tank.position.x, -1800.0f, 1800.0f);
     tank.position.z = std::clamp(tank.position.z, -1800.0f, 1800.0f);
-    tank.position.y = 0.0f;
+    tank.position.y = TerrainHeight(tank.position.x, tank.position.z);
     (void)spec;
 }
 
@@ -1004,7 +1004,7 @@ void UpdateTankShells(std::vector<TankShell>& shells, std::vector<Tank>& tanks, 
         {
             shell.position += stepMove;
 
-            if (shell.position.y <= 0.0f)
+            if (shell.position.y <= TerrainHeight(shell.position.x, shell.position.z))
             {
                 groundImpact = true;
                 break;
