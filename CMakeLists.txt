@@ -49,6 +49,16 @@ add_executable(WarChaos
     src/client/audio.cpp
     src/client/main.cpp)
 if(WIN32)
+    # Embed the application icon: windres compiles assets/icon.rc (which
+    # references assets/icon.ico) into the executable resources.
+    set(ICON_RES "${CMAKE_BINARY_DIR}/icon_res.o")
+    add_custom_command(OUTPUT ${ICON_RES}
+        COMMAND ${CMAKE_RC_COMPILER} -I "${CMAKE_SOURCE_DIR}/assets" -O coff
+                "${CMAKE_SOURCE_DIR}/assets/icon.rc" -o ${ICON_RES}
+        DEPENDS "${CMAKE_SOURCE_DIR}/assets/icon.rc" "${CMAKE_SOURCE_DIR}/assets/icon.ico")
+    target_sources(WarChaos PRIVATE ${ICON_RES})
+endif()
+if(WIN32)
     # GUI subsystem: no console window alongside the game.
     set_target_properties(WarChaos PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
@@ -96,6 +106,7 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${APP_DIR}/Contents/MacOS/audio"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/Info.plist.in" "${APP_DIR}/Contents/Info.plist"
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:WarChaosLauncher> "${APP_DIR}/Contents/MacOS/WarChaosLauncher"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/assets/icon.icns" "${APP_DIR}/Contents/Resources/icon.icns"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/website/audio" "${APP_DIR}/Contents/MacOS/audio"
     )
 endif()

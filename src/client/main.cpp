@@ -369,6 +369,34 @@ int main(int argc, char** argv)
     PlayAudioStream(musicStream);
     long long musicSamplePosition = 0;
 
+    // Real streamed CC0 music: a brass-and-drums march carries the menus
+    // ("Some Militaristic Tune" by Spring Spring, CC0), an orchestral battle
+    // score drives combat ("The Final Battle" by skrjablin, CC0). The
+    // procedural synth stream above survives as the fallback when the ogg
+    // files are not next to the executable.
+    Music menuMusic = {};
+    Music combatMusic = {};
+    bool streamedMusic = false;
+    {
+        std::string menuPath = AppRelativePath("assets/music/march2.ogg");
+        std::string combatPath = AppRelativePath("assets/music/the_final_battle.ogg");
+        if (FileExists(menuPath.c_str()) && FileExists(combatPath.c_str()))
+        {
+            menuMusic = LoadMusicStream(menuPath.c_str());
+            combatMusic = LoadMusicStream(combatPath.c_str());
+            if (menuMusic.frameCount > 0 && combatMusic.frameCount > 0)
+            {
+                menuMusic.looping = true;
+                combatMusic.looping = true;
+                SetMusicVolume(menuMusic, 0.55f);
+                SetMusicVolume(combatMusic, 0.4f);
+                PlayMusicStream(menuMusic);
+                streamedMusic = true;
+            }
+        }
+    }
+    bool combatMusicActive = false;
+
     SetRandomSeed(static_cast<unsigned int>(GetTime()*1000.0));
 
     bool anyTestMode = flightTestMode || maneuverTestMode || gunneryTestMode || rollTestMode || combatTestMode
@@ -602,12 +630,22 @@ int main(int argc, char** argv)
     RenderTexture2D previewTarget = LoadRenderTexture(560, 330);
 
     // The pixel-art logo doubles as the window icon and the menu emblem.
-    Image logoImage = CreateLogoImage();
+    // Logo: the painted artwork (tank firing a missile at a fighter, WAR
+    // CHAOS stencilled on the missile body — tools/generate_logo.py) when it
+    // ships next to the executable, falling back to the generated pixel art.
+    std::string logoPath = AppRelativePath("assets/logo.png");
+    bool paintedLogo = FileExists(logoPath.c_str());
+    Image logoImage = paintedLogo ? LoadImage(logoPath.c_str()) : CreateLogoImage();
+    if (logoImage.data == nullptr)
+    {
+        logoImage = CreateLogoImage();
+        paintedLogo = false;
+    }
 #ifndef __APPLE__
     SetWindowIcon(logoImage);   // macOS regular windows have no window icon and GLFW warns
 #endif
     Texture2D logoTexture = LoadTextureFromImage(logoImage);
-    SetTextureFilter(logoTexture, TEXTURE_FILTER_POINT);
+    SetTextureFilter(logoTexture, paintedLogo ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
     UnloadImage(logoImage);
 
     float mpStateTimer = 0.0f;
@@ -1077,19 +1115,41 @@ int main(int argc, char** argv)
             cursorLocked = wantLock;
         }
 
-        // Keep the procedural music stream fed. Combat ducks the music so the
-        // engine and guns stay audible; menus let it carry the atmosphere.
-        SetAudioStreamVolume(musicStream, screen == GameScreen::Combat ? 0.16f : 0.42f);
-        while (IsAudioStreamProcessed(musicStream))
+        // Music: stream the real CC0 tracks when available — the march in
+        // menus, the battle score in combat — with the procedural synth as
+        // the fallback. Combat ducks the music so engines and guns stay
+        // audible.
+        bool inCombat = screen == GameScreen::Combat;
+        if (streamedMusic)
         {
-            constexpr int musicChunkFrames = 2048;
-            short musicChunk[musicChunkFrames];
-            for (int i = 0; i < musicChunkFrames; ++i)
+            if (inCombat && !combatMusicActive)
             {
-                musicChunk[i] = static_cast<short>(RenderMusicSample(musicSamplePosition + i)*30000.0f);
+                StopMusicStream(menuMusic);
+                PlayMusicStream(combatMusic);
+                combatMusicActive = true;
             }
-            UpdateAudioStream(musicStream, musicChunk, musicChunkFrames);
-            musicSamplePosition += musicChunkFrames;
+            else if (!inCombat && combatMusicActive)
+            {
+                StopMusicStream(combatMusic);
+                PlayMusicStream(menuMusic);
+                combatMusicActive = false;
+            }
+            UpdateMusicStream(combatMusicActive ? combatMusic : menuMusic);
+        }
+        else
+        {
+            SetAudioStreamVolume(musicStream, inCombat ? 0.16f : 0.42f);
+            while (IsAudioStreamProcessed(musicStream))
+            {
+                constexpr int musicChunkFrames = 2048;
+                short musicChunk[musicChunkFrames];
+                for (int i = 0; i < musicChunkFrames; ++i)
+                {
+                    musicChunk[i] = static_cast<short>(RenderMusicSample(musicSamplePosition + i)*30000.0f);
+                }
+                UpdateAudioStream(musicStream, musicChunk, musicChunkFrames);
+                musicSamplePosition += musicChunkFrames;
+            }
         }
 
         // ===================================================================
@@ -4378,6 +4438,11 @@ int main(int argc, char** argv)
     UnloadSound(machineGunSound);
     UnloadSound(explosionSound);
     UnloadSound(engineSound);
+    if (streamedMusic)
+    {
+        UnloadMusicStream(menuMusic);
+        UnloadMusicStream(combatMusic);
+    }
     UnloadAudioStream(musicStream);
     UnloadRenderTexture(previewTarget);
     UnloadTexture(particleTexture);

@@ -310,11 +310,15 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
         }
     }
 
-    // Pixel-art logo: drawn with point filtering so the pixels stay crisp.
-    float logoScale = 2.0f;
-    Rectangle logoDest = {screenWidth*0.5f - kLogoWidth*logoScale*0.5f, 56.0f,
-                          kLogoWidth*logoScale, kLogoHeight*logoScale};
-    DrawTexturePro(logoTexture, {0.0f, 0.0f, static_cast<float>(kLogoWidth), static_cast<float>(kLogoHeight)},
+    // Logo centred above the nation cards. Painted artwork scales to a fixed
+    // badge height preserving aspect; the fallback pixel art keeps its crisp
+    // 2x integer scaling.
+    float logoAspect = static_cast<float>(logoTexture.width)/static_cast<float>(logoTexture.height);
+    float logoHeight = logoTexture.width > 64 ? 108.0f : kLogoHeight*2.0f;
+    float logoWidth = logoHeight*logoAspect;
+    Rectangle logoDest = {screenWidth*0.5f - logoWidth*0.5f, logoTexture.width > 64 ? 44.0f : 56.0f,
+                          logoWidth, logoHeight};
+    DrawTexturePro(logoTexture, {0.0f, 0.0f, static_cast<float>(logoTexture.width), static_cast<float>(logoTexture.height)},
                    logoDest, {0.0f, 0.0f}, 0.0f, WHITE);
 
     const char* subtitle = armourMode ? "CHOOSE YOUR ARMOUR DIVISION" : "CHOOSE YOUR AIR FORCE";

@@ -17,6 +17,7 @@ file(REMOVE_RECURSE
   "CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.obj.d"
   "WarChaos.exe"
   "WarChaos.pdb"
+  "icon_res.o"
   "libWarChaos.dll.a"
 )
 

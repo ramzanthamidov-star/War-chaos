@@ -1,0 +1,2 @@
+# Hashes of file build rules.
+669ee5e76093b23de3de68a40bc3473e icon_res.o
