@@ -653,6 +653,47 @@ constexpr FlattenSpot kFlattenSpots[] = {
 };
 } // namespace
 
+// Lakes: a handful of quiet pasture ponds well clear of every strip, town
+// and the tank arena. The terrain dips into a basin at each one and a flat
+// water disc sits partway down the dip, so the shoreline writes itself from
+// the same analytic field the physics uses.
+const LakeInfo kLakes[] = {
+    { 4200.0f, -6800.0f, 420.0f, 7.0f, 0.0f},
+    {-5200.0f,  8600.0f, 360.0f, 6.0f, 0.0f},
+    { 9800.0f,  2400.0f, 480.0f, 8.0f, 0.0f},
+    {-9800.0f, -8400.0f, 400.0f, 6.5f, 0.0f},
+};
+constexpr int kLakeCount = sizeof(kLakes)/sizeof(kLakes[0]);
+
+int GetLakeCount()
+{
+    return kLakeCount;
+}
+
+const LakeInfo* GetLake(int index)
+{
+    if (index < 0 || index >= kLakeCount) return nullptr;
+    return &kLakes[index];
+}
+
+// Height of the terrain WITHOUT the lake basins — the waterline sits a fixed
+// depth below this at the lake centre, so the shoreline lands partway down
+// each basin wall wherever the surrounding pasture happens to sit.
+static float TerrainBaseHeight(float x, float z)
+{
+    float h = TerrainSmoothNoise(x, z, 3400.0f)*34.0f
+            + TerrainSmoothNoise(x + 7919.0f, z + 3111.0f, 1300.0f)*11.0f
+            + TerrainSmoothNoise(x + 5177.0f, z + 9013.0f, 420.0f)*2.4f;
+    return h;
+}
+
+float LakeWaterLevel(int index)
+{
+    const LakeInfo* lake = GetLake(index);
+    if (!lake) return 0.0f;
+    return TerrainBaseHeight(lake->x, lake->z) - lake->depth*0.42f;
+}
+
 float TerrainHeight(float x, float z)
 {
     // Rolling hills: long swells at 3.4 km plus shorter undulation at 1.3 km
@@ -662,6 +703,22 @@ float TerrainHeight(float x, float z)
     float h = TerrainSmoothNoise(x, z, 3400.0f)*34.0f
             + TerrainSmoothNoise(x + 7919.0f, z + 3111.0f, 1300.0f)*11.0f
             + TerrainSmoothNoise(x + 5177.0f, z + 9013.0f, 420.0f)*2.4f;
+
+    // Lake basins: a smooth bowl carved before the flattening masks, so the
+    // waterline reads as a natural shoreline all the way around.
+    for (int li = 0; li < kLakeCount; ++li)
+    {
+        const LakeInfo& lake = kLakes[li];
+        float dx = x - lake.x;
+        float dz = z - lake.z;
+        float dist = sqrtf(dx*dx + dz*dz);
+        if (dist < lake.radius)
+        {
+            float t = dist/lake.radius;
+            t = 1.0f - t*t*(3.0f - 2.0f*t);
+            h -= lake.depth*t;
+        }
+    }
 
     // Tame the field near the map centre so the home strip region is gentle
     // even before the hard flattening masks.

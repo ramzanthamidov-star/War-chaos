@@ -279,6 +279,17 @@ const char* GetNationName(Nation nation);
 float RandomFloat(float minimum, float maximum);
 // Rolling-hills terrain height field — deterministic world-space ground truth
 // shared by the render mesh, collision logic, and prop placement.
+struct LakeInfo
+{
+    float x;
+    float z;
+    float radius;
+    float depth;
+    float padding;
+};
+int GetLakeCount();
+const LakeInfo* GetLake(int index);
+float LakeWaterLevel(int index);
 float TerrainHeight(float x, float z);
 float TerrainHeightSlope(float x, float z, Vector3* outNormal);
 float ClampUnit(float value);

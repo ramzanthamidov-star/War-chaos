@@ -2087,6 +2087,29 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
                     {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
         if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOn, SHADER_UNIFORM_FLOAT);
 
+        // Lakes: flat water discs sitting partway down their analytic basins.
+        // The basin wall pierces the surface all the way round, so the
+        // shoreline is exact by construction — the same field the physics
+        // uses. Water skips the pasture toning; depth-write stays on so the
+        // near-opaque surface occludes correctly, and the world shader's
+        // Blinn specular throws real sun glitter across it for free.
+        if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOff, SHADER_UNIFORM_FLOAT);
+        for (int li = 0; li < GetLakeCount(); ++li)
+        {
+            const LakeInfo* lake = GetLake(li);
+            if (!lake) continue;
+            float waterY = LakeWaterLevel(li);
+            // Ripple-ringed shore water: a broad deep disc plus a slacker
+            // bright rim shelf so the edge reads shallow.
+            // Deep green-blue water: dark enough that the sun glitter reads as
+            // sparkle against depth rather than one uniform pale sheet, and a
+            // murkier shallow shelf toward the rim.
+            DrawCylinder({lake->x, waterY - 0.15f, lake->z}, lake->radius*1.02f, lake->radius*1.02f, 0.3f, 40, {16, 42, 54, 216});
+            // Shallow shelf sits a whisper higher so the coplanar tops never z-fight.
+            DrawCylinder({lake->x, waterY - 0.03f, lake->z}, lake->radius*0.72f, lake->radius*0.72f, 0.12f, 36, {24, 58, 68, 186});
+        }
+        if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOn, SHADER_UNIFORM_FLOAT);
+
         if (includeBuildings)
         {
             for (const BuildingInstance& building : terrain.buildings)

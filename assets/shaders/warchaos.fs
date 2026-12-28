@@ -304,6 +304,18 @@ void main()
         float dryAmt = clamp(toneShift, 0.0, 1.0)*0.38*upness;
         albedo.rgb = mix(albedo.rgb, albedo.rgb*vec3(1.11, 1.03, 0.74), dryAmt);
         albedo.rgb *= 1.0 + toneShift*0.20*upness;
+        // Continental climate drift: kilometre-scale moisture noise slides the
+        // pasture between lush green lowlands and dry golden savanna, so long
+        // flights cross visibly different country rather than one endless
+        // pasture. Two octaves — one for the broad provinces, one for the
+        // transition raggedness — tinted gently so nothing ever looks false.
+        float moisture = fbm2(fragWorldPos.xz*0.00021 + vec2(311.0, 727.0));
+        float moisture2 = fbm2(fragWorldPos.xz*0.00083 + vec2(97.0, 511.0));
+        float climate = clamp(moisture*0.72 + moisture2*0.28, 0.0, 1.0);
+        vec3 lushTint = vec3(0.83, 1.03, 0.76);
+        vec3 dryTint = vec3(1.15, 1.06, 0.72);
+        albedo.rgb *= mix(dryTint, lushTint, climate)*upness + (1.0 - upness);
+        albedo.rgb *= 1.0 + (climate - 0.5)*0.10*upness;
         // Dirt stays rare and small-scarred rather than dominating regions.
         float dirtN = fbm2(rp*0.041 + vec2(511.0, 173.0));
         float dirt = clamp((dirtN - 0.68)*3.5, 0.0, 1.0)*upness;
