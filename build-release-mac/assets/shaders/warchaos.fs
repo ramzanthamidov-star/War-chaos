@@ -24,6 +24,14 @@ uniform float treadActive;    // 1 while drawing a tank — gates the tread bran
 uniform float groundAdjust;   // 1 on open terrain — asphalt and concrete skip the pasture toning
 uniform float rimBoost;       // per-draw control: vehicles flash bright rims, terrain keeps a whisper
 
+// Sun shadow mapping: orthographic depth pass centred on the camera. The
+// world position is reprojected into light space and compared against the
+// depth texture with a small PCF kernel.
+uniform sampler2D shadowMap;
+uniform mat4 lightVP;
+uniform float shadowActive;   // 1 once a valid depth pass exists this frame
+uniform vec2 shadowTexel;     // 1/resolution
+
 // Dynamic point lights — explosions, fires, muzzle flashes, afterburners.
 // Registered per frame from live game state: rgb colour, radius in alpha.
 uniform int dynLightCount;
@@ -319,7 +327,38 @@ void main()
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 64.0)*specStrength*ndl*1.6;
 
-    vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*1.12) + sunColor*spec;
+    // Sun shadows: reproject into the light's orthographic frame and compare
+    // against the depth pass. A 3x3 PCF kernel softens texel edges; the
+    // influence fades toward the volume border so the box never shows a seam.
+    float sunShadow = 1.0;
+    if (shadowActive > 0.5 && ndl > 0.0)
+    {
+        vec4 lp = lightVP*vec4(fragWorldPos, 1.0);
+        vec3 sp = lp.xyz/lp.w*0.5 + 0.5;
+        if (sp.x > 0.0 && sp.x < 1.0 && sp.y > 0.0 && sp.y < 1.0 && sp.z < 1.0)
+        {
+            // Slope-scaled bias: grazing angles need more depth margin or the
+            // surface acne-stripes against itself.
+            float bias = clamp(0.0016*(1.0 - ndl) + 0.00042, 0.00042, 0.004);
+            float occluded = 0.0;
+            for (int sx = -1; sx <= 1; ++sx)
+            {
+                for (int sy = -1; sy <= 1; ++sy)
+                {
+                    float texelDepth = texture(shadowMap, sp.xy + vec2(float(sx), float(sy))*shadowTexel).r;
+                    occluded += step(sp.z - bias, texelDepth);
+                }
+            }
+            sunShadow = occluded/9.0;
+            // Gentle penumbra floor: shadows keep a whisper of scattered sun.
+            sunShadow = 0.08 + sunShadow*0.92;
+            float edgeFade = smoothstep(0.0, 0.10, sp.x)*smoothstep(0.0, 0.10, 1.0 - sp.x)
+                           *smoothstep(0.0, 0.10, sp.y)*smoothstep(0.0, 0.10, 1.0 - sp.y);
+            sunShadow = mix(1.0, sunShadow, edgeFade);
+        }
+    }
+
+    vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*sunShadow*1.12) + sunColor*spec*sunShadow;
 
     // Dynamic point lights: inverse-linear falloff inside a hard radius so
     // distant terrain never pays for a distant explosion. Diffuse response

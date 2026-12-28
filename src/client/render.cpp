@@ -1586,6 +1586,225 @@ void UnloadTerrainVisuals(TerrainVisuals& terrain)
 // zenith blue melting through mid-day blue into a warm horizon haze, with a
 // subtle warm bloom on the sun's side of the sky and a ground-haze band below
 // the horizon so terrain fog has something seamless to dissolve into.
+// ---------------------------------------------------------------------------
+// Sun shadow mapping. A single orthographic depth pass follows the camera in
+// light space; the world shader reprojects fragments into it and PCF-filters
+// the compare. Caster selection lives in the frame loops: terrain tiles,
+// buildings and vehicles repay their cost, scatter geometry does not.
+// ---------------------------------------------------------------------------
+
+struct SunShadowState
+{
+    unsigned int fbo = 0;
+    unsigned int depthTexId = 0;
+    unsigned int colorTexId = 0;
+    int resolution = 2048;
+    float extent = 260.0f;      // half-width of the ortho box in metres
+    bool ready = false;
+    Matrix lightVP = MatrixIdentity();
+    Matrix savedProjection = MatrixIdentity();
+    Matrix savedModelview = MatrixIdentity();
+    Shader depthShader = {};
+    int locShadowMap = -1;
+    int locLightVP = -1;
+    int locShadowActive = -1;
+    int locShadowTexel = -1;
+    Shader boundWorldShader = {};
+};
+
+SunShadowState& GetSunShadows()
+{
+    static SunShadowState state;
+    return state;
+}
+
+void InitSunShadows()
+{
+    SunShadowState& shadows = GetSunShadows();
+    if (shadows.ready) return;
+
+    shadows.fbo = rlLoadFramebuffer();
+    if (shadows.fbo == 0) return;
+    rlEnableFramebuffer(shadows.fbo);
+
+    // Depth attachment: the texture the world shader samples. Nearest-filtered
+    // — the PCF kernel in the fragment shader does the softening by hand.
+    shadows.depthTexId = rlLoadTextureDepth(shadows.resolution, shadows.resolution, false);
+    rlFramebufferAttach(shadows.fbo, shadows.depthTexId, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+
+    // A small colour attachment keeps the framebuffer complete on drivers
+    // that dislike depth-only targets; the depth pass writes nothing to it.
+    shadows.colorTexId = rlLoadTexture(nullptr, shadows.resolution, shadows.resolution, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    rlFramebufferAttach(shadows.fbo, shadows.colorTexId, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+
+    bool complete = rlFramebufferComplete(shadows.fbo);
+    rlDisableFramebuffer();
+
+    shadows.depthShader = LoadShader(AppRelativePath("assets/shaders/shadow_depth.vs").c_str(), AppRelativePath("assets/shaders/shadow_depth.fs").c_str());
+    shadows.ready = complete && shadows.depthShader.id > 0;
+    if (!shadows.ready) TraceLog(LOG_WARNING, "SUNSHADOW: framebuffer incomplete or shader missing — shadows disabled");
+}
+
+// Begin the depth pass. The caller draws every caster between this and
+// SunShadowsEnd — anything drawn here exists only in the depth texture.
+void SunShadowsBegin(Vector3 cameraPosition, Vector3 sunDirection)
+{
+    SunShadowState& shadows = GetSunShadows();
+    if (!shadows.ready) return;
+
+    // Light frame: eye sits up-sun of the camera focus, looking down-sun.
+    // The focus is texel-snapped in light space so the shadow texels do not
+    // crawl as the camera moves — the difference between a steady shadow and
+    // a shimmering one.
+    Matrix view0 = MatrixLookAt(Vector3Add(cameraPosition, Vector3Scale(sunDirection, 420.0f)),
+                                cameraPosition, {0.0f, 1.0f, 0.0f});
+    // Transform the focus into light view space, snap its xy to texel grid,
+    // and lift the snapped point back to world for the final eye placement.
+    Vector3 focusLS = Vector3Transform(cameraPosition, view0);
+    float texelWorld = (2.0f*shadows.extent)/static_cast<float>(shadows.resolution);
+    focusLS.x = floorf(focusLS.x/texelWorld + 0.5f)*texelWorld;
+    focusLS.y = floorf(focusLS.y/texelWorld + 0.5f)*texelWorld;
+    Matrix invView = MatrixInvert(view0);
+    Vector3 focus = Vector3Transform(focusLS, invView);
+
+    Vector3 eye = Vector3Add(focus, Vector3Scale(sunDirection, 420.0f));
+    Vector3 up = {0.0f, 1.0f, 0.0f};
+    Matrix view = MatrixLookAt(eye, focus, up);
+    float nearPlane = 30.0f;
+    float farPlane = 900.0f;
+    Matrix proj = MatrixOrtho(-shadows.extent, shadows.extent, -shadows.extent, shadows.extent, nearPlane, farPlane);
+    // Same composition order rlgl uses for its own mvp — lightVP transforms
+    // world positions into the light's clip frame in the fragment shader.
+    shadows.lightVP = MatrixMultiply(view, proj);
+
+    rlEnableFramebuffer(shadows.fbo);
+    rlViewport(0, 0, shadows.resolution, shadows.resolution);
+    rlClearScreenBuffers();
+
+    // Direct matrix set/restore rather than the rlgl matrix stack: the stack
+    // is shared with every rlPushMatrix inside the casters themselves, and
+    // underflowing it poisons the main pass. Saving and replacing the two
+    // matrices outright is immune to anything the casters do.
+    shadows.savedProjection = rlGetMatrixProjection();
+    shadows.savedModelview = rlGetMatrixModelview();
+    rlSetMatrixProjection(proj);
+    rlSetMatrixModelview(view);
+
+    rlEnableDepthTest();
+    BeginShaderMode(shadows.depthShader);
+}
+
+void SunShadowsEnd()
+{
+    SunShadowState& shadows = GetSunShadows();
+    if (!shadows.ready) return;
+    EndShaderMode();
+    rlSetMatrixProjection(shadows.savedProjection);
+    rlSetMatrixModelview(shadows.savedModelview);
+    rlDisableFramebuffer();
+    rlViewport(0, 0, GetScreenWidth(), GetScreenHeight());
+}
+
+// Feed the depth texture and light transform into the world shader. Call once
+// per frame before the world render — the fragment shader does the rest.
+void SunShadowsApply(Shader worldShader)
+{
+    SunShadowState& shadows = GetSunShadows();
+    if (!shadows.ready) return;
+    if (shadows.boundWorldShader.id != worldShader.id)
+    {
+        shadows.locShadowMap = GetShaderLocation(worldShader, "shadowMap");
+        shadows.locLightVP = GetShaderLocation(worldShader, "lightVP");
+        shadows.locShadowActive = GetShaderLocation(worldShader, "shadowActive");
+        shadows.locShadowTexel = GetShaderLocation(worldShader, "shadowTexel");
+        shadows.boundWorldShader = worldShader;
+    }
+    float active = 1.0f;
+    SetShaderValue(worldShader, shadows.locShadowActive, &active, SHADER_UNIFORM_FLOAT);
+    SetShaderValueMatrix(worldShader, shadows.locLightVP, shadows.lightVP);
+    float texel[2] = {1.0f/static_cast<float>(shadows.resolution), 1.0f/static_cast<float>(shadows.resolution)};
+    SetShaderValue(worldShader, shadows.locShadowTexel, texel, SHADER_UNIFORM_VEC2);
+    int unit = 4;
+    SetShaderValue(worldShader, shadows.locShadowMap, &unit, SHADER_UNIFORM_INT);
+}
+
+// Bind the depth texture to its sampler slot. Must run after BeginShaderMode
+// of the world pass — rlgl re-binds slot 0 itself, higher slots are ours.
+void SunShadowsBindDepthTexture()
+{
+    SunShadowState& shadows = GetSunShadows();
+    if (!shadows.ready) return;
+    rlActiveTextureSlot(4);
+    rlEnableTexture(shadows.depthTexId);
+    rlActiveTextureSlot(0);
+}
+
+void SunShadowsClearActive(Shader worldShader)
+{
+    SunShadowState& shadows = GetSunShadows();
+    float zero = 0.0f;
+    int loc = GetShaderLocation(worldShader, "shadowActive");
+    if (loc >= 0) SetShaderValue(worldShader, loc, &zero, SHADER_UNIFORM_FLOAT);
+    (void)shadows;
+}
+
+Shader SunShadowDepthShader()
+{
+    return GetSunShadows().depthShader;
+}
+
+bool SunShadowsReady()
+{
+    return GetSunShadows().ready;
+}
+
+// Models draw with their own material shaders, ignoring BeginShaderMode —
+// so the depth pass temporarily swaps terrain/building materials onto the
+// depth shader and the world pass swaps them back. Immediate-mode geometry
+// (cubes, cylinders) needs no help: it follows BeginShaderMode already.
+void SetModelsShaderOverride(Model* models, int count, Shader shader)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        if (models[i].meshCount <= 0 || !models[i].materials) continue;
+        for (int m = 0; m < models[i].materialCount; ++m)
+            models[i].materials[m].shader = shader;
+    }
+}
+
+void SetTerrainDepthShaderOverride(TerrainVisuals& terrain, Shader shader)
+{
+    for (Model& tile : terrain.grassTiles)
+    {
+        if (tile.meshCount <= 0 || !tile.materials) continue;
+        for (int m = 0; m < tile.materialCount; ++m) tile.materials[m].shader = shader;
+    }
+    SetModelsShaderOverride(terrain.buildingModels, BuildingModelCount, shader);
+}
+
+// Compact caster pass shared by both combat loops: the terrain skin plus
+// whatever vehicles the caller lists. Depth-only — no textures, no lights.
+void DrawTerrainCasterGeometry(const TerrainVisuals& terrain)
+{
+    if (!terrain.grassTiles.empty())
+    {
+        for (int t = 0; t < static_cast<int>(terrain.grassTiles.size()); ++t)
+        {
+            int tx = t%terrain.grassTileCount;
+            int tz = t/terrain.grassTileCount;
+            Vector3 tilePos = {
+                -kWorldSize*0.5f + tx*terrain.grassTileSize,
+                -0.12f,
+                -kWorldSize*0.5f + tz*terrain.grassTileSize};
+            DrawModel(terrain.grassTiles[t], tilePos, 1.0f, WHITE);
+        }
+    }
+    else if (terrain.grassModel.meshCount > 0)
+    {
+        DrawModel(terrain.grassModel, {0.0f, -0.12f, 0.0f}, 1.0f, WHITE);
+    }
+}
+
 void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
 {
     constexpr float radius = 20000.0f;

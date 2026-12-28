@@ -304,6 +304,7 @@ int main(int argc, char** argv)
     // World lighting: sun + hemispheric ambient + distance fog + specular, one
     // shader for everything in the 3D scene — the flat default look is gone.
     Shader worldShader = LoadShader(AppRelativePath("assets/shaders/warchaos.vs").c_str(), AppRelativePath("assets/shaders/warchaos.fs").c_str());
+    InitSunShadows();
     int locViewPos = GetShaderLocation(worldShader, "viewPos");
     int locSunDir = GetShaderLocation(worldShader, "sunDir");
     int locSunColor = GetShaderLocation(worldShader, "sunColor");
@@ -2876,6 +2877,23 @@ int main(int argc, char** argv)
             }
 
             // --- Render ---
+            bool shadowsOk = SunShadowsReady();
+            if (shadowsOk)
+            {
+                SetTerrainDepthShaderOverride(terrain, SunShadowDepthShader());
+                SunShadowsBegin(camera.position, sunDirection);
+                DrawTerrainCasterGeometry(terrain);
+                DrawTankObstacles(tankObstacles, terrain);
+                for (const Tank& tank : tanks)
+                {
+                    if (!tank.active) continue;
+                    DrawTankVehicle(tank);
+                }
+                SunShadowsEnd();
+                SetTerrainDepthShaderOverride(terrain, worldShader);
+                SunShadowsApply(worldShader);
+            }
+
             bool usePost = PostPipelineReady();
             if (usePost) PostSceneBegin();
             else BeginDrawing();
@@ -2889,6 +2907,7 @@ int main(int argc, char** argv)
             CollectSceneLights(effects, aircraft, &tanks, static_cast<float>(GetTime()));
             ApplySceneLights(worldShader);
             BeginShaderMode(worldShader);
+            if (shadowsOk) SunShadowsBindDepthTexture();
             g_cameraPosition = camera.position;
             BeginMode3D(camera);
             DrawTerrain(trees, terrain, false);
@@ -4154,6 +4173,25 @@ int main(int argc, char** argv)
         // the post shaders ever fail to load the direct path below is the
         // exact pre-pipeline behaviour.
         bool usePost = PostPipelineReady();
+        // Sun shadow depth pass: the terrain skin and every live aircraft
+        // re-rendered into the light-space orthographic volume. Runs ahead of
+        // the sky so the world pass can sample the finished depth texture.
+        bool shadowsOk = SunShadowsReady();
+        if (shadowsOk)
+        {
+            SetTerrainDepthShaderOverride(terrain, SunShadowDepthShader());
+            SunShadowsBegin(camera.position, sunDirection);
+            DrawTerrainCasterGeometry(terrain);
+            for (const Aircraft& craft : aircraft)
+            {
+                if (!craft.active && !craft.wreck) continue;
+                DrawAircraft(craft);
+            }
+            SunShadowsEnd();
+            SetTerrainDepthShaderOverride(terrain, worldShader);
+            SunShadowsApply(worldShader);
+        }
+
         if (usePost) PostSceneBegin();
         else BeginDrawing();
         ClearBackground({112, 169, 214, 255});
@@ -4170,6 +4208,7 @@ int main(int argc, char** argv)
         CollectSceneLights(effects, aircraft, nullptr, static_cast<float>(GetTime()));
         ApplySceneLights(worldShader);
         BeginShaderMode(worldShader);
+        if (shadowsOk) SunShadowsBindDepthTexture();
         g_cameraPosition = camera.position;
         BeginMode3D(camera);
         DrawTerrain(trees, terrain);
