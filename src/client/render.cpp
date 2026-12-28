@@ -380,6 +380,237 @@ void DrawNationWingMarking(Nation nation, float side)
 
 
 
+// ---------------------------------------------------------------------------
+// Aircraft detail kit. Everything below exists so the airframes stop reading
+// as primitive assemblies: real twisted propeller blades, a cockpit you can
+// see into, exhaust hardware, ordnance on the wings, lights and wires.
+// ---------------------------------------------------------------------------
+
+// One twisted propeller blade, drawn along +Y from the hub radius outward.
+// The chord peaks mid-span and the pitch washes out toward the tip, exactly
+// like a real constant-speed blade — close up it reads as a sculpted airfoil
+// instead of a plank.
+void DrawPropellerBlade(float hubRadius, float tipRadius, Color color)
+{
+    constexpr int segments = 5;
+    float span = tipRadius - hubRadius;
+    for (int seg = 0; seg < segments; ++seg)
+    {
+        float t0 = static_cast<float>(seg)/segments;
+        float t1 = static_cast<float>(seg + 1)/segments;
+        float y0 = hubRadius + span*t0;
+        float y1 = hubRadius + span*t1;
+        // Chord distribution: narrow at the root cutout, broad at 60% span,
+        // tapering to a rounded tip.
+        auto chordAt = [&](float t) {
+            float body = sinf(PI*std::clamp(t*1.15f, 0.0f, 1.0f));
+            return (0.10f + 0.13f*body)*(tipRadius*0.5f);
+        };
+        // Geometric pitch twist: steep near the hub, shallow at the tip.
+        auto pitchAt = [&](float t) {
+            return 0.62f - 0.34f*t;
+        };
+        float c0 = chordAt(t0)*0.5f, c1 = chordAt(t1)*0.5f;
+        float p0 = pitchAt(t0), p1 = pitchAt(t1);
+        float th = tipRadius*0.012f;
+        // Four corners of the blade face at each station: chordwise offset u
+        // maps to (u*cos(pitch), ±thickness/2, u*sin(pitch)) so the face is
+        // cambered around the local pitch angle.
+        Vector3 le0 = {c0*cosf(p0), y0 - th, c0*sinf(p0)};
+        Vector3 te0 = {-c0*cosf(p0), y0 - th, -c0*sinf(p0)};
+        Vector3 le1 = {c1*cosf(p1), y1 - th, c1*sinf(p1)};
+        Vector3 te1 = {-c1*cosf(p1), y1 - th, -c1*sinf(p1)};
+        Vector3 le0t = {le0.x, y0 + th, le0.z};
+        Vector3 te0t = {te0.x, y0 + th, te0.z};
+        Vector3 le1t = {le1.x, y1 + th, le1.z};
+        Vector3 te1t = {te1.x, y1 + th, te1.z};
+        DrawQuad3D(le0, le1, te1, te0, color);            // pressure face
+        DrawQuad3D(le0t, te0t, te1t, le1t, color);        // suction face
+    }
+    // Rounded tip cap.
+    DrawSphere({0.0f, tipRadius, 0.0f}, tipRadius*0.02f + 0.028f, color);
+}
+
+
+
+// Full propeller assembly: hub backplate, pointed spinner shell, twisted
+// blades at the live rotation angle, and a two-ring blur disc when the engine
+// is turning fast. Piston fighters live or die by this silhouette.
+void DrawPropellerAssembly(float propZ, float radius, int bladeCount, float angleRadians,
+                           bool spinning, Color spinnerColor, Color bladeColor)
+{
+    // Hub backplate and shaft.
+    DrawCylinderEx({0.0f, 0.0f, propZ + 0.10f}, {0.0f, 0.0f, propZ + 0.26f}, radius*0.16f, radius*0.13f, 12, bladeColor);
+
+    // Spin blur: two nested translucent discs, denser toward the rim where
+    // the blade tips sweep fastest. Drawn before the blades so the blades
+    // ghost inside the disc rather than sitting on top of it.
+    if (spinning)
+    {
+        rlDisableDepthMask();
+        DrawCylinderEx({0.0f, 0.0f, propZ - 0.10f}, {0.0f, 0.0f, propZ - 0.02f},
+                       radius, radius, 28, Color{28, 28, 30, 26});
+        DrawCylinderEx({0.0f, 0.0f, propZ - 0.09f}, {0.0f, 0.0f, propZ - 0.03f},
+                       radius*0.55f, radius*0.55f, 22, Color{30, 30, 32, 15});
+        rlEnableDepthMask();
+    }
+
+    rlPushMatrix();
+    rlTranslatef(0.0f, 0.0f, propZ);
+    rlRotatef(angleRadians*RAD2DEG, 0.0f, 0.0f, 1.0f);
+    float bladeStep = 360.0f/static_cast<float>(bladeCount);
+    for (int blade = 0; blade < bladeCount; ++blade)
+    {
+        rlPushMatrix();
+        rlRotatef(blade*bladeStep, 0.0f, 0.0f, 1.0f);
+        DrawPropellerBlade(radius*0.14f, radius*0.97f, bladeColor);
+        rlPopMatrix();
+    }
+    rlPopMatrix();
+
+    // Spinner: smooth two-ring cone with a sharp tip. When the prop turns,
+    // the spinner is the one part that never blurs — same as photographs.
+    DrawCylinderEx({0.0f, 0.0f, propZ - 0.52f}, {0.0f, 0.0f, propZ - 0.10f}, 0.02f, radius*0.10f, 14, spinnerColor);
+    DrawCylinderEx({0.0f, 0.0f, propZ - 0.10f}, {0.0f, 0.0f, propZ + 0.14f}, radius*0.10f, radius*0.155f, 14, spinnerColor);
+}
+
+
+
+// Cockpit interior, drawn before the canopy glass so everything sits inside:
+// floor tub, seat with armour headrest, a pilot with helmet and goggles
+// hunched over the stick, and the instrument panel with a reflector gunsight.
+// Fighter cockpits are tiny; the pilot's shoulders and helmet are what the
+// eye actually searches for in a fight.
+void DrawCockpitInterior(Color suitColor, bool jetPowered)
+{
+    // Tub floor and rear bulkhead.
+    DrawCubeV({0.0f, 0.10f, -0.30f}, {0.52f, 0.08f, 1.15f}, {22, 24, 22, 255});
+    // Seat: pan, back, headrest.
+    DrawCubeV({0.0f, 0.16f, 0.12f}, {0.30f, 0.07f, 0.30f}, {52, 44, 34, 255});
+    DrawCubeV({0.0f, 0.34f, 0.28f}, {0.30f, 0.34f, 0.07f}, {52, 44, 34, 255});
+    DrawCubeV({0.0f, 0.55f, 0.30f}, {0.16f, 0.12f, 0.06f}, {60, 58, 52, 255});
+
+    // Pilot: torso leaning slightly forward, arms toward the stick, helmet
+    // with a darker goggles band. Kept low-poly but human-proportioned — the
+    // silhouette is what sells it through the glass.
+    rlPushMatrix();
+    rlTranslatef(0.0f, 0.30f, 0.02f);
+    rlRotatef(-8.0f, 1.0f, 0.0f, 0.0f);
+    rlPushMatrix();
+    rlScalef(0.30f, 0.34f, 0.22f);
+    DrawSphere({0.0f, 0.10f, 0.0f}, 0.5f, suitColor);     // torso
+    rlPopMatrix();
+    for (float side : {-1.0f, 1.0f})
+    {
+        DrawCylinderEx({side*0.13f, 0.12f, -0.02f}, {side*0.10f, -0.05f, -0.22f}, 0.045f, 0.038f, 6, suitColor);
+    }
+    // Helmet + goggles + oxygen mask hint.
+    DrawSphere({0.0f, 0.36f, 0.02f}, 0.095f, {72, 60, 42, 255});
+    rlPushMatrix();
+    rlTranslatef(0.0f, 0.355f, -0.055f);
+    rlScalef(1.0f, 0.55f, 0.55f);
+    DrawSphere({0.0f, 0.0f, 0.0f}, 0.075f, {28, 30, 30, 255});
+    rlPopMatrix();
+    rlPopMatrix();
+
+    // Instrument panel: black slab with a scatter of pale gauge faces.
+    rlPushMatrix();
+    rlTranslatef(0.0f, 0.30f, -0.62f);
+    rlRotatef(-18.0f, 1.0f, 0.0f, 0.0f);
+    DrawCubeV({0.0f, 0.0f, 0.0f}, {0.44f, 0.30f, 0.05f}, {14, 16, 16, 255});
+    for (int gauge = 0; gauge < 8; ++gauge)
+    {
+        float gx = -0.13f + (gauge%4)*0.087f;
+        float gy = 0.06f - (gauge/4)*0.11f;
+        DrawCylinder({gx, gy, -0.035f}, 0.028f, 0.028f, 0.012f, 8, {190, 195, 180, 255});
+    }
+    rlPopMatrix();
+
+    // Reflector gunsight: little pedestal and the glass plate.
+    if (!jetPowered)
+    {
+        DrawCubeV({0.0f, 0.52f, -0.72f}, {0.05f, 0.10f, 0.08f}, {20, 22, 22, 255});
+        DrawCubeV({0.0f, 0.64f, -0.72f}, {0.10f, 0.10f, 0.012f}, {120, 160, 150, 110});
+    }
+    // Control stick.
+    DrawCylinderEx({0.0f, 0.12f, -0.18f}, {0.0f, 0.30f, -0.16f}, 0.016f, 0.020f, 6, {18, 18, 18, 255});
+}
+
+
+
+// Piston-engine exhaust hardware: inline engines carry two rows of stubs
+// along the cowling flanks, radials a collector ring with a single fat pipe.
+// Includes the scorched staining strip every wartime fighter wears aft of
+// the pipes.
+void DrawPistonExhausts(float noseZ, float cowlingRadius, bool radialEngine, Color stainColor)
+{
+    Color stubColor = {52, 40, 32, 255};
+    if (radialEngine)
+    {
+        // Collector ring peeking past the cowling lip plus one heavy pipe.
+        DrawCylinderEx({0.0f, 0.0f, noseZ + 1.05f}, {0.0f, 0.0f, noseZ + 1.16f}, cowlingRadius*0.86f, cowlingRadius*0.86f, 16, {38, 32, 28, 255});
+        for (float side : {-1.0f, 1.0f})
+            DrawCylinderEx({side*cowlingRadius*0.72f, -0.10f, noseZ + 1.25f}, {side*cowlingRadius*0.86f, -0.16f, noseZ + 1.65f}, 0.075f, 0.09f, 8, stubColor);
+    }
+    else
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            for (int stub = 0; stub < 6; ++stub)
+            {
+                float z = noseZ + 0.72f + stub*0.115f;
+                Vector3 root = {side*cowlingRadius*0.88f, 0.06f, z};
+                Vector3 tip = {side*cowlingRadius*1.06f, 0.02f, z + 0.10f};
+                DrawCylinderEx(root, tip, 0.035f, 0.042f, 6, stubColor);
+            }
+            // Scorch staining sweeping aft — flat translucent strip.
+            DrawCubeV({side*(cowlingRadius*0.97f), 0.02f, noseZ + 1.85f}, {0.03f, 0.16f, 1.35f}, stainColor);
+        }
+    }
+}
+
+
+
+// Hung ordnance under the wings: bombs on centreline racks, rockets on
+// outboard rails. What you bought is what you carry — the loadout is visible
+// on the airframe until the moment it leaves.
+void DrawWingOrdnance(int bombsCarried, int rocketsCarried)
+{
+    // Bombs: olive body, blunt nose, box tail fins. Up to two per side on
+    // inboard racks, matching the carried count symmetrically.
+    int perWing = (bombsCarried + 1)/2;
+    for (float side : {-1.0f, 1.0f})
+    {
+        for (int i = 0; i < perWing && i < 2; ++i)
+        {
+            float x = side*(0.85f + i*0.65f);
+            // Pylon.
+            DrawCubeV({x, -0.34f, -0.55f}, {0.08f, 0.16f, 0.34f}, {40, 44, 40, 255});
+            // Body + nose + tail fins.
+            DrawCylinderEx({x, -0.52f, -1.05f}, {x, -0.52f, -0.10f}, 0.02f, 0.11f, 10, {68, 74, 48, 255});
+            DrawCylinderEx({x, -0.52f, -0.10f}, {x, -0.52f, 0.28f}, 0.11f, 0.10f, 10, {68, 74, 48, 255});
+            DrawCubeV({x, -0.52f, 0.30f}, {0.26f, 0.03f, 0.20f}, {54, 58, 40, 255});
+            DrawCubeV({x, -0.52f, 0.30f}, {0.03f, 0.26f, 0.20f}, {54, 58, 40, 255});
+        }
+    }
+    // Rockets: slim pointed bodies on outboard rails, three per side max.
+    int rocketsPerWing = (rocketsCarried + 1)/2;
+    for (float side : {-1.0f, 1.0f})
+    {
+        for (int i = 0; i < rocketsPerWing && i < 3; ++i)
+        {
+            float x = side*(1.9f + i*0.42f);
+            DrawCubeV({x, -0.16f, -0.75f}, {0.05f, 0.10f, 0.75f}, {38, 40, 38, 255});
+            DrawCylinderEx({x, -0.30f, -1.35f}, {x, -0.30f, -0.95f}, 0.012f, 0.052f, 8, {90, 94, 86, 255});
+            DrawCylinderEx({x, -0.30f, -0.95f}, {x, -0.30f, -0.05f}, 0.052f, 0.052f, 8, {90, 94, 86, 255});
+            DrawCubeV({x, -0.30f, -0.04f}, {0.20f, 0.025f, 0.14f}, {70, 74, 66, 255});
+            DrawCubeV({x, -0.30f, -0.04f}, {0.025f, 0.20f, 0.14f}, {70, 74, 66, 255});
+        }
+    }
+}
+
+
+
 void DrawAircraft(const Aircraft& aircraft)
 {
     if (!aircraft.active) return;
@@ -478,7 +709,7 @@ void DrawAircraft(const Aircraft& aircraft)
     {
         // Spinner and nose cone.
         DrawCylinderEx({0.0f, 0.0f, noseZ}, {0.0f, 0.0f, noseZ + 0.55f}, 0.30f, 0.16f, 14, spinnerColor);
-        DrawCylinderEx({0.0f, 0.0f, noseZ + 0.55f}, {0.0f, 0.0f, noseZ + 1.1f}, 0.16f, cowlingRadius, 14, mainColor);
+        DrawCylinderEx({0.0f, 0.0f, noseZ + 0.55f}, {0.0f, 0.0f, noseZ + 1.1f}, 0.16f, cowlingRadius, 20, mainColor);
     }
     else
     {
@@ -488,24 +719,41 @@ void DrawAircraft(const Aircraft& aircraft)
 
     // Tapered fuselage: cowling -> cockpit -> tail cone. Twin-boom aircraft end
     // the central pod behind the cockpit and carry the tail on the booms.
-    DrawCylinderEx({0.0f, 0.0f, noseZ + 1.1f}, {0.0f, 0.0f, 0.55f}, cowlingRadius, radialEngine ? 0.58f : 0.50f, 14, mainColor);
+    DrawCylinderEx({0.0f, 0.0f, noseZ + 1.1f}, {0.0f, 0.0f, 0.55f}, cowlingRadius, radialEngine ? 0.58f : 0.50f, 20, mainColor);
     if (radialEngine) DrawCylinderEx({0.0f, 0.0f, noseZ + 1.02f}, {0.0f, 0.0f, noseZ + 1.18f}, cowlingRadius*0.92f, cowlingRadius*0.92f, 14, darkColor);
     if (!airframe.twinBoom)
     {
-        DrawCylinderEx({0.0f, 0.0f, 0.55f}, {0.0f, 0.0f, 1.9f}, 0.50f, 0.34f, 12, mainColor);
-        DrawCylinderEx({0.0f, 0.0f, 1.9f}, {0.0f, 0.0f, 3.3f}, 0.34f, 0.18f, 12, mainColor);
+        DrawCylinderEx({0.0f, 0.0f, 0.55f}, {0.0f, 0.0f, 1.9f}, 0.50f, 0.34f, 18, mainColor);
+        DrawCylinderEx({0.0f, 0.0f, 1.9f}, {0.0f, 0.0f, 3.3f}, 0.34f, 0.18f, 18, mainColor);
     }
     else
     {
         DrawCylinderEx({0.0f, 0.0f, 0.55f}, {0.0f, 0.0f, 1.75f}, 0.50f, 0.22f, 12, mainColor);
     }
 
-    // Elongated bubble canopy.
+    // Cockpit interior and crew, drawn ahead of the glass so the canopy
+    // tints everything inside it. Wrecks keep their dead pilot slumped in
+    // place — war is like that — but the interior never burns visually.
+    if (!sciFi && !getenv("WC_NOINTERIOR")) DrawCockpitInterior({96, 66, 40, 255}, jetPowered);
+    else if (sciFi) DrawCockpitInterior({48, 54, 62, 255}, jetPowered);
+
+    // Elongated bubble canopy. Alpha dropped from the original solid tint:
+    // the pilot and panel inside are the whole point of the glass.
+    Color glassColor = sciFi ? canopyColor : Color{150, 190, 205, 52};
+    rlDisableDepthMask();
     rlPushMatrix();
-    rlTranslatef(0.0f, 0.42f, -0.3f);
-    rlScalef(0.55f, 0.42f, 1.05f);
-    DrawSphere({0.0f, 0.0f, 0.0f}, 0.5f, canopyColor);
+    rlTranslatef(0.0f, 0.40f, -0.32f);
+    rlScalef(0.50f, 0.32f, 1.18f);
+    if (!getenv("WC_NOGLASS")) DrawSphereEx({0.0f, 0.0f, 0.0f}, 0.5f, 24, 24, glassColor);
     rlPopMatrix();
+    rlEnableDepthMask();
+    // Canopy frame: windscreen arch, centre spine and rear hoop. Thin dark
+    // strips on the glass — the piece that makes a bubble read as a canopy.
+    for (float side : {-1.0f, 1.0f})
+    {
+        DrawCylinderEx({side*0.20f, 0.46f, -0.98f}, {side*0.24f, 0.72f, -0.62f}, 0.018f, 0.018f, 5, darkColor);
+        DrawCylinderEx({side*0.24f, 0.72f, -0.62f}, {side*0.24f, 0.62f, 0.14f}, 0.016f, 0.014f, 5, darkColor);
+    }
     if (sciFi)
     {
         // A second transparent shell reads as canopy glow rather than painted glass.
@@ -515,6 +763,22 @@ void DrawAircraft(const Aircraft& aircraft)
         DrawSphere({0.0f, 0.0f, 0.0f}, 0.5f, {70, 220, 255, 52});
         rlPopMatrix();
     }
+
+    // Piston exhaust hardware: stub rows or a radial collector, with scorch
+    // staining aft. One of those details every warbird photograph has.
+    if (!jetPowered && !airframe.twinBoom)
+        DrawPistonExhausts(noseZ, cowlingRadius, radialEngine, {42, 34, 26, 160});
+
+    // Antenna mast behind the canopy with the aerial wire running to the
+    // tail — a silhouette detail every WW2 fighter carries.
+    if (!jetPowered && !aircraft.damage.tail.detached)
+    {
+        DrawCylinderEx({0.0f, 0.52f, 0.55f}, {0.0f, 0.88f, 0.62f}, 0.018f, 0.010f, 6, darkColor);
+        DrawLine3D({0.0f, 0.88f, 0.62f}, {0.0f, 1.28f, 3.85f}, {25, 25, 25, 200});
+    }
+    // Pitot tube spearing ahead of the port wing.
+    if (!aircraft.damage.leftWing.detached && !airframe.biplane)
+        DrawCylinderEx({-2.6f, 0.02f, -1.85f}, {-2.6f, 0.02f, -2.45f}, 0.012f, 0.008f, 5, {90, 92, 88, 255});
 
     // Wing root fairing.
     DrawCubeV({0.0f, -0.1f, -0.35f}, {1.0f, 0.18f, 0.9f}, darkColor);
@@ -581,7 +845,35 @@ void DrawAircraft(const Aircraft& aircraft)
         if (!wingAttached) continue;
 
         DrawNationWingMarking(spec.nation, side);
+
+        // Gun barrels: the armament spec decides how many tubes each wing
+        // carries — machine guns inboard, cannon outboard, muzzle-dark tips.
+        const ArmamentSpec& guns = spec.armament;
+        int wingGuns = (guns.machineGunCount + guns.cannonCount)/2;
+        if (!guns.machineGunsNoseMounted || !guns.cannonsNoseMounted)
+        {
+            for (int g = 0; g < wingGuns && g < 4; ++g)
+            {
+                float gx = side*(1.35f + g*0.42f);
+                bool cannon = g >= guns.machineGunCount/2 && guns.cannonCount > 0;
+                float barrelR = cannon ? 0.030f : 0.020f;
+                float barrelLen = cannon ? 0.55f : 0.38f;
+                DrawCylinderEx({gx, -0.02f, -1.55f}, {gx, -0.02f, -1.55f - barrelLen}, barrelR, barrelR*0.8f, 6, {26, 27, 25, 255});
+            }
+        }
+
+        // Navigation lights: port red, starboard green, bright enough to pick
+        // up in bloom at dusk but subtle in daylight.
+        Color navColor = side < 0.0f ? Color{255, 55, 45, 255} : Color{60, 255, 90, 255};
+        DrawSphere({side*4.28f, 0.10f, -0.6f}, 0.045f, navColor);
     }
+    // Tail light.
+    if (!aircraft.damage.tail.detached)
+        DrawSphere({0.0f, 0.25f, airframe.twinBoom ? 3.85f : 4.28f}, 0.035f, {255, 240, 210, 255});
+
+    // Hung ordnance: the loadout rides visibly on the wings until release.
+    if (!aircraft.wreck && (aircraft.bombsCarried > 0 || aircraft.rocketsCarried > 0))
+        DrawWingOrdnance(aircraft.bombsCarried, aircraft.rocketsCarried);
 
     // Underside / belly.
     DrawCubeV({0.0f, -0.2f, -0.2f}, {0.65f, 0.14f, 1.5f}, undersideColor);
@@ -720,19 +1012,12 @@ void DrawAircraft(const Aircraft& aircraft)
 
         auto drawPropellerAt = [&](float propX, float propZ, float radius)
         {
-            if (aircraft.throttle > 0.2f && !aircraft.wreck)
-            {
-                DrawCylinderEx({propX, 0.0f, propZ - 0.08f}, {propX, 0.0f, propZ - 0.03f},
-                               radius, radius, 24, Color{35, 35, 35, 32});
-            }
-
             rlPushMatrix();
-            rlTranslatef(propX, 0.0f, propZ - 0.06f);
-            rlRotatef(aircraft.propellerAngle*57.2958f, 0.0f, 0.0f, 1.0f);
-            DrawCubeV({0.0f, 0.0f, 0.0f}, {0.16f, radius*2.0f, 0.07f}, darkColor);
-            DrawCubeV({0.0f, 0.0f, 0.0f}, {radius*2.0f, 0.16f, 0.07f}, darkColor);
+            rlTranslatef(propX, 0.0f, 0.0f);
+            int bladeCount = spec.tier >= 5 ? 4 : 3;
+            bool spinning = aircraft.throttle > 0.2f && !aircraft.wreck;
+            DrawPropellerAssembly(propZ, radius, bladeCount, aircraft.propellerAngle, spinning, spinnerColor, {34, 32, 30, 255});
             rlPopMatrix();
-            DrawCylinderEx({propX, 0.0f, propZ - 0.3f}, {propX, 0.0f, propZ + 0.08f}, 0.04f, 0.22f, 10, darkColor);
         };
 
         if (!airframe.twinBoom)
