@@ -111,7 +111,7 @@ extern bool g_cloudHasOrdnance;    // true when the profiles row exposes the ord
 // vehicle unlocked regardless of the stored bitmask.
 inline const char* OwnerUserId()
 {
-    return "0114cc46-405a-48f4-a034-32e6926f6629";
+    return "0114cc46-405a-48f4-a034-32a8926f6629";
 }
 
 // True when the logged-in account is the owner: server-side is_dev flag,
@@ -148,6 +148,12 @@ void LanQueueTankHit(uint8_t victim, uint8_t shooter, float damage, Vector3 pos)
 extern int g_locDetailAmount;
 extern int g_locGroundAdjust;
 extern int g_locRimBoost;
+extern int g_locTankCamo;    // procedural camo branch toggle for scan tanks
+extern int g_locCamoParams;  // vec4: style, scale, seed, dust
+extern int g_locCamoA;       // base paint colour
+extern int g_locCamoB;       // disruptive colour 1
+extern int g_locCamoC;       // disruptive colour 2 / wear highlight
+extern int g_locCamoFrame;   // vec4: world anchor xyz + hull yaw for primitive tanks
 extern int g_locTreadActive;
 extern int g_locUvOffL;
 extern int g_locUvOffR;
@@ -1864,6 +1870,10 @@ struct TankModelAsset
     float hullWidth = 0.0f;
     float modelLength = 1.0f;
     float groundClearance = 0.0f;
+    // Measured deck heights in model units (robust percentiles so outlier
+    // antenna/spike vertices can't drag them upwards). Fittings sit on these.
+    float hullRoof = 1.6f;
+    float turretTop = 1.0f;
     // Track geometry measured from the hull mesh itself at load time, in model
     // units: the animated running gear aligns itself to the scan's own tracks
     // exactly instead of guessing proportions from the spec sheet.
@@ -1937,7 +1947,7 @@ enum class GameScreen
 
 
 // Game version displayed on menus.
-constexpr const char* kGameVersion = "v0.3.0";
+constexpr const char* kGameVersion = "v0.4.0";
 
 // Tutorial screen drawing.
 void DrawTutorialScreen(int screenWidth, int screenHeight, const std::string& callsign);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WarChaos LANGUAGES CXX VERSION 0.3.0)
+project(WarChaos LANGUAGES CXX VERSION 0.4.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,7 +84,7 @@ if(APPLE)
     <key>CFBundleName</key><string>War Chaos Launcher</string>
     <key>CFBundleDisplayName</key><string>War Chaos Launcher</string>
     <key>CFBundleIdentifier</key><string>com.warchaos.launcher</string>
-    <key>CFBundleVersion</key><string>0.3.0</string>
+    <key>CFBundleVersion</key><string>0.4.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>

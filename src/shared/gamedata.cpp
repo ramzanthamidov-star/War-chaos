@@ -219,7 +219,7 @@ static std::string CurlJsonRequest(const char* method, const std::string& url, c
     }
 
     std::string tempString = tempPath.string();
-    std::string cmd = "curl -s -X ";
+    std::string cmd = "curl -s --connect-timeout 8 --max-time 25 -X ";
     cmd += method;
     cmd += " " + ShellQuote(url.c_str());
     cmd += " -H \"apikey: " + std::string(kSupabaseKey) + "\" ";
@@ -402,17 +402,35 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     gCloudIsDeveloper = false;
     gCloudRole.clear();
     std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
-    std::string cmd = "curl -s " + ShellQuote(url.c_str()) +
+    std::string cmd = "curl -s --connect-timeout 8 --max-time 25 " + ShellQuote(url.c_str()) +
                       " -H \"apikey: " + kSupabaseKey + "\" " +
                       "-H \"Authorization: Bearer " + gCloudAccessToken + "\"";
 
     std::string resp = CurlCapture(cmd);
-    if (resp.empty()) return;
+    if (resp.empty())
+    {
+        gCloudStatus = "Cloud load failed: no response";
+        return;
+    }
 
     bool isDeveloper = false;
     std::string role;
     std::string fighterUpgrades;
-    if (!ParseProfilesPayload(resp, thunderMetal, unlockedMask, tankMask, isDeveloper, role, fighterUpgrades)) return;
+    if (!ParseProfilesPayload(resp, thunderMetal, unlockedMask, tankMask, isDeveloper, role, fighterUpgrades))
+    {
+        // Surface PostgREST/RLS errors on the login screen instead of silently
+        // leaving the player on a local-only save.
+        try
+        {
+            auto err = json::parse(resp);
+            if (err.is_object() && err.contains("message") && err["message"].is_string())
+                gCloudStatus = "Cloud load failed: " + err["message"].get<std::string>();
+            else
+                gCloudStatus = "Cloud save not found";
+        }
+        catch (...) { gCloudStatus = "Cloud load failed"; }
+        return;
+    }
     gCloudIsDeveloper = isDeveloper;
     gCloudRole = role;
 
@@ -485,12 +503,29 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
     std::string upsertUrl = std::string(kSupabaseUrl) + "/rest/v1/profiles";
 
     std::thread([patchUrl, patchJson, upsertUrl, upsertJson, accessToken]() {
+        auto trim = [](const std::string& s) {
+            size_t first = s.find_first_not_of(" \t\r\n");
+            size_t last = s.find_last_not_of(" \t\r\n");
+            return first == std::string::npos ? std::string{} : s.substr(first, last - first + 1);
+        };
         std::string response = CurlJsonRequest("PATCH", patchUrl, patchJson, accessToken, "return=representation");
-        size_t first = response.find_first_not_of(" \t\r\n");
-        size_t last = response.find_last_not_of(" \t\r\n");
-        std::string trimmed = first == std::string::npos ? "" : response.substr(first, last - first + 1);
-        if (trimmed.empty() || trimmed == "[]")
-            CurlJsonRequest("POST", upsertUrl, upsertJson, accessToken, "resolution=merge-duplicates");
+        std::string trimmed = trim(response);
+        // A successful PATCH with return=representation answers with a JSON
+        // array of updated rows. "[]" means no profile row matched yet (fall
+        // back to an upsert); an object like {"code":...} is an error, in which
+        // case the upsert retry is harmless and reports its own failure.
+        bool updated = !trimmed.empty() && trimmed.front() == '[' && trimmed != "[]";
+        if (!updated)
+        {
+            std::string upsertResponse = CurlJsonRequest("POST", upsertUrl, upsertJson, accessToken,
+                                                         "resolution=merge-duplicates,return=representation");
+            std::string upsertTrimmed = trim(upsertResponse);
+            bool upserted = !upsertTrimmed.empty() && upsertTrimmed.front() == '[';
+            if (!upserted)
+            {
+                fprintf(stderr, "[cloud] save failed: %s\n", upsertResponse.c_str());
+            }
+        }
     }).detach();
 }
 
@@ -501,6 +536,12 @@ bool g_tankNetActive = false;
 int g_locDetailAmount = -1;
 int g_locGroundAdjust = -1;
 int g_locRimBoost = -1;
+int g_locTankCamo = -1;
+int g_locCamoParams = -1;
+int g_locCamoA = -1;
+int g_locCamoB = -1;
+int g_locCamoC = -1;
+int g_locCamoFrame = -1;
 int g_locTreadActive = -1;
 int g_locUvOffL = -1;
 int g_locUvOffR = -1;

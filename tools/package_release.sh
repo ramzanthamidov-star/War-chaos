@@ -1,5 +1,5 @@
 #!/bin/bash
-# Package the four v0.3.0 release archives from the clean release builds.
+# Package the four v0.4.0 release archives from the clean release builds.
 # Layout matches the auto-updater contract in version.json.
 set -e
 cd "$(dirname "$0")/.."

@@ -713,6 +713,16 @@ TankModelAsset& GetTankModelAsset(const char* name)
     Model turret = LoadModel(turretPath.c_str());
     if (hull.meshCount == 0 || turret.meshCount == 0) return asset;
 
+    // raylib draws models with their own material shader, so BeginShaderMode
+    // never reaches DrawModel content. Point the scan materials at the world
+    // shader explicitly — otherwise armour paint, tread scrolling, zimmerit and
+    // fog/light grading are all bypassed and only the baked vertex colours show.
+    if (g_worldShader.id != 0)
+    {
+        for (int m = 0; m < hull.materialCount; ++m) hull.materials[m].shader = g_worldShader;
+        for (int m = 0; m < turret.materialCount; ++m) turret.materials[m].shader = g_worldShader;
+    }
+
     // Measure the hull so the model can be normalised onto the spec's real length.
     BoundingBox box = GetMeshBoundingBox(hull.meshes[0]);
     for (int i = 1; i < hull.meshCount; ++i)
@@ -754,6 +764,32 @@ TankModelAsset& GetTankModelAsset(const char* name)
             at = text.find(':', at);
             if (at != std::string::npos) asset.padPitch = static_cast<float>(atof(text.c_str() + at + 1));
         }
+    }
+
+    // Robust deck heights for procedural fittings (side stowage, cupola, etc).
+    auto percentileY = [](const Model& model, float p) {
+        std::vector<float> ys;
+        for (int mi = 0; mi < model.meshCount; ++mi)
+        {
+            const Mesh& mesh = model.meshes[mi];
+            if (!mesh.vertices) continue;
+            for (int vi = 0; vi < mesh.vertexCount; ++vi) ys.push_back(mesh.vertices[vi*3 + 1]);
+        }
+        if (ys.empty()) return 0.0f;
+        size_t k = std::min(ys.size() - 1, static_cast<size_t>(p*static_cast<float>(ys.size())));
+        std::nth_element(ys.begin(), ys.begin() + k, ys.end());
+        return ys[k];
+    };
+    asset.hullRoof = std::max(0.2f, percentileY(hull, 0.95f));
+    asset.turretTop = std::max(0.2f, percentileY(turret, 0.85f));
+    // The Panzer scan's sidecar pivot sits below the deck; keep every turret
+    // ring seated on the hull roof rather than sunk into the fighting compartment.
+    if (asset.hullRoof > 0.2f)
+    {
+        float lo = asset.hullRoof*0.80f;
+        float hi = asset.hullRoof*1.02f;
+        if (asset.pivot.y < lo || asset.pivot.y > hi)
+            asset.pivot.y = std::clamp(asset.pivot.y, lo, hi);
     }
 
     // The tread atlas: neutral white everywhere except the rolled strip —

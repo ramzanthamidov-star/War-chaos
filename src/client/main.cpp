@@ -36,6 +36,7 @@ int main(int argc, char** argv)
     std::string lanJoinTestAddress = "127.0.0.1";
     bool aircraftArgumentGiven = false;
     int initialSpecIndex = 0;
+    int tankSpecOverride = -1;
     int screenshotCaptureFrame = 180;
     std::string screenshotPath = "prototype-screenshot.png";
     for (int i = 1; i < argc; ++i)
@@ -194,6 +195,10 @@ int main(int argc, char** argv)
             aircraftArgumentGiven = true;
             initialSpecIndex = std::clamp(atoi(argument.substr(11).c_str()), 0, kAircraftSpecCount - 1);
         }
+        if (argument.rfind("--tank-spec=", 0) == 0)
+        {
+            tankSpecOverride = std::clamp(atoi(argument.substr(12).c_str()), 0, kTankSpecCount - 1);
+        }
     }
     if (missileTestMode && !aircraftArgumentGiven)
     {
@@ -255,6 +260,7 @@ int main(int argc, char** argv)
         {
             if (std::string(GetTankSpec(i).name).find("T-34/85") != std::string::npos) testSpec = i;
         }
+        if (tankSpecOverride >= 0) testSpec = tankSpecOverride;
         armourMode = true;
         ResetTankScenario(tanks, testSpec, GetTankSpec(testSpec).nation);
     }
@@ -327,6 +333,12 @@ int main(int argc, char** argv)
     g_locTreadActive = GetShaderLocation(worldShader, "treadActive");
     g_locUvOffL = GetShaderLocation(worldShader, "uvOffL");
     g_locUvOffR = GetShaderLocation(worldShader, "uvOffR");
+    g_locTankCamo = GetShaderLocation(worldShader, "tankCamo");
+    g_locCamoParams = GetShaderLocation(worldShader, "camoParams");
+    g_locCamoA = GetShaderLocation(worldShader, "camoColorA");
+    g_locCamoB = GetShaderLocation(worldShader, "camoColorB");
+    g_locCamoC = GetShaderLocation(worldShader, "camoColorC");
+    g_locCamoFrame = GetShaderLocation(worldShader, "camoFrame");
     {
         float one = 1.0f;
         SetShaderValue(worldShader, locGroundAdjust, &one, SHADER_UNIFORM_FLOAT);
@@ -337,6 +349,8 @@ int main(int argc, char** argv)
         SetShaderValue(worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
         SetShaderValue(worldShader, g_locUvOffL, &zero, SHADER_UNIFORM_FLOAT);
         SetShaderValue(worldShader, g_locUvOffR, &zero, SHADER_UNIFORM_FLOAT);
+        if (g_locTankCamo >= 0) SetShaderValue(worldShader, g_locTankCamo, &zero, SHADER_UNIFORM_FLOAT);
+        if (g_locCamoFrame >= 0) { float frameZero[4] = {0.0f, 0.0f, 0.0f, 0.0f}; SetShaderValue(worldShader, g_locCamoFrame, frameZero, SHADER_UNIFORM_VEC4); }
     }
     Sound gunSound = CreateGunSound();
     Sound cannonSound = CreateCannonSound();

@@ -2209,36 +2209,529 @@ void DrawMovingTracks(const Tank& tank, float centerX, float padWidth, float tra
 }
 
 
-// Variant paint families: machines sharing one scan still receive visibly
-// different service colours. The scan patterns stay geometrically identical,
-// but the tint and the procedural fallback blotches both vary by variant.
-static Color ApplyTankCamoVariant(Color color, int variant)
+// Procedural armour schemes for scan tanks: each machine wears a finish from
+// its nation's wartime palette and a pattern style (0 two-tone, 1 three-tone,
+// 2 bands, 3 worn whitewash, 4 ambush). Palette, frequency, seed and road dust
+// all vary by variant and tier, so two machines sharing a scan mesh never look
+// alike. The pattern itself is evaluated in object space by warchaos.fs.
+struct TankCamoScheme
 {
-    static constexpr float factors[5][3] = {
-        {1.00f, 1.00f, 1.00f},   // standard national finish
-        {0.90f, 1.04f, 0.88f},   // greener field repaint
-        {1.10f, 1.03f, 0.82f},   // sand/dark-yellow overprint
-        {0.90f, 0.96f, 1.08f},   // grey-blue wash
-        {1.06f, 0.91f, 0.84f},   // red-brown primer showing through
-    };
-    int v = ((variant%5) + 5)%5;
-    color.r = static_cast<unsigned char>(std::clamp(color.r*factors[v][0], 0.0f, 255.0f));
-    color.g = static_cast<unsigned char>(std::clamp(color.g*factors[v][1], 0.0f, 255.0f));
-    color.b = static_cast<unsigned char>(std::clamp(color.b*factors[v][2], 0.0f, 255.0f));
-    return color;
+    int style = 0;
+    float scale = 0.60f;
+    float seed = 0.0f;
+    float dust = 0.30f;
+    Color a{};
+    Color b{};
+    Color c{};
+};
+
+static Color ToneColor(Color c, float k)
+{
+    return Color{
+        static_cast<unsigned char>(std::clamp(c.r*k, 0.0f, 255.0f)),
+        static_cast<unsigned char>(std::clamp(c.g*k, 0.0f, 255.0f)),
+        static_cast<unsigned char>(std::clamp(c.b*k, 0.0f, 255.0f)), 255};
 }
 
+static TankCamoScheme GetTankCamoScheme(const TankSpec& spec, int specIndex)
+{
+    TankCamoScheme s;
+    int v = ((spec.camoVariant%5) + 5)%5;
+    int tier = spec.tier;
+    s.seed = static_cast<float>((specIndex*13 + 3)%97)*0.37f + v*0.11f;
+    s.dust = 0.22f + 0.10f*static_cast<float>((specIndex*5)%4);
+    auto setStyle = [&](int style) { s.style = style; };
+    switch (spec.nation)
+    {
+        case Nation::Axis:
+        {
+            Color grey{48, 51, 54, 255}, dkGrey{34, 37, 40, 255};
+            Color dunkel{170, 142, 88, 255}, oliv{76, 88, 52, 255}, rot{102, 66, 44, 255};
+            Color white{206, 208, 202, 255};
+            if (tier <= 3)
+            {
+                // Early Panzergrau: two-tone grey, the Blitzkrieg look.
+                setStyle(v == 2 ? 2 : 0);
+                s.a = grey; s.b = v == 2 ? dkGrey : ToneColor(grey, 0.78f); s.c = dkGrey;
+                s.scale = v == 2 ? 1.05f : 0.72f;
+            }
+            else
+            {
+                switch (v)
+                {
+                    case 0: setStyle(1); s.a = dunkel; s.b = oliv; s.c = rot; s.scale = 0.62f; break;
+                    case 1: setStyle(tier >= 7 ? 4 : 1); s.a = dunkel; s.b = oliv; s.c = rot; s.scale = 0.66f; break;
+                    case 2: setStyle(3); s.a = tier <= 5 ? grey : dunkel; s.b = white; s.c = Color{186, 184, 172, 255}; s.scale = 0.55f; s.dust = 0.42f; break;
+                    case 3: setStyle(2); s.a = Color{186, 160, 102, 255}; s.b = oliv; s.c = rot; s.scale = 1.15f; break;
+                    default: setStyle(tier >= 8 ? 4 : 1); s.a = dunkel; s.b = oliv; s.c = rot; s.scale = 0.68f; break;
+                }
+            }
+            break;
+        }
+        case Nation::SovietUnion:
+        {
+            Color green{56, 76, 38, 255}, dkGreen{36, 52, 26, 255};
+            Color khaki{126, 112, 72, 255}, rot{92, 58, 38, 255};
+            Color white{204, 206, 198, 255};
+            switch (v)
+            {
+                case 0: setStyle(0); s.a = green; s.b = dkGreen; s.c = khaki; s.scale = 0.70f; break;
+                case 1: setStyle(0); s.a = green; s.b = khaki; s.c = dkGreen; s.scale = 0.52f; break;
+                case 2: setStyle(3); s.a = green; s.b = white; s.c = Color{184, 188, 178, 255}; s.scale = 0.55f; s.dust = 0.44f; break;
+                case 3: setStyle(2); s.a = green; s.b = white; s.c = dkGreen; s.scale = 1.20f; break;
+                default: setStyle(1); s.a = green; s.b = khaki; s.c = rot; s.scale = 0.58f; break;
+            }
+            if (tier >= 14)
+            {
+                // Cold-War T-54/55 line: deep olive with dark disruptive patches.
+                setStyle(v == 2 ? 3 : 0);
+                s.a = Color{62, 78, 48, 255};
+                s.b = v == 2 ? Color{198, 200, 190, 255} : Color{38, 48, 32, 255};
+                s.c = dkGreen; s.scale = 0.66f;
+            }
+            break;
+        }
+        case Nation::UnitedStates:
+        {
+            Color od{74, 82, 48, 255}, dkOd{50, 58, 36, 255};
+            Color sand{142, 124, 82, 255}, brown{88, 66, 42, 255};
+            Color white{204, 206, 198, 255};
+            switch (v)
+            {
+                case 0: setStyle(0); s.a = od; s.b = dkOd; s.c = brown; s.scale = 0.62f; break;
+                case 1: setStyle(1); s.a = od; s.b = dkOd; s.c = sand; s.scale = 0.60f; break;
+                case 2: setStyle(0); s.a = sand; s.b = brown; s.c = od; s.scale = 0.56f; break;
+                case 3: setStyle(3); s.a = od; s.b = white; s.c = Color{184, 186, 176, 255}; s.scale = 0.55f; s.dust = 0.40f; break;
+                default: setStyle(1); s.a = od; s.b = dkOd; s.c = brown; s.scale = 0.64f; break;
+            }
+            if (tier >= 11)
+            {
+                // Patton line: olive with sand/earth disruptive patches.
+                setStyle(v == 3 ? 4 : 1);
+                s.a = od; s.b = dkOd; s.c = sand; s.scale = 0.58f;
+            }
+            break;
+        }
+        default: // Britain
+        {
+            Color bronze{48, 60, 36, 255}, dkB{32, 42, 26, 255};
+            Color stone{140, 128, 94, 255}, slate{74, 86, 94, 255};
+            Color sand{140, 122, 80, 255}, brown{78, 56, 38, 255};
+            Color white{204, 206, 198, 255};
+            switch (v)
+            {
+                case 0: setStyle(2); s.a = stone; s.b = slate; s.c = bronze; s.scale = 1.20f; break;   // Caunter
+                case 1: setStyle(0); s.a = bronze; s.b = dkB; s.c = sand; s.scale = 0.66f; break;
+                case 2: setStyle(1); s.a = sand; s.b = brown; s.c = bronze; s.scale = 0.58f; break;
+                case 3: setStyle(3); s.a = bronze; s.b = white; s.c = Color{184, 186, 176, 255}; s.scale = 0.55f; s.dust = 0.40f; break;
+                default: setStyle(1); s.a = bronze; s.b = dkB; s.c = brown; s.scale = 0.62f; break;
+            }
+            if (tier >= 6 && v == 0)
+            {
+                // Late-war Firefly/Comet/Centurion: bronze green with a dark overprint.
+                setStyle(0); s.a = bronze; s.b = dkB; s.scale = 0.66f;
+            }
+            break;
+        }
+    }
+    return s;
+}
+
+
+// Procedural fittings bolted onto the scan hulls. Everything is laid out in
+// metres in the hull frame (origin on the dirt under the hull centre, +z
+// forward) and the turret frame (origin at the turret ring), using deck
+// heights measured from the mesh itself. Layout choices are hashed from the
+// spec index so every tier sharing a scan carries a different load-out:
+// skirts, logs, unditching beams, fuel drums, spare track links, stowage
+// boxes, bedrolls, jerry cans, spare wheels, cupola guns and whip antennas.
+static void DrawScanTankFittings(const Tank& tank, const TankSpec& spec, const TankVisuals& vis,
+                                 const TankModelAsset& modelAsset, float scaleY,
+                                 Color body, Color camo, const Vector3& pivotWorld, float turretAngle)
+{
+    const int specIndex = tank.specIndex;
+    unsigned h = static_cast<unsigned>(specIndex)*2654435761u + 0x9e3779b9u;
+    auto pick = [&h](int n) -> int {
+        h = h*1664525u + 1013904223u;
+        return static_cast<int>((h >> 16)%static_cast<unsigned>(std::max(1, n)));
+    };
+    std::string mid = spec.modelId ? spec.modelId : "";
+    bool isAxis = spec.nation == Nation::Axis;
+    bool isSoviet = spec.nation == Nation::SovietUnion;
+    bool isUS = spec.nation == Nation::UnitedStates;
+    bool isUK = spec.nation == Nation::Britain;
+    int tier = spec.tier;
+
+    bool skirts = vis.sideSkirts
+        || (isAxis && (mid == "panzer" || mid == "tiger") && tier >= 4 && pick(3) != 0)
+        || (mid == "sherman" && pick(5) == 0);
+    bool logs = isSoviet && pick(3) != 0;
+    bool beam = isSoviet && !logs && pick(2) == 0;
+    bool drums = isSoviet && (mid == "kv2" || tier >= 4) && pick(3) != 0;
+    bool spareTracks = pick(4) != 0;
+    bool bedroll = (isUS || isUK) && pick(3) != 0;
+    bool jerryCans = (isAxis || isUS || isUK) && pick(3) != 0;
+    bool stowageBox = pick(4) != 0;
+    bool spareWheel = (mid == "tiger" || mid == "panzer") && pick(2) == 0;
+    bool cupolaMG = (isUS || (isUK && tier >= 7)) && pick(2) == 0;
+    bool antenna = isAxis || isUK || (isUS && tier >= 7) || pick(4) == 0;
+    bool smoke = isAxis && tier >= 8;
+    bool bustleBin = (mid == "tiger" || mid == "panzer" || isUK) && pick(3) != 0;
+    bool tools = pick(3) != 0;
+    int layoutA = pick(7);
+    int layoutB = pick(7);
+
+    const float wear = tank.wreck ? 0.36f : 1.0f;
+    auto C = [wear](Color c, float k = 1.0f) { return ToneColor(c, k*wear); };
+    // Match the camo shader's albedo gain so bolted-on parts and skirts sit
+    // in the same paint tone as the hull instead of reading as darker slabs.
+    Color paintA = C(body, 1.42f);
+    Color paintB = C(camo, 1.38f);
+    Color paintDark = C(body, 1.02f);
+    Color steel = C({62, 60, 55, 255});
+    Color steelDark = C({40, 39, 36, 255});
+    Color wood = C({104, 78, 46, 255});
+    Color woodDark = C({72, 54, 34, 255});
+    Color canvas = C({118, 108, 82, 255});
+    Color rust = C({86, 54, 36, 255});
+    Color lens = C({214, 206, 164, 255});
+    Color jet = C({44, 48, 38, 255});
+
+    float halfW = spec.width*0.5f;
+    float hullHalfW = std::max(0.35f, halfW - 0.42f);
+    float roofY = std::max(0.75f, (modelAsset.hullRoof + modelAsset.groundClearance)*scaleY);
+    float fenderY = std::clamp(roofY*0.70f, 0.50f, roofY - 0.22f);
+    float frontZ = spec.length*0.5f;
+    float rearZ = -spec.length*0.5f;
+
+    // ---- Hull frame ----
+    rlPushMatrix();
+    rlTranslatef(tank.position.x, tank.position.y, tank.position.z);
+    rlRotatef(tank.hullYaw*RAD2DEG, 0.0f, 1.0f, 0.0f);
+
+    // Side skirts: armoured plates hung over the upper track run.
+    if (skirts)
+    {
+        int panels = 4;
+        float span = spec.length*0.74f;
+        float panelL = span/panels - 0.06f;
+        for (float side : {-1.0f, 1.0f})
+        {
+            for (int i = 0; i < panels; ++i)
+            {
+                float z = -span*0.5f + (i + 0.5f)*(span/panels);
+                Color pc = ((i + (side > 0 ? 1 : 0) + layoutA) % 3 == 0) ? paintB : paintA;
+                rlPushMatrix();
+                rlTranslatef(side*(halfW - 0.01f), fenderY + 0.10f, z);
+                DrawCube({0, 0, 0}, 0.07f, 0.68f, panelL, pc);
+                DrawCube({side*0.035f, 0.335f, 0.0f}, 0.05f, 0.04f, panelL*0.98f, steelDark);
+                rlPopMatrix();
+            }
+        }
+    }
+
+    // Fender stowage boxes.
+    if (stowageBox)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            if ((side < 0.0f ? (layoutA % 3 == 0) : (layoutB % 4 == 0))) continue;
+            float z = -spec.length*(0.24f + 0.05f*(side > 0 ? layoutA%3 : layoutB%3));
+            float len = 0.50f + 0.10f*(side > 0 ? layoutB%4 : layoutA%4);
+            rlPushMatrix();
+            rlTranslatef(side*(halfW - 0.27f), fenderY + 0.11f, z);
+            DrawCube({0, 0, 0}, 0.34f, 0.22f, len, paintDark);
+            DrawCube({0, 0.12f, 0}, 0.35f, 0.03f, len*0.96f, paintA);
+            rlPopMatrix();
+        }
+    }
+
+    // Jerry cans clamped to the fenders.
+    if (jerryCans)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            float side = (i == 0) ? -1.0f : 1.0f;
+            float z = -spec.length*0.33f + 0.14f*(layoutA - 3 + i);
+            rlPushMatrix();
+            rlTranslatef(side*(halfW - 0.25f), fenderY + 0.20f, z);
+            DrawCube({0, 0, 0}, 0.16f, 0.34f, 0.26f, jet);
+            DrawCube({0, 0.19f, 0}, 0.07f, 0.05f, 0.12f, steelDark);
+            DrawCube({0.06f, 0.03f, 0}, 0.04f, 0.30f, 0.15f, ToneColor(jet, 0.75f));
+            rlPopMatrix();
+        }
+    }
+
+    // Soviet log stowage along the upper hull sides.
+    if (logs)
+    {
+        float logLen = spec.length*0.62f;
+        for (float side : {-1.0f, 1.0f})
+        {
+            float zc = -spec.length*0.06f + (side > 0 ? 0.0f : 0.1f);
+            float logY = fenderY + 0.26f;
+            rlPushMatrix();
+            rlTranslatef(side*(hullHalfW + 0.09f), logY, zc - logLen*0.5f);
+            rlRotatef(90.0f, 1.0f, 0.0f, 0.0f);
+            DrawCylinder({0, 0, 0}, 0.105f, 0.12f, logLen, 7, wood);
+            rlPopMatrix();
+            // Two steel straps over each log.
+            for (float zs : {-logLen*0.28f, logLen*0.20f})
+            {
+                rlPushMatrix();
+                rlTranslatef(side*(hullHalfW + 0.09f), logY, zc + zs);
+                DrawCube({0, 0, 0}, 0.25f, 0.27f, 0.05f, steelDark);
+                rlPopMatrix();
+            }
+        }
+    }
+
+    // Soviet unditching beam: the classic wooden self-recovery plank.
+    if (beam)
+    {
+        float bl = spec.length*0.72f;
+        for (float side : {-1.0f, 1.0f})
+        {
+            rlPushMatrix();
+            rlTranslatef(side*(hullHalfW + 0.09f), roofY - 0.02f, -spec.length*0.02f);
+            DrawCube({0, 0, 0}, 0.16f, 0.20f, bl, woodDark);
+            DrawCube({0, 0, bl*0.42f}, 0.19f, 0.23f, 0.07f, steelDark);
+            DrawCube({0, 0, -bl*0.42f}, 0.19f, 0.23f, 0.07f, steelDark);
+            rlPopMatrix();
+        }
+    }
+
+    // External fuel drums (KV/IS family) carried on the hull flanks.
+    if (drums)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            float zc = rearZ + 1.05f;
+            float r = 0.22f;
+            float dl = 0.78f;
+            rlPushMatrix();
+            rlTranslatef(side*(hullHalfW + 0.06f), roofY*0.80f, zc - dl*0.5f);
+            rlRotatef(90.0f, 1.0f, 0.0f, 0.0f);
+            DrawCylinder({0, 0, 0}, r, r, dl, 10, paintA);
+            DrawCylinder({0, dl*0.30f, 0}, r + 0.015f, r + 0.015f, 0.045f, 10, steelDark);
+            DrawCylinder({0, dl*0.64f, 0}, r + 0.015f, r + 0.015f, 0.045f, 10, steelDark);
+            rlPopMatrix();
+        }
+    }
+
+    // Tow cable draped along both hull flanks.
+    for (float side : {-1.0f, 1.0f})
+    {
+        float y = roofY - 0.20f;
+        Vector3 a = {side*(hullHalfW + 0.04f), y, rearZ*0.72f};
+        Vector3 b = {side*(hullHalfW + 0.04f), y, frontZ*0.55f};
+        DrawCylinderEx(a, b, 0.030f, 0.030f, 6, steel);
+        DrawSphere({b.x, b.y - 0.05f, b.z}, 0.065f, steel);
+        DrawSphere({a.x, a.y - 0.03f, a.z}, 0.055f, steel);
+    }
+
+    // Shovel / pry bar strapped to a fender.
+    if (tools)
+    {
+        float toolSide = (layoutA & 1) ? 1.0f : -1.0f;
+        float toolLen = 1.0f;
+        float z0 = frontZ*0.36f;
+        float tx = toolSide*(halfW - 0.25f);
+        rlPushMatrix();
+        rlTranslatef(tx, fenderY + 0.055f, z0 - toolLen*0.5f);
+        rlRotatef(90.0f, 1.0f, 0.0f, 0.0f);
+        DrawCylinder({0, 0, 0}, 0.03f, 0.03f, toolLen, 5, wood);
+        rlPopMatrix();
+        rlPushMatrix();
+        rlTranslatef(tx, fenderY + 0.075f, z0 + toolLen*0.5f);
+        DrawCube({0, 0, 0}, 0.17f, 0.035f, 0.28f, steel);
+        rlPopMatrix();
+    }
+
+    // Spare track links laid across the nose plate.
+    if (spareTracks)
+    {
+        float tilt = vis.slopedGlacis ? -38.0f : -18.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            rlPushMatrix();
+            rlTranslatef((i == 0 ? -1.0f : 1.0f)*hullHalfW*0.42f, roofY*0.79f, frontZ*0.86f);
+            rlRotatef(tilt, 1.0f, 0.0f, 0.0f);
+            DrawCube({0, 0, 0}, 0.50f, 0.10f, 0.34f, steelDark);
+            DrawCube({0, 0, 0}, 0.09f, 0.12f, 0.36f, steel);
+            rlPopMatrix();
+        }
+    }
+
+    // Headlights on the front fenders.
+    for (float side : {-1.0f, 1.0f})
+    {
+        rlPushMatrix();
+        rlTranslatef(side*(halfW - 0.32f), fenderY + 0.14f, frontZ - 0.32f);
+        DrawCube({0, -0.02f, -0.07f}, 0.19f, 0.19f, 0.16f, paintDark);
+        DrawSphere({0, 0, 0.03f}, 0.10f, lens);
+        rlPopMatrix();
+    }
+
+    // Exhaust pipes low on the rear plate.
+    if (isAxis || isSoviet || layoutB % 2 == 0)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            rlPushMatrix();
+            rlTranslatef(side*spec.width*0.22f, fenderY + 0.05f, rearZ + 0.02f);
+            rlRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
+            DrawCylinder({0, 0, 0}, 0.085f, 0.095f, 0.36f, 8, rust);
+            rlPopMatrix();
+        }
+    }
+
+    // Spare road wheel carried on the engine deck.
+    if (spareWheel)
+    {
+        float wz = rearZ + spec.length*0.23f;
+        float wy = roofY + 0.02f;
+        DrawCylinder({0.0f, wy, wz}, 0.36f, 0.36f, 0.085f, 14, steelDark);
+        DrawCylinder({0.0f, wy - 0.01f, wz}, 0.23f, 0.23f, 0.105f, 12, paintDark);
+        DrawCylinder({0.0f, wy - 0.02f, wz}, 0.075f, 0.075f, 0.125f, 8, steel);
+    }
+
+    rlPopMatrix();
+
+    // ---- Turret frame ----
+    rlPushMatrix();
+    rlTranslatef(pivotWorld.x, pivotWorld.y, pivotWorld.z);
+    rlRotatef(turretAngle, 0.0f, 1.0f, 0.0f);
+
+    float turretW = spec.width*(vis.bigTurret ? 0.56f : 0.46f);
+    float turretRoof = std::clamp(modelAsset.turretTop*scaleY, 0.62f, 1.34f);
+    float turretRear = -spec.length*(vis.bigTurret ? 0.24f : 0.20f) - 0.10f;
+
+    if (bustleBin)
+    {
+        rlPushMatrix();
+        rlTranslatef(0.0f, turretRoof*0.44f, turretRear - 0.18f);
+        DrawCube({0, 0, 0}, turretW*0.88f, 0.34f, 0.40f, paintA);
+        DrawCube({0, 0.19f, 0}, turretW*0.92f, 0.035f, 0.42f, paintDark);
+        DrawCube({0, -0.19f, 0}, turretW*0.90f, 0.035f, 0.40f, steelDark);
+        rlPopMatrix();
+    }
+    if (bedroll)
+    {
+        rlPushMatrix();
+        rlTranslatef(turretW*0.40f, turretRoof*0.36f, turretRear - 0.04f);
+        rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+        DrawCylinder({0, 0, 0}, 0.135f, 0.135f, turretW*0.80f, 9, canvas);
+        rlPopMatrix();
+        // Two straps around the roll.
+        for (float sx : {-turretW*0.22f, turretW*0.20f})
+        {
+            rlPushMatrix();
+            rlTranslatef(sx, turretRoof*0.36f, turretRear - 0.04f);
+            DrawCube({0, 0, 0}, 0.045f, 0.29f, 0.29f, steelDark);
+            rlPopMatrix();
+        }
+    }
+
+    // Commander's cupola with vision blocks, plus loader's hatch opposite.
+    {
+        float cx = (vis.bigTurret ? 1.0f : -1.0f)*turretW*0.25f;
+        float cz = vis.bigTurret ? -0.04f : 0.10f;
+        rlPushMatrix();
+        rlTranslatef(cx, turretRoof - 0.02f, cz);
+        DrawCylinder({0, 0, 0}, 0.24f, 0.27f, 0.16f, 10, paintA);
+        DrawCylinder({0, 0.16f, 0}, 0.265f, 0.265f, 0.04f, 10, paintDark);
+        for (int k = 0; k < 5; ++k)
+        {
+            float a = static_cast<float>(k)/5.0f*2.0f*PI + 0.3f;
+            rlPushMatrix();
+            rlTranslatef(cosf(a)*0.255f, 0.095f, sinf(a)*0.255f);
+            rlRotatef(-a*RAD2DEG + 90.0f, 0.0f, 1.0f, 0.0f);
+            DrawCube({0, 0, 0}, 0.10f, 0.045f, 0.03f, lens);
+            rlPopMatrix();
+        }
+        rlPopMatrix();
+
+        if (cupolaMG)
+        {
+            // Pintle-mounted heavy machine gun.
+            rlPushMatrix();
+            rlTranslatef(cx + turretW*0.12f, turretRoof + 0.20f, cz + 0.02f);
+            DrawCylinder({0, 0, 0}, 0.035f, 0.045f, 0.24f, 6, steelDark);
+            rlRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
+            DrawCylinder({0, 0.10f, 0}, 0.028f, 0.032f, 0.72f, 6, steelDark);
+            DrawCylinder({0, 0.34f, 0}, 0.085f, 0.075f, 0.14f, 8, jet);
+            rlPopMatrix();
+        }
+
+        float hx = -cx*1.15f;
+        float hz = vis.bigTurret ? 0.08f : -0.02f;
+        rlPushMatrix();
+        rlTranslatef(hx, turretRoof - 0.01f, hz);
+        DrawCylinder({0, 0, 0}, 0.21f, 0.22f, 0.055f, 10, paintDark);
+        DrawCube({hx > 0 ? -0.13f : 0.13f, 0.06f, 0.0f}, 0.15f, 0.03f, 0.06f, steelDark);
+        rlPopMatrix();
+    }
+
+    // Spare track links hung on the turret flanks (Axis late-war practice).
+    if (isAxis && layoutA % 2 == 0)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            for (int i = 0; i < 2; ++i)
+            {
+                rlPushMatrix();
+                rlTranslatef(side*(turretW*0.52f), turretRoof*0.34f, -0.16f + i*0.36f);
+                DrawCube({0, 0, 0}, 0.09f, 0.30f, 0.30f, steelDark);
+                DrawCube({0, 0, 0}, 0.11f, 0.08f, 0.32f, steel);
+                rlPopMatrix();
+            }
+        }
+    }
+
+    // Smoke grenade launchers clustered on the turret cheeks.
+    if (smoke)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                rlPushMatrix();
+                rlTranslatef(side*(turretW*0.46f + 0.02f*i), turretRoof*0.55f, 0.10f + i*0.09f);
+                rlRotatef(side*22.0f, 0.0f, 0.0f, 1.0f);
+                rlRotatef(-28.0f, 1.0f, 0.0f, 0.0f);
+                DrawCylinder({0, 0, 0}, 0.045f, 0.045f, 0.22f, 6, steel);
+                rlPopMatrix();
+            }
+        }
+    }
+
+    // Whip antenna (and its base insulator) on the turret roof.
+    if (antenna)
+    {
+        float ax = turretW*0.30f*(layoutB & 1 ? 1.0f : -1.0f);
+        float az = turretRear + 0.24f;
+        float ah = 1.55f + 0.14f*static_cast<float>(layoutA%4);
+        rlPushMatrix();
+        rlTranslatef(ax, turretRoof - 0.02f, az);
+        DrawCylinder({0, 0, 0}, 0.045f, 0.055f, 0.13f, 6, steelDark);
+        rlRotatef(5.0f, 1.0f, 0.0f, 0.0f);
+        rlRotatef(-4.0f, 0.0f, 0.0f, 1.0f);
+        DrawCylinder({0, 0.13f, 0}, 0.010f, 0.018f, ah, 5, steelDark);
+        rlPopMatrix();
+    }
+
+    rlPopMatrix();
+}
 
 
 void DrawTankVehicle(const Tank& tank)
 {
     const TankSpec& spec = GetTankSpec(tank.specIndex);
     const TankVisuals& vis = GetTankVisuals(tank.specIndex);
-    Color body = {};
-    Color camo = {};
-    GetTankCamo(spec.nation, body, camo);
-    body = ApplyTankCamoVariant(body, spec.camoVariant);
-    camo = ApplyTankCamoVariant(camo, spec.camoVariant + 1);
+    TankCamoScheme scheme = GetTankCamoScheme(spec, tank.specIndex);
+    Color body = scheme.a;
+    Color camo = (scheme.style == 2) ? scheme.c : scheme.b;
     if (tank.wreck) { body = {42, 38, 36, 255}; camo = body; }
     if (tank.burning > 0.0f && !tank.wreck)
     {
@@ -2275,8 +2768,17 @@ void DrawTankVehicle(const Tank& tank)
             unsigned char b = static_cast<unsigned char>(std::min(255.0f, base*(2.0f - warm)*0.97f));
             return Color{r, g, b, 255};
         };
-        Color hullTint = ApplyTankCamoVariant(scaledTint(1.0f), spec.camoVariant);
-        Color turretTint = ApplyTankCamoVariant(scaledTint(0.92f), spec.camoVariant + 1);
+        // Palette and pattern carry the variant; the tint only darkens wrecks
+        // and supplies the faint per-spec warmth shift.
+        Color hullTint = scaledTint(1.0f);
+        Color turretTint = scaledTint(0.95f);
+
+        float camoOn = 1.0f;
+        float camoParams[4] = {
+            static_cast<float>(scheme.style), scheme.scale, scheme.seed, scheme.dust};
+        float camoA[3] = {scheme.a.r/255.0f, scheme.a.g/255.0f, scheme.a.b/255.0f};
+        float camoB[3] = {scheme.b.r/255.0f, scheme.b.g/255.0f, scheme.b.b/255.0f};
+        float camoC[3] = {scheme.c.r/255.0f, scheme.c.g/255.0f, scheme.c.b/255.0f};
 
         // Width scales independently — same-family machines keep their real
         // proportions instead of sharing one silhouette.
@@ -2284,9 +2786,18 @@ void DrawTankVehicle(const Tank& tank)
         // so extreme spec/model mismatches can't distort the machine comically.
         float scaleX = scale;
         if (modelAsset.hullWidth > 0.01f)
-            scaleX = std::clamp(width/modelAsset.hullWidth, scale*0.8f, scale*1.25f);
+            scaleX = std::clamp(width/modelAsset.hullWidth, scale*0.80f, scale*1.25f);
         float scaleY = scale*sqrtf(scaleX/scale);  // height follows width partly — bulk reads in silhouette
 
+        // Painted armour is matte, not chrome: the scene's full rim boost
+        // (tuned for aircraft silhouettes) turns dark camo into a pale sky
+        // mirror at grazing angles. Drop it for the scan hull/turret pass.
+        if (g_locRimBoost >= 0)
+        {
+            rlDrawRenderBatchActive();
+            float rimArmour = 0.10f;
+            SetShaderValue(g_worldShader, g_locRimBoost, &rimArmour, SHADER_UNIFORM_FLOAT);
+        }
         rlDisableBackfaceCulling();
         if (g_locDetailAmount >= 0)
         {
@@ -2300,28 +2811,14 @@ void DrawTankVehicle(const Tank& tank)
             float offR = -tank.trackScrollR/(scanScale*pitch);
             SetShaderValue(g_worldShader, g_locUvOffL, &offL, SHADER_UNIFORM_FLOAT);
             SetShaderValue(g_worldShader, g_locUvOffR, &offR, SHADER_UNIFORM_FLOAT);
+            if (g_locTankCamo >= 0) SetShaderValue(g_worldShader, g_locTankCamo, &camoOn, SHADER_UNIFORM_FLOAT);
+            if (g_locCamoParams >= 0) SetShaderValue(g_worldShader, g_locCamoParams, camoParams, SHADER_UNIFORM_VEC4);
+            if (g_locCamoA >= 0) SetShaderValue(g_worldShader, g_locCamoA, camoA, SHADER_UNIFORM_VEC3);
+            if (g_locCamoB >= 0) SetShaderValue(g_worldShader, g_locCamoB, camoB, SHADER_UNIFORM_VEC3);
+            if (g_locCamoC >= 0) SetShaderValue(g_worldShader, g_locCamoC, camoC, SHADER_UNIFORM_VEC3);
         }
         Vector3 hullPos = tank.position;
         hullPos.y += modelAsset.groundClearance*scaleY;
-        // Occlusion backing inside each track loop: the scan's running gear is
-        // hollow between the wheel molds, and grass showing straight through
-        // reads as broken. A thin dark plate in machinery shadow kills the
-        // see-through without ever being a visible surface itself.
-        for (float sideSign : {-1.0f, 1.0f})
-        {
-            float backX = sideSign*(width*0.5f - 0.52f);
-            float cosH2 = cosf(tank.hullYaw), sinH2 = sinf(tank.hullYaw);
-            Vector3 bp = {
-                tank.position.x + backX*cosH2,
-                tank.position.y + 0.55f,
-                tank.position.z - backX*sinH2,
-            };
-            rlPushMatrix();
-            rlTranslatef(bp.x, bp.y, bp.z);
-            rlRotatef(tank.hullYaw*RAD2DEG, 0.0f, 1.0f, 0.0f);
-            DrawCube({0.0f, 0.0f, 0.0f}, 0.12f, 0.95f, length*0.82f, {52, 48, 42, 255});
-            rlPopMatrix();
-        }
         DrawModelEx(modelAsset.hull, hullPos, {0.0f, 1.0f, 0.0f}, tank.hullYaw*RAD2DEG,
                     {scaleX, scaleY, scale}, hullTint);
 
@@ -2356,6 +2853,19 @@ void DrawTankVehicle(const Tank& tank)
             SetShaderValue(g_worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
             SetShaderValue(g_worldShader, g_locUvOffL, &zero, SHADER_UNIFORM_FLOAT);
             SetShaderValue(g_worldShader, g_locUvOffR, &zero, SHADER_UNIFORM_FLOAT);
+            if (g_locTankCamo >= 0) SetShaderValue(g_worldShader, g_locTankCamo, &zero, SHADER_UNIFORM_FLOAT);
+        }
+
+        // Stowage, skirts, drums, logs and antennae bolted onto the bare scan.
+        DrawScanTankFittings(tank, spec, vis, modelAsset, scaleY, body, camo, pivotWorld, turretAngle);
+
+        if (g_locRimBoost >= 0)
+        {
+            // Keep the running gear matte too: its backing plate is a flat
+            // surface and full rim boost turned it into a blue sky mirror.
+            rlDrawRenderBatchActive();
+            float rimGear = 0.25f;
+            SetShaderValue(g_worldShader, g_locRimBoost, &rimGear, SHADER_UNIFORM_FLOAT);
         }
 
         // The scan carries static road wheels baked into the mesh. Overlay the
@@ -2370,40 +2880,58 @@ void DrawTankVehicle(const Tank& tank)
             float overlayYTop = std::max(overlayYBottom + 0.46f, (modelAsset.trackYTop + modelAsset.groundClearance)*scaleY);
             DrawMovingTracks(tank, overlayCenterX, overlayWidth, overlayZHalf, overlayYBottom, overlayYTop, body);
         }
+        if (g_locRimBoost >= 0)
+        {
+            rlDrawRenderBatchActive();
+            float rimOn = 1.0f;
+            SetShaderValue(g_worldShader, g_locRimBoost, &rimOn, SHADER_UNIFORM_FLOAT);
+        }
         return;
     }
+
+    // Primitive fallback tanks are flat-faced cubes; tame the grazing sky
+    // reflection so their paint reads as paint instead of pale chrome.
+    if (g_locRimBoost >= 0)
+    {
+        rlDrawRenderBatchActive();
+        float rimFallback = 0.22f;
+        SetShaderValue(g_worldShader, g_locRimBoost, &rimFallback, SHADER_UNIFORM_FLOAT);
+    }
+
+    // Primitive tanks wear the same procedural camo as the scan models.
+    // tankCamo == 2 tells the shader to map world positions back into hull
+    // space via camoFrame (anchor xyz + hull yaw), so every box of the hull
+    // and turret lies under one continuous single-vehicle paint scheme.
+    bool fallbackCamo = !tank.wreck && tank.burning <= 0.0f && g_locTankCamo >= 0 && g_locDetailAmount >= 0;
+    if (fallbackCamo)
+    {
+        rlDrawRenderBatchActive();
+        float one = 1.0f, two = 2.0f, zero = 0.0f;
+        SetShaderValue(g_worldShader, g_locDetailAmount, &one, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(g_worldShader, g_locTreadActive, &zero, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(g_worldShader, g_locTankCamo, &two, SHADER_UNIFORM_FLOAT);
+        float params[4] = {static_cast<float>(scheme.style), scheme.scale, scheme.seed, scheme.dust};
+        float ca[3] = {scheme.a.r/255.0f, scheme.a.g/255.0f, scheme.a.b/255.0f};
+        float cb[3] = {scheme.b.r/255.0f, scheme.b.g/255.0f, scheme.b.b/255.0f};
+        float cc[3] = {scheme.c.r/255.0f, scheme.c.g/255.0f, scheme.c.b/255.0f};
+        float frame[4] = {tank.position.x, tank.position.y, tank.position.z, tank.hullYaw};
+        if (g_locCamoParams >= 0) SetShaderValue(g_worldShader, g_locCamoParams, params, SHADER_UNIFORM_VEC4);
+        if (g_locCamoA >= 0) SetShaderValue(g_worldShader, g_locCamoA, ca, SHADER_UNIFORM_VEC3);
+        if (g_locCamoB >= 0) SetShaderValue(g_worldShader, g_locCamoB, cb, SHADER_UNIFORM_VEC3);
+        if (g_locCamoC >= 0) SetShaderValue(g_worldShader, g_locCamoC, cc, SHADER_UNIFORM_VEC3);
+        if (g_locCamoFrame >= 0) SetShaderValue(g_worldShader, g_locCamoFrame, frame, SHADER_UNIFORM_VEC4);
+    }
+    Color fbBody = fallbackCamo ? ToneColor(body, 1.48f) : body;
+    Color fbCamo = fallbackCamo ? ToneColor(camo, 1.42f) : camo;
 
     rlPushMatrix();
     rlTranslatef(tank.position.x, tank.position.y, tank.position.z);
     rlRotatef(tank.hullYaw*RAD2DEG, 0.0f, 1.0f, 0.0f);
 
-    // Tracks: two dark boxes running the hull length, with a hint of road wheels.
-    Color trackColor = tank.wreck ? Color{30, 28, 26, 255} : Color{45, 42, 40, 255};
-    Color wheelColor = tank.wreck ? Color{34, 31, 29, 255} : Color{58, 55, 50, 255};
-    for (float side = -1.0f; side <= 1.0f; side += 2.0f)
-    {
-        rlPushMatrix();
-        rlTranslatef(side*(width*0.5f - 0.42f), 0.45f, 0.0f);
-        DrawCube({0.0f, 0.0f, 0.0f}, 0.85f, 0.9f, length*0.96f, trackColor);
-        // Road wheels: a row of small discs along the track flank.
-        int wheels = 5;
-        for (int wheelIndex = 0; wheelIndex < wheels; ++wheelIndex)
-        {
-            float wheelZ = -length*0.38f + wheelIndex*(length*0.76f/(wheels - 1));
-            rlPushMatrix();
-            rlTranslatef(side*0.44f, -0.08f, wheelZ);
-            rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
-            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.32f, 0.32f, 0.1f, 8, wheelColor);
-            rlPopMatrix();
-        }
-        rlPopMatrix();
-    }
-
     // Hull with nation-specific silhouette.
     rlPushMatrix();
     rlTranslatef(0.0f, 1.0f, 0.0f);
-    DrawCube({0.0f, 0.0f, 0.0f}, width*0.82f, 0.75f, length*0.9f, body);
-    DrawCubeWires({0.0f, 0.0f, 0.0f}, width*0.82f, 0.75f, length*0.9f, {24, 28, 22, 255});
+    DrawCube({0.0f, 0.0f, 0.0f}, width*0.82f, 0.75f, length*0.9f, fbBody);
     rlPopMatrix();
 
     if (vis.slopedGlacis)
@@ -2412,7 +2940,7 @@ void DrawTankVehicle(const Tank& tank)
         rlPushMatrix();
         rlTranslatef(0.0f, 0.95f, length*0.40f);
         rlRotatef(-52.0f, 1.0f, 0.0f, 0.0f);
-        DrawCube({0.0f, 0.0f, 0.0f}, width*0.8f, 0.12f, 1.35f, body);
+        DrawCube({0.0f, 0.0f, 0.0f}, width*0.8f, 0.12f, 1.35f, fbBody);
         rlPopMatrix();
     }
     else
@@ -2421,14 +2949,14 @@ void DrawTankVehicle(const Tank& tank)
         rlPushMatrix();
         rlTranslatef(0.0f, 1.05f, length*0.42f);
         rlRotatef(-24.0f, 1.0f, 0.0f, 0.0f);
-        DrawCube({0.0f, 0.0f, 0.0f}, width*0.8f, 0.6f, 0.9f, body);
+        DrawCube({0.0f, 0.0f, 0.0f}, width*0.8f, 0.6f, 0.9f, fbBody);
         rlPopMatrix();
     }
 
     // Side skirts: thin plates over the upper run of the tracks.
     if (vis.sideSkirts)
     {
-        Color skirtColor = body;
+        Color skirtColor = fbCamo;
         for (float side = -1.0f; side <= 1.0f; side += 2.0f)
         {
             rlPushMatrix();
@@ -2439,7 +2967,7 @@ void DrawTankVehicle(const Tank& tank)
     }
 
     // Disruptive camo blotches over the hull top and sides.
-    if (vis.camoAmount > 0.0f && !tank.wreck)
+    if (vis.camoAmount > 0.0f && !tank.wreck && !fallbackCamo)
     {
         int blotchCount = static_cast<int>(vis.camoAmount*8.0f) + 2;
         for (int blotch = 0; blotch < blotchCount; ++blotch)
@@ -2449,7 +2977,7 @@ void DrawTankVehicle(const Tank& tank)
             float bz = (static_cast<float>((blotch*53)%13)/13.0f - 0.5f)*length*0.8f;
             rlPushMatrix();
             rlTranslatef(bx, 1.39f, bz);
-            DrawCube({0.0f, 0.0f, 0.0f}, 0.5f + seed*0.5f, 0.03f, 0.5f + (1.0f - seed)*0.45f, camo);
+            DrawCube({0.0f, 0.0f, 0.0f}, 0.5f + seed*0.5f, 0.03f, 0.5f + (1.0f - seed)*0.45f, fbCamo);
             rlPopMatrix();
         }
     }
@@ -2463,7 +2991,7 @@ void DrawTankVehicle(const Tank& tank)
     {
         rlPushMatrix();
         rlTranslatef(side*(width*0.5f - 0.3f), 0.98f, 0.0f);
-        DrawCube({0.0f, 0.0f, 0.0f}, 0.55f, 0.06f, length*0.97f, body);
+        DrawCube({0.0f, 0.0f, 0.0f}, 0.55f, 0.06f, length*0.97f, fbBody);
         rlPopMatrix();
     }
 
@@ -2522,29 +3050,43 @@ void DrawTankVehicle(const Tank& tank)
 
     float turretW = width*(vis.bigTurret ? 0.62f : 0.52f);
     float turretH = vis.bigTurret ? 0.78f : 0.62f;
-    Color turretColor = body;
-    turretColor.r = static_cast<unsigned char>(turretColor.r*0.82f);
-    turretColor.g = static_cast<unsigned char>(turretColor.g*0.82f);
-    turretColor.b = static_cast<unsigned char>(turretColor.b*0.82f);
-    Color edge = {24, 28, 22, 255};
+    // Cast turret body: a lower box with a curved/bevelled upper shell and a
+    // mantlet collar around the gun root, instead of one bare slab.
+    Color turretColor = ToneColor(fbBody, 0.90f);
     float turretL = length*(vis.bigTurret ? 0.42f : 0.34f);
-    DrawCube({0.0f, 0.0f, -0.2f}, turretW, turretH, turretL, turretColor);
-    DrawCubeWires({0.0f, 0.0f, -0.2f}, turretW, turretH, turretL, edge);
-    // Commander cupola on the big cats and most late designs.
-    if (vis.bigTurret)
+    DrawCube({0.0f, -0.04f, -0.2f}, turretW*0.94f, turretH*0.72f, turretL, turretColor);
+    DrawCube({0.0f, turretH*0.30f, -0.26f}, turretW*0.74f, turretH*0.40f, turretL*0.86f, fbBody);
+    DrawCube({0.0f, 0.02f, turretL*0.28f}, turretW*0.46f, turretH*0.52f, 0.26f, ToneColor(fbBody, 0.78f));
+    // Commander cupola and loader hatch on the turret roof.
     {
         rlPushMatrix();
-        rlTranslatef(turretW*0.22f, turretH*0.5f + 0.1f, -0.35f);
-        DrawCylinder({0.0f, 0.0f, 0.0f}, 0.16f, 0.18f, 0.2f, 8, body);
+        rlTranslatef(turretW*0.20f, turretH*0.52f, -0.36f);
+        DrawCylinder({0.0f, 0.0f, 0.0f}, 0.16f, 0.18f, 0.16f, 9, fbBody);
+        DrawCylinder({0.0f, 0.16f, 0.0f}, 0.185f, 0.185f, 0.03f, 9, ToneColor(fbBody, 0.72f));
+        rlPopMatrix();
+        rlPushMatrix();
+        rlTranslatef(-turretW*0.20f, turretH*0.52f, -0.10f);
+        DrawCylinder({0.0f, 0.0f, 0.0f}, 0.15f, 0.16f, 0.045f, 9, ToneColor(fbBody, 0.78f));
         rlPopMatrix();
     }
+    // Turret bustle stowage bin and a stowed bedroll on the rear Cheeks.
+    rlPushMatrix();
+    rlTranslatef(0.0f, 0.02f, -turretL*0.5f - 0.22f);
+    DrawCube({0.0f, 0.0f, 0.0f}, turretW*0.62f, turretH*0.42f, 0.34f, ToneColor(fbBody, 0.80f));
+    rlPopMatrix();
+    // Whip antenna on the turret roof.
+    rlPushMatrix();
+    rlTranslatef(turretW*0.30f, turretH*0.50f, -turretL*0.30f);
+    DrawCylinder({0.0f, 0.0f, 0.0f}, 0.04f, 0.05f, 0.12f, 6, {44, 42, 38, 255});
+    DrawCylinder({0.0f, 0.12f, 0.0f}, 0.014f, 0.022f, 1.55f, 5, {40, 40, 38, 255});
+    rlPopMatrix();
     // Gun barrel with elevation, per-model length and thickness. Endpoints are
     // explicit in turret space (+z is the face of the turret), so there is no
     // rotation ambiguity.
     float barrelLength = length*vis.barrelLength;
     float elevSin = sinf(tank.gunElevation);
     float elevCos = cosf(tank.gunElevation);
-    Color barrelColor = tank.wreck ? Color{35, 32, 30, 255} : Color{52, 50, 46, 255};
+    Color barrelColor = tank.wreck ? Color{35, 32, 30, 255} : Color{62, 60, 54, 255};
     Vector3 barrelStart = {0.0f, 0.1f, length*0.10f};
     Vector3 barrelEnd = {0.0f, 0.1f + elevSin*barrelLength, length*0.10f + elevCos*barrelLength};
     DrawCylinderEx(barrelStart, barrelEnd, vis.barrelRadius*1.5f, vis.barrelRadius*1.3f, 8, barrelColor);
@@ -2555,7 +3097,26 @@ void DrawTankVehicle(const Tank& tank)
         DrawCylinderEx(barrelEnd, brakeEnd, vis.barrelRadius*1.9f, vis.barrelRadius*1.9f, 8, barrelColor);
     }
     rlPopMatrix();
-    DrawMovingTracks(tank, width*0.5f - 0.26f, 0.62f, length*0.5f - 0.42f, 0.04f, 0.94f, body);
+    if (fallbackCamo)
+    {
+        rlDrawRenderBatchActive();
+        float zero = 0.0f;
+        SetShaderValue(g_worldShader, g_locDetailAmount, &zero, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(g_worldShader, g_locTankCamo, &zero, SHADER_UNIFORM_FLOAT);
+    }
+    if (g_locRimBoost >= 0)
+    {
+        rlDrawRenderBatchActive();
+        float rimGear = 0.25f;
+        SetShaderValue(g_worldShader, g_locRimBoost, &rimGear, SHADER_UNIFORM_FLOAT);
+    }
+    DrawMovingTracks(tank, width*0.5f - 0.26f, 0.62f, length*0.5f - 0.42f, 0.04f, 0.94f, fbBody);
+    if (g_locRimBoost >= 0)
+    {
+        rlDrawRenderBatchActive();
+        float rimOn = 1.0f;
+        SetShaderValue(g_worldShader, g_locRimBoost, &rimOn, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 

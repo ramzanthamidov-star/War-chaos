@@ -414,7 +414,7 @@ static std::string JsonString(const std::string& json, const std::string& key)
 
 // Version embedded in this launcher binary. version.json carries the latest
 // available launcher version independently of the game client version.
-constexpr const char* kLauncherVersion = "0.3.0";
+constexpr const char* kLauncherVersion = "0.4.0";
 
 static bool WriteTextFile(const std::string& path, const std::string& content)
 {
@@ -698,7 +698,7 @@ int main(int argc, char** argv)
     std::string versionJson;
     std::string clientUrl;
     std::string launcherUrl;
-    std::string versionStr = "0.3.0";
+    std::string versionStr = "0.4.0";
     std::string remoteLauncherVersion;
     bool gameUpdateAvailable = false;
     bool launcherUpdateAvailable = false;

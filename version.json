@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "0.3.0",
-  "launcher_version": "0.3.0",
+  "version": "0.4.0",
+  "launcher_version": "0.4.0",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "War Chaos 0.3.0 - 128 vehicles, animated tracks, 36 km battlefields, procedural towns, sci-fi shields, and LAN updates."
+  "notes": "War Chaos 0.4.0 - Supabase cloud sync fixed, owner developer unlock-all, procedural tank camouflage schemes with stowage and fittings, and a more organic battlefield look."
 }
