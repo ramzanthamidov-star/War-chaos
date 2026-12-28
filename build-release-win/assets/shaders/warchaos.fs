@@ -24,6 +24,20 @@ uniform float treadActive;    // 1 while drawing a tank — gates the tread bran
 uniform float groundAdjust;   // 1 on open terrain — asphalt and concrete skip the pasture toning
 uniform float rimBoost;       // per-draw control: vehicles flash bright rims, terrain keeps a whisper
 
+// Sun shadow mapping: orthographic depth pass centred on the camera. The
+// world position is reprojected into light space and compared against the
+// depth texture with a small PCF kernel.
+uniform sampler2D shadowMap;
+uniform mat4 lightVP;
+uniform float shadowActive;   // 1 once a valid depth pass exists this frame
+uniform vec2 shadowTexel;     // 1/resolution
+
+// Dynamic point lights — explosions, fires, muzzle flashes, afterburners.
+// Registered per frame from live game state: rgb colour, radius in alpha.
+uniform int dynLightCount;
+uniform vec3 dynLightPos[10];
+uniform vec4 dynLightColor[10];
+
 // Procedural armour paint (scan tanks). Every machine gets its own palette and
 // pattern style from the client; the pattern is evaluated in object space so it
 // stays welded to the hull and never swims with movement.
@@ -290,6 +304,18 @@ void main()
         float dryAmt = clamp(toneShift, 0.0, 1.0)*0.38*upness;
         albedo.rgb = mix(albedo.rgb, albedo.rgb*vec3(1.11, 1.03, 0.74), dryAmt);
         albedo.rgb *= 1.0 + toneShift*0.20*upness;
+        // Continental climate drift: kilometre-scale moisture noise slides the
+        // pasture between lush green lowlands and dry golden savanna, so long
+        // flights cross visibly different country rather than one endless
+        // pasture. Two octaves — one for the broad provinces, one for the
+        // transition raggedness — tinted gently so nothing ever looks false.
+        float moisture = fbm2(fragWorldPos.xz*0.00021 + vec2(311.0, 727.0));
+        float moisture2 = fbm2(fragWorldPos.xz*0.00083 + vec2(97.0, 511.0));
+        float climate = clamp(moisture*0.72 + moisture2*0.28, 0.0, 1.0);
+        vec3 lushTint = vec3(0.83, 1.03, 0.76);
+        vec3 dryTint = vec3(1.15, 1.06, 0.72);
+        albedo.rgb *= mix(dryTint, lushTint, climate)*upness + (1.0 - upness);
+        albedo.rgb *= 1.0 + (climate - 0.5)*0.10*upness;
         // Dirt stays rare and small-scarred rather than dominating regions.
         float dirtN = fbm2(rp*0.041 + vec2(511.0, 173.0));
         float dirt = clamp((dirtN - 0.68)*3.5, 0.0, 1.0)*upness;
@@ -313,7 +339,57 @@ void main()
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 64.0)*specStrength*ndl*1.6;
 
-    vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*1.12) + sunColor*spec;
+    // Sun shadows: reproject into the light's orthographic frame and compare
+    // against the depth pass. A 3x3 PCF kernel softens texel edges; the
+    // influence fades toward the volume border so the box never shows a seam.
+    float sunShadow = 1.0;
+    if (shadowActive > 0.5 && ndl > 0.0)
+    {
+        vec4 lp = lightVP*vec4(fragWorldPos, 1.0);
+        vec3 sp = lp.xyz/lp.w*0.5 + 0.5;
+        if (sp.x > 0.0 && sp.x < 1.0 && sp.y > 0.0 && sp.y < 1.0 && sp.z < 1.0)
+        {
+            // Slope-scaled bias: grazing angles need more depth margin or the
+            // surface acne-stripes against itself.
+            float bias = clamp(0.0016*(1.0 - ndl) + 0.00042, 0.00042, 0.004);
+            float occluded = 0.0;
+            for (int sx = -1; sx <= 1; ++sx)
+            {
+                for (int sy = -1; sy <= 1; ++sy)
+                {
+                    float texelDepth = texture(shadowMap, sp.xy + vec2(float(sx), float(sy))*shadowTexel).r;
+                    occluded += step(sp.z - bias, texelDepth);
+                }
+            }
+            sunShadow = occluded/9.0;
+            // Gentle penumbra floor: shadows keep a whisper of scattered sun.
+            sunShadow = 0.08 + sunShadow*0.92;
+            float edgeFade = smoothstep(0.0, 0.10, sp.x)*smoothstep(0.0, 0.10, 1.0 - sp.x)
+                           *smoothstep(0.0, 0.10, sp.y)*smoothstep(0.0, 0.10, 1.0 - sp.y);
+            sunShadow = mix(1.0, sunShadow, edgeFade);
+        }
+    }
+
+    vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*sunShadow*1.12) + sunColor*spec*sunShadow;
+
+    // Dynamic point lights: inverse-linear falloff inside a hard radius so
+    // distant terrain never pays for a distant explosion. Diffuse response
+    // plus a loose specular kick — night fires licking across steel.
+    for (int li = 0; li < 10; ++li)
+    {
+        if (li >= dynLightCount) break;
+        vec3 toLight = dynLightPos[li] - fragWorldPos;
+        float ld = length(toLight);
+        float lr = dynLightColor[li].a;
+        if (ld >= lr || lr <= 0.0) continue;
+        vec3 Lp = toLight/max(ld, 0.001);
+        float atten = 1.0 - ld/lr;
+        atten *= atten;
+        float ndlp = max(dot(N, Lp), 0.0);
+        lit += albedo.rgb*dynLightColor[li].rgb*ndlp*atten*2.4;
+        vec3 Hp = normalize(Lp + V);
+        lit += dynLightColor[li].rgb*pow(max(dot(N, Hp), 0.0), 32.0)*atten*specStrength*2.0;
+    }
 
     // Fresnel environment rim: at grazing angles every surface picks up the
     // sky around it. The reflection colour follows a cheap sky gradient —
