@@ -2407,8 +2407,23 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
     aircraft.clear();
     aircraft.reserve(1 + kAllyCount + kEnemyCount);
 
+    // 2040-era projected-wing concepts never touch concrete: the sortie
+    // starts in near-space darkness twelve kilometres up, already at speed,
+    // and the whole mission is one long falling engagement.
+    bool futureEra = GetAircraftSpec(playerSpecIndex).year >= 2040;
+    bool spaceStart = futureEra;
+
     Aircraft player;
-    if (groundStart)
+    if (spaceStart)
+    {
+        ResetAircraft(player, {0.0f, 12000.0f, 2600.0f}, 0.0f, true, 0, 0, playerSpecIndex);
+        const AircraftSpec& dropSpec = GetAircraftSpec(playerSpecIndex);
+        float entrySpeed = 210.0f*dropSpec.speedFactor;
+        player.velocity = {0.0f, -entrySpeed*0.22f, -entrySpeed*0.94f};
+        player.throttle = 0.85f;
+        player.controls.throttle = 0.85f;
+    }
+    else if (groundStart)
     {
         // On the runway numbers, pointing down the strip, engine idling.
         ResetAircraft(player, {0.0f, 1.15f, 750.0f}, 0.0f, true, 0, 0, playerSpecIndex);
@@ -2430,7 +2445,14 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
         Aircraft ally;
         int allySpec = nationBase + std::clamp((playerSpecIndex - nationBase) - 1 + i, 0, kAircraftsPerNation - 1);
         float side = (i == 0) ? -1.0f : 1.0f;
-        if (groundStart)
+        if (spaceStart)
+        {
+            ResetAircraft(ally, {side*160.0f, 12030.0f + i*40.0f, 2750.0f + i*90.0f}, 0.0f, false, 10 + i, 0, allySpec);
+            float entrySpeed = 205.0f*GetAircraftSpec(allySpec).speedFactor;
+            ally.velocity = {0.0f, -entrySpeed*0.22f, -entrySpeed*0.94f};
+            ally.controls.throttle = 0.85f;
+        }
+        else if (groundStart)
         {
             // Parked on the ramp beside the player, engines idling.
             ResetAircraft(ally, {side*(38.0f + i*14.0f), 1.15f, 800.0f + i*46.0f}, 0.0f, false, 10 + i, 0, allySpec);
@@ -2452,11 +2474,25 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
     {
         Aircraft enemy;
         int enemySpecIndex = PickOpponentSpec(playerSpecIndex, i);
-        if (groundStart)
+        bool enemyFuture = GetAircraftSpec(enemySpecIndex).year >= 2040;
+        if (enemyFuture)
         {
-            // The enemy force starts on its own strip a few kilometres out,
-            // so the opening of every sortie is a parallel scramble.
-            ResetAircraft(enemy, {2400.0f + i*38.0f, 1.15f, -4200.0f - i*52.0f}, PI, false, 20 + i, 1, enemySpecIndex);
+            // Hostile concepts drop in from altitude over their own complex.
+            float x = -6400.0f + static_cast<float>(i)*170.0f;
+            float y = 11200.0f + static_cast<float>(i)*280.0f;
+            float z = -4800.0f - static_cast<float>(i)*120.0f;
+            ResetAircraft(enemy, {x, y, z}, PI, false, 20 + i, 1, enemySpecIndex);
+            float entrySpeed = 200.0f*GetAircraftSpec(enemySpecIndex).speedFactor;
+            enemy.velocity = {0.0f, -entrySpeed*0.20f, entrySpeed*0.92f};
+            enemy.controls.throttle = 0.9f;
+        }
+        else if (groundStart)
+        {
+            // The enemy force scrambles off the hostile dispersal strip — the
+            // same complex the player is briefed to strike, so the opening of
+            // every sortie is a genuine parallel scramble.
+            float stripYaw = 28.0f*DEG2RAD;
+            ResetAircraft(enemy, {-6800.0f + i*42.0f, 1.15f, -5200.0f - i*55.0f}, PI - stripYaw, false, 20 + i, 1, enemySpecIndex);
             enemy.grounded = true;
             enemy.velocity = {0.0f, 0.0f, 0.0f};
             enemy.throttle = 0.0f;
@@ -2464,10 +2500,12 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
         }
         else
         {
+            // Air starts still marshal above the enemy complex rather than
+            // materialising in the middle of nowhere.
             float engagementScale = std::clamp(GetAircraftSpec(playerSpecIndex).speedFactor, 1.0f, 2.25f);
-            float x = (-360.0f + static_cast<float>(i)*180.0f)*engagementScale;
+            float x = -6800.0f + static_cast<float>(i)*180.0f;
             float y = 960.0f + static_cast<float>(i)*35.0f;
-            float z = (-520.0f - static_cast<float>(i)*130.0f)*engagementScale;
+            float z = -5200.0f + 700.0f*engagementScale - static_cast<float>(i)*130.0f;
             ResetAircraft(enemy, {x, y, z}, PI, false, 20 + i, 1, enemySpecIndex);
             enemy.controls.throttle = 0.95f;
         }

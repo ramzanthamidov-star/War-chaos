@@ -755,6 +755,105 @@ void DrawWingOrdnance(int bombsCarried, int rocketsCarried)
 
 
 
+// 2040-era concept airframes carry the detail their generation implies:
+// faceted sensor apertures, recessed panel lines, a ventral weapon bay,
+// outward-canted twin tails and a faceted vectoring nozzle whose throat
+// glows with the same cyan as the shield projectors. Everything is additive
+// surface hardware — the base airframe silhouette stays untouched.
+void DrawConceptDetailing(Color mainColor, Color darkColor, const Aircraft& aircraft)
+{
+    const Color panelLine = {16, 20, 25, 255};
+    const Color sensorGlass = {10, 28, 38, 255};
+    const Color apertureGlint = {60, 200, 235, 110};
+
+    // Panel lines: recessed darker seams running the spine and the wing
+    // gloves — the "printed" surface detailing of a prototype airframe.
+    DrawCubeV({0.0f, 0.44f, 1.15f}, {0.05f, 0.03f, 3.6f}, panelLine);
+    for (float side : {-1.0f, 1.0f})
+    {
+        DrawCubeV({side*0.52f, 0.13f, -0.35f}, {0.04f, 0.02f, 1.5f}, panelLine);
+        // Sawtooth wing-glove joint: two angled seam strips per wing.
+        DrawCubeV({side*1.35f, 0.16f, -0.42f}, {0.035f, 0.02f, 0.9f}, panelLine);
+        DrawCubeV({side*2.5f, 0.24f, -0.7f}, {0.035f, 0.02f, 0.7f}, panelLine);
+    }
+
+    // Sensor apertures: faceted dark-glass blisters — the EOTS-style chin
+    // window under the nose and cheek arrays either side of the cockpit,
+    // each with a faint cyan glint catching the light.
+    rlPushMatrix();
+    rlTranslatef(0.0f, -0.30f, -2.85f);
+    rlScalef(0.30f, 0.16f, 0.44f);
+    DrawSphere({0.0f, 0.0f, 0.0f}, 0.5f, sensorGlass);
+    rlPopMatrix();
+    rlPushMatrix();
+    rlTranslatef(0.0f, -0.335f, -2.92f);
+    rlScalef(0.17f, 0.08f, 0.26f);
+    DrawSphere({0.0f, 0.0f, 0.0f}, 0.5f, apertureGlint);
+    rlPopMatrix();
+    for (float side : {-1.0f, 1.0f})
+    {
+        DrawCubeV({side*0.36f, 0.18f, -1.72f}, {0.05f, 0.13f, 0.30f}, sensorGlass);
+        // Micro-echelon antenna blisters along the spine aft of the canopy.
+        DrawCubeV({side*0.14f, 0.47f, 1.45f}, {0.10f, 0.05f, 0.34f}, darkColor);
+    }
+
+    // Ventral weapon bay: a recessed dark cavity with pale door-edge seams
+    // amidships — readable even in a fast pass underneath.
+    DrawCubeV({0.0f, -0.44f, 0.35f}, {0.52f, 0.07f, 1.9f}, panelLine);
+    DrawCubeV({0.0f, -0.47f, 0.35f}, {0.42f, 0.05f, 1.7f}, {8, 10, 13, 255});
+    DrawCubeV({0.0f, -0.485f, 0.35f}, {0.03f, 0.02f, 1.66f}, {52, 60, 70, 255});
+
+    // Canted twin tails: outward-tilted stabilisers — the loudest silhouette
+    // cue of the generation. They sit astride the tail cone, angled outboard
+    // like every concept render of the era.
+    if (!aircraft.damage.tail.detached)
+    {
+        for (float side : {-1.0f, 1.0f})
+        {
+            rlPushMatrix();
+            rlTranslatef(side*0.42f, 0.32f, 2.6f);
+            rlRotatef(side*32.0f, 0.0f, 0.0f, 1.0f);
+            rlRotatef(-14.0f, 1.0f, 0.0f, 0.0f);
+            // Fin slab: tapered cube stack reads as a canted trapezoid fin.
+            DrawCubeV({0.0f, 0.34f, 0.0f}, {0.07f, 0.72f, 0.78f}, mainColor);
+            DrawCubeV({0.0f, 0.76f, 0.1f}, {0.06f, 0.34f, 0.5f}, mainColor);
+            // Dielectric tip cap and a slim cyan edge strip.
+            DrawCubeV({0.0f, 0.95f, 0.16f}, {0.065f, 0.10f, 0.30f}, darkColor);
+            DrawCubeV({side*0.045f, 0.55f, -0.28f}, {0.02f, 0.62f, 0.05f}, {45, 210, 245, 150});
+            rlPopMatrix();
+        }
+        // Ventral strakes under the tail cone.
+        for (float side : {-1.0f, 1.0f})
+            DrawCubeV({side*0.22f, -0.30f, 2.9f}, {0.05f, 0.34f, 0.85f}, darkColor);
+    }
+
+    // Vectoring nozzle: nested faceted rings at the tail with a hot throat.
+    // The throat ember pulses gently — the shield generator never really
+    // sleeps — and brightens sharply while the throttle is open.
+    float throttleGlow = std::clamp(aircraft.controls.throttle, 0.0f, 1.0f);
+    float idle = 0.28f + 0.10f*sinf(static_cast<float>(GetTime())*2.1f);
+    float heat = idle + throttleGlow*0.65f;
+    unsigned char heatR = static_cast<unsigned char>(40 + 180*heat);
+    unsigned char heatG = static_cast<unsigned char>(90 + 150*heat);
+    unsigned char heatB = static_cast<unsigned char>(140 + 110*heat);
+    if (!aircraft.damage.tail.detached)
+    {
+        DrawCylinderEx({0.0f, 0.0f, 3.28f}, {0.0f, 0.0f, 3.62f}, 0.20f, 0.26f, 8, darkColor);
+        DrawCylinderEx({0.0f, 0.0f, 3.60f}, {0.0f, 0.0f, 3.74f}, 0.24f, 0.20f, 8, panelLine);
+        rlDisableDepthMask();
+        DrawCylinderEx({0.0f, 0.0f, 3.70f}, {0.0f, 0.0f, 3.76f}, 0.16f, 0.15f, 8, {heatR, heatG, heatB, 190});
+        rlEnableDepthMask();
+    }
+
+    // Formation/position lighting: cyan wingtip strips.
+    for (float side : {-1.0f, 1.0f})
+    {
+        bool wingAttached = side < 0.0f ? !aircraft.damage.leftWing.detached : !aircraft.damage.rightWing.detached;
+        if (!wingAttached) continue;
+        DrawCubeV({side*4.0f, 0.30f, -0.85f}, {0.06f, 0.03f, 0.34f}, {70, 225, 255, 200});
+    }
+}
+
 void DrawAircraft(const Aircraft& aircraft)
 {
     if (!aircraft.active) return;
@@ -948,6 +1047,7 @@ void DrawAircraft(const Aircraft& aircraft)
             DrawCylinderEx({side*0.55f, 0.13f, -0.76f}, {side*4.02f, 0.32f, -1.86f}, 0.034f, 0.018f, 6, {45, 220, 255, 185});
             DrawCylinderEx({side*0.72f, 0.08f, 1.18f}, {side*3.85f, 0.25f, 0.30f}, 0.024f, 0.014f, 6, {145, 82, 255, 145});
         }
+        DrawConceptDetailing(mainColor, darkColor, aircraft);
     }
 
     // Biplane upper wing with interplane and cabane struts (Gladiator era).
@@ -1512,6 +1612,15 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
 
     float sunAzimuth = atan2f(sunDirection.x, sunDirection.z);
 
+    // Orbital thin-air look: between three and eleven kilometres the sky
+    // drains toward near-black, zenith first. The horizon keeps a narrow
+    // electric-blue atmosphere rim even from the top of the drop — the
+    // limb glow every capsule photograph shows.
+    float spaceFade = std::clamp((cameraPosition.y - 2600.0f)/8500.0f, 0.0f, 1.0f);
+    spaceFade = spaceFade*spaceFade*(3.0f - 2.0f*spaceFade);
+    const Color spaceBlack = {4, 6, 12, 255};
+    const Color limbGlow = {58, 130, 220, 255};
+
     auto bandColor = [&](int band, float azimuth) {
         float elev = bandDegrees[band];
         Color base;
@@ -1528,7 +1637,19 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
         sunAmt = sunAmt*sunAmt;
         float heightFade = std::max(0.0f, 1.0f - std::fabs(elev)/42.0f);
         float warmth = sunAmt*heightFade*0.55f;
-        return lerpColor(base, sunWarm, warmth);
+        Color sky = lerpColor(base, sunWarm, warmth);
+        if (spaceFade > 0.001f)
+        {
+            // High elevations blacken almost completely; the horizon band
+            // collapses into the thin glowing limb of the atmosphere.
+            float elevationFade = std::clamp(0.35f + elev/38.0f, 0.0f, 1.0f);
+            float blacken = spaceFade*elevationFade;
+            sky = lerpColor(sky, spaceBlack, std::min(1.0f, blacken));
+            float limbness = std::max(0.0f, 1.0f - std::fabs(elev - 2.0f)/9.0f);
+            limbness = limbness*limbness;
+            sky = lerpColor(sky, limbGlow, limbness*spaceFade*0.75f);
+        }
+        return sky;
     };
 
     rlDisableDepthTest();
