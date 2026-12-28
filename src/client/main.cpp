@@ -225,6 +225,7 @@ int main(int argc, char** argv)
     InitWindow(initialWidth, initialHeight, "War Chaos");
     rlSetClipPlanes(0.5f, 45000.0f);   // the 36 km battlefield needs a real horizon
     SetTargetFPS(60);
+    InitPostPipeline();
 
     GameScreen screen = (screenshotMode && !menuTestMode && !nationTestMode && !tankMenuTestMode) ? GameScreen::Combat
         : (menuTestMode ? GameScreen::TechTree
@@ -2801,7 +2802,9 @@ int main(int argc, char** argv)
             }
 
             // --- Render ---
-            BeginDrawing();
+            bool usePost = PostPipelineReady();
+            if (usePost) PostSceneBegin();
+            else BeginDrawing();
             ClearBackground({112, 169, 214, 255});
             BeginMode3D(camera);
             DrawSkyDome(camera.position, sunDirection);
@@ -2850,7 +2853,13 @@ int main(int argc, char** argv)
             DrawEffects(effects, camera, particleTexture);
             EndMode3D();
             EndShaderMode();
-            DrawVignette(screenWidth, screenHeight, 0.8f);
+            if (usePost)
+            {
+                PostSceneEnd();
+                BeginDrawing();
+                PostPresentScreen(screenWidth, screenHeight);
+            }
+            else DrawVignette(screenWidth, screenHeight, 0.8f);
 
             // Tank markers: same language as the air war - red diamonds hostile,
             // blue circles allied, integrity bars underneath.
@@ -4063,7 +4072,14 @@ int main(int argc, char** argv)
             camera.target.z += RandomFloat(-shake, shake)*3.2f;
         }
 
-        BeginDrawing();
+        // The whole 3D scene renders offscreen at native framebuffer
+        // resolution; the post chain (bloom, highlight compression, grading,
+        // FXAA) composites it to the screen before the HUD goes on top. If
+        // the post shaders ever fail to load the direct path below is the
+        // exact pre-pipeline behaviour.
+        bool usePost = PostPipelineReady();
+        if (usePost) PostSceneBegin();
+        else BeginDrawing();
         ClearBackground({112, 169, 214, 255});
         // True 3D sky dome: a camera-centred gradient sphere drawn in the
         // default shader ahead of the lit world pass. The horizon haze tone
@@ -4121,7 +4137,13 @@ int main(int argc, char** argv)
         DrawEffects(effects, camera, particleTexture);
         EndMode3D();
         EndShaderMode();
-        DrawVignette(screenWidth, screenHeight, 0.8f);
+        if (usePost)
+        {
+            PostSceneEnd();
+            BeginDrawing();
+            PostPresentScreen(screenWidth, screenHeight);
+        }
+        else DrawVignette(screenWidth, screenHeight, 0.8f);
 
         DrawTargetMarkers(camera, aircraft, screenWidth, screenHeight);
         DrawAirfieldMarkers(camera, airfields, player.faction, screenWidth, screenHeight);

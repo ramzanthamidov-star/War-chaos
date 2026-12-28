@@ -384,6 +384,12 @@ void DrawDamageBar(const char* label, float integrity, int x, int y, Color overr
 void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& player, Vector2 mousePosition);
 void DrawTargetMarkers(Camera3D camera, const std::vector<Aircraft>& aircraft, int screenWidth, int screenHeight);
 void DrawCombatTexts(Camera3D camera, int screenWidth, int screenHeight);
+// Post-processing pipeline: bloom, highlight compression, grading, FXAA.
+void InitPostPipeline();
+bool PostPipelineReady();
+void PostSceneBegin();
+void PostSceneEnd();
+void PostPresentScreen(int screenWidth, int screenHeight);
 void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, const std::vector<Aircraft>& aircraft);
 void DrawHelpText(int screenHeight, bool cockpitView);
 int DrawOwnerBadge(int x, int y, int fontSize);

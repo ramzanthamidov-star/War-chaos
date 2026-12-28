@@ -1,6 +1,183 @@
 #include "../shared/gamedata.h"
 
 
+// ---------------------------------------------------------------------------
+// Post-processing pipeline. The 3D scene renders into an offscreen target at
+// full framebuffer resolution (native retina pixels when the OS scales the
+// window), a bright-pass extracts emissive highlights into a half-res chain
+// that ping-pong blurs, a composite pass adds bloom, compresses highlights,
+// grades colour and grain, and a final FXAA pass anti-aliases the result.
+// HUD and menus draw on top afterwards, crisp and unaffected.
+// ---------------------------------------------------------------------------
+
+struct PostPipelineState
+{
+    RenderTexture2D scene = {};
+    RenderTexture2D bloomA = {};
+    RenderTexture2D bloomB = {};
+    RenderTexture2D comp = {};
+    Shader bright = {};
+    Shader blur = {};
+    Shader composite = {};
+    Shader fxaa = {};
+    int locBlurDirection = -1;
+    int locBloomStrength = -1;
+    int locCompTime = -1;
+    int locCompResolution = -1;
+    int locCompGrade = -1;
+    int locCompTexture1 = -1;
+    int locFxaaTexel = -1;
+    int width = 0;
+    int height = 0;
+    bool ready = false;
+};
+
+static PostPipelineState g_post;
+
+static void UnloadPostTargets()
+{
+    if (g_post.scene.id > 0) UnloadRenderTexture(g_post.scene);
+    if (g_post.bloomA.id > 0) UnloadRenderTexture(g_post.bloomA);
+    if (g_post.bloomB.id > 0) UnloadRenderTexture(g_post.bloomB);
+    if (g_post.comp.id > 0) UnloadRenderTexture(g_post.comp);
+    g_post.scene.id = g_post.bloomA.id = g_post.bloomB.id = g_post.comp.id = 0;
+}
+
+static void EnsurePostTargets(int width, int height)
+{
+    if (width == g_post.width && height == g_post.height && g_post.scene.id > 0) return;
+    UnloadPostTargets();
+    g_post.width = width;
+    g_post.height = height;
+    g_post.scene = LoadRenderTexture(width, height);
+    g_post.comp = LoadRenderTexture(width, height);
+    int bw = std::max(1, width/2), bh = std::max(1, height/2);
+    g_post.bloomA = LoadRenderTexture(bw, bh);
+    g_post.bloomB = LoadRenderTexture(bw, bh);
+    SetTextureFilter(g_post.scene.texture, TEXTURE_FILTER_BILINEAR);
+    SetTextureFilter(g_post.comp.texture, TEXTURE_FILTER_BILINEAR);
+    SetTextureFilter(g_post.bloomA.texture, TEXTURE_FILTER_BILINEAR);
+    SetTextureFilter(g_post.bloomB.texture, TEXTURE_FILTER_BILINEAR);
+}
+
+void InitPostPipeline()
+{
+    if (g_post.ready) return;
+    g_post.bright = LoadShader(nullptr, AppRelativePath("assets/shaders/post_bright.fs").c_str());
+    g_post.blur = LoadShader(nullptr, AppRelativePath("assets/shaders/post_blur.fs").c_str());
+    g_post.composite = LoadShader(nullptr, AppRelativePath("assets/shaders/post_composite.fs").c_str());
+    g_post.fxaa = LoadShader(nullptr, AppRelativePath("assets/shaders/post_fxaa.fs").c_str());
+    g_post.locBlurDirection = GetShaderLocation(g_post.blur, "direction");
+    g_post.locBloomStrength = GetShaderLocation(g_post.composite, "bloomStrength");
+    g_post.locCompTime = GetShaderLocation(g_post.composite, "time");
+    g_post.locCompResolution = GetShaderLocation(g_post.composite, "resolution");
+    g_post.locCompGrade = GetShaderLocation(g_post.composite, "grade");
+    g_post.locCompTexture1 = GetShaderLocation(g_post.composite, "texture1");
+    g_post.locFxaaTexel = GetShaderLocation(g_post.fxaa, "texelSize");
+    g_post.ready = g_post.bright.id > 0 && g_post.blur.id > 0 && g_post.composite.id > 0 && g_post.fxaa.id > 0;
+    if (!g_post.ready) TraceLog(LOG_WARNING, "POSTFX: a shader failed to compile — post-processing disabled");
+}
+
+bool PostPipelineReady()
+{
+    return g_post.ready;
+}
+
+// Begins the offscreen scene pass. Everything 3D goes between this and
+// PostSceneEnd. The targets are supersampled 2x past the logical window
+// size: geometry renders at double resolution and the composite downsamples
+// back to the screen, which is true SSAA on every platform — crisp edges,
+// no shimmer on thin detail, finer bloom — for the cost of a fragment load
+// this simple scene easily affords.
+constexpr float kPostSupersample = 2.0f;
+
+void PostSceneBegin()
+{
+    EnsurePostTargets(std::max(2, static_cast<int>(GetRenderWidth()*kPostSupersample)),
+                      std::max(2, static_cast<int>(GetRenderHeight()*kPostSupersample)));
+    BeginTextureMode(g_post.scene);
+}
+
+// Closes the scene pass and runs the bloom chain into the composite target.
+// No screen drawing happens here — present with PostPresentScreen inside the
+// normal BeginDrawing block.
+void PostSceneEnd()
+{
+    EndTextureMode();
+
+    // Bright-pass + downsample into bloomA.
+    BeginTextureMode(g_post.bloomA);
+    ClearBackground({0, 0, 0, 255});
+    BeginShaderMode(g_post.bright);
+    DrawTexturePro(g_post.scene.texture,
+                   {0.0f, 0.0f, static_cast<float>(g_post.width), static_cast<float>(-g_post.height)},
+                   {0.0f, 0.0f, static_cast<float>(g_post.bloomA.texture.width), static_cast<float>(g_post.bloomA.texture.height)},
+                   {0.0f, 0.0f}, 0.0f, WHITE);
+    EndShaderMode();
+    EndTextureMode();
+
+    // Separable blur ping-pong: horizontal A→B then vertical B→A is one
+    // iteration, so the freshest result always lands back in bloomA. Two
+    // iterations read as one fat atmospheric halo.
+    float texelX = 1.0f/static_cast<float>(g_post.bloomA.texture.width);
+    float texelY = 1.0f/static_cast<float>(g_post.bloomA.texture.height);
+    auto blurPass = [&](RenderTexture2D& src, RenderTexture2D& dst, bool horizontal) {
+        BeginTextureMode(dst);
+        ClearBackground({0, 0, 0, 255});
+        BeginShaderMode(g_post.blur);
+        float direction[2] = {horizontal ? texelX : 0.0f, horizontal ? 0.0f : texelY};
+        SetShaderValue(g_post.blur, g_post.locBlurDirection, direction, SHADER_UNIFORM_VEC2);
+        DrawTexturePro(src.texture,
+                       {0.0f, 0.0f, static_cast<float>(src.texture.width), static_cast<float>(-src.texture.height)},
+                       {0.0f, 0.0f, static_cast<float>(dst.texture.width), static_cast<float>(dst.texture.height)},
+                       {0.0f, 0.0f}, 0.0f, WHITE);
+        EndShaderMode();
+        EndTextureMode();
+    };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        blurPass(g_post.bloomA, g_post.bloomB, true);
+        blurPass(g_post.bloomB, g_post.bloomA, false);
+    }
+    RenderTexture2D& bloomFinal = g_post.bloomA;
+
+    // Composite scene + bloom into comp with grading.
+    BeginTextureMode(g_post.comp);
+    ClearBackground({0, 0, 0, 255});
+    BeginShaderMode(g_post.composite);
+    float strength = 0.65f;
+    float t = static_cast<float>(GetTime());
+    float resolution[2] = {static_cast<float>(g_post.width), static_cast<float>(g_post.height)};
+    float grade = 1.0f;
+    SetShaderValue(g_post.composite, g_post.locBloomStrength, &strength, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(g_post.composite, g_post.locCompTime, &t, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(g_post.composite, g_post.locCompResolution, resolution, SHADER_UNIFORM_VEC2);
+    SetShaderValue(g_post.composite, g_post.locCompGrade, &grade, SHADER_UNIFORM_FLOAT);
+    SetShaderValueTexture(g_post.composite, g_post.locCompTexture1, bloomFinal.texture);
+    DrawTexturePro(g_post.scene.texture,
+                   {0.0f, 0.0f, static_cast<float>(g_post.width), static_cast<float>(-g_post.height)},
+                   {0.0f, 0.0f, static_cast<float>(g_post.width), static_cast<float>(g_post.height)},
+                   {0.0f, 0.0f}, 0.0f, WHITE);
+    EndShaderMode();
+    EndTextureMode();
+}
+
+// Fullscreen present of the composite through FXAA. Must be called inside
+// the frame's BeginDrawing block, before any HUD.
+void PostPresentScreen(int screenWidth, int screenHeight)
+{
+    BeginShaderMode(g_post.fxaa);
+    float texel[2] = {1.0f/static_cast<float>(g_post.width), 1.0f/static_cast<float>(g_post.height)};
+    SetShaderValue(g_post.fxaa, g_post.locFxaaTexel, texel, SHADER_UNIFORM_VEC2);
+    DrawTexturePro(g_post.comp.texture,
+                   {0.0f, 0.0f, static_cast<float>(g_post.width), static_cast<float>(-g_post.height)},
+                   {0.0f, 0.0f, static_cast<float>(screenWidth), static_cast<float>(screenHeight)},
+                   {0.0f, 0.0f}, 0.0f, WHITE);
+    EndShaderMode();
+}
+
+
+
 void DrawDoubleTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color color)
 {
     DrawTriangle3D(a, b, c, color);
