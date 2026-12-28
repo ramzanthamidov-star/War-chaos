@@ -24,6 +24,12 @@ uniform float treadActive;    // 1 while drawing a tank — gates the tread bran
 uniform float groundAdjust;   // 1 on open terrain — asphalt and concrete skip the pasture toning
 uniform float rimBoost;       // per-draw control: vehicles flash bright rims, terrain keeps a whisper
 
+// Dynamic point lights — explosions, fires, muzzle flashes, afterburners.
+// Registered per frame from live game state: rgb colour, radius in alpha.
+uniform int dynLightCount;
+uniform vec3 dynLightPos[10];
+uniform vec4 dynLightColor[10];
+
 // Procedural armour paint (scan tanks). Every machine gets its own palette and
 // pattern style from the client; the pattern is evaluated in object space so it
 // stays welded to the hull and never swims with movement.
@@ -314,6 +320,25 @@ void main()
     float spec = pow(max(dot(N, H), 0.0), 64.0)*specStrength*ndl*1.6;
 
     vec3 lit = albedo.rgb*(ambient*1.02 + sunColor*ndl*1.12) + sunColor*spec;
+
+    // Dynamic point lights: inverse-linear falloff inside a hard radius so
+    // distant terrain never pays for a distant explosion. Diffuse response
+    // plus a loose specular kick — night fires licking across steel.
+    for (int li = 0; li < 10; ++li)
+    {
+        if (li >= dynLightCount) break;
+        vec3 toLight = dynLightPos[li] - fragWorldPos;
+        float ld = length(toLight);
+        float lr = dynLightColor[li].a;
+        if (ld >= lr || lr <= 0.0) continue;
+        vec3 Lp = toLight/max(ld, 0.001);
+        float atten = 1.0 - ld/lr;
+        atten *= atten;
+        float ndlp = max(dot(N, Lp), 0.0);
+        lit += albedo.rgb*dynLightColor[li].rgb*ndlp*atten*2.4;
+        vec3 Hp = normalize(Lp + V);
+        lit += dynLightColor[li].rgb*pow(max(dot(N, Hp), 0.0), 32.0)*atten*specStrength*2.0;
+    }
 
     // Fresnel environment rim: at grazing angles every surface picks up the
     // sky around it. The reflection colour follows a cheap sky gradient —

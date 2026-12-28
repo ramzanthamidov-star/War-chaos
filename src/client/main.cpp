@@ -315,11 +315,11 @@ int main(int argc, char** argv)
     int locGroundAdjust = GetShaderLocation(worldShader, "groundAdjust");
     g_locGroundAdjust = locGroundAdjust;
     g_locRimBoost = GetShaderLocation(worldShader, "rimBoost");
-    Vector3 sunDirection = SafeNormalize({0.45f, 0.75f, 0.35f}, {0.0f, 1.0f, 0.0f});
-    Vector3 sunCol = {0.55f, 0.52f, 0.46f};
+    Vector3 sunDirection = SafeNormalize({0.52f, 0.52f, 0.34f}, {0.0f, 1.0f, 0.0f});
+    Vector3 sunCol = {0.60f, 0.52f, 0.40f};
     Vector3 skyAmb = {0.54f, 0.58f, 0.64f};
-    Vector3 groundAmb = {0.36f, 0.33f, 0.27f};
-    Vector3 fogCol = {0.62f, 0.72f, 0.85f};
+    Vector3 groundAmb = {0.38f, 0.33f, 0.26f};
+    Vector3 fogCol = {0.66f, 0.71f, 0.83f};
     float specStrength = 0.22f;
     float fogDensity = 0.000045f;
     SetShaderValue(worldShader, locSunDir, &sunDirection, SHADER_UNIFORM_VEC3);
@@ -1113,6 +1113,19 @@ int main(int argc, char** argv)
             if (wantLock) DisableCursor();
             else EnableCursor();
             cursorLocked = wantLock;
+        }
+
+        // Cloud drift: a slow high-altitude wind pushes the layer eastward;
+        // puffs wrap around the far map edge so the sky never empties.
+        {
+            constexpr float windX = 3.2f, windZ = 1.1f;
+            for (Cloud& cloud : clouds)
+            {
+                cloud.position.x += windX*dt;
+                cloud.position.z += windZ*dt;
+                if (cloud.position.x > 17500.0f) cloud.position.x = -17500.0f;
+                if (cloud.position.z > 17500.0f) cloud.position.z = -17500.0f;
+            }
         }
 
         // Music: stream the real CC0 tracks when available — the march in
@@ -2872,11 +2885,13 @@ int main(int argc, char** argv)
             float tankFogDensity = 0.00042f;
             SetShaderValue(worldShader, locFogDensity, &tankFogDensity, SHADER_UNIFORM_FLOAT);
             SetShaderValue(worldShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
+            CollectSceneLights(effects, aircraft, &tanks, static_cast<float>(GetTime()));
+            ApplySceneLights(worldShader);
             BeginShaderMode(worldShader);
             g_cameraPosition = camera.position;
             BeginMode3D(camera);
             DrawTerrain(trees, terrain, false);
-            DrawClouds(clouds, camera, particleTexture);
+            DrawClouds(clouds, camera, particleTexture, sunDirection);
             DrawTankObstacles(tankObstacles, terrain);
             {
                 float rimHigh = 1.0f;
@@ -4151,11 +4166,13 @@ int main(int argc, char** argv)
         float airFogDensity = 0.000055f;
         SetShaderValue(worldShader, locFogDensity, &airFogDensity, SHADER_UNIFORM_FLOAT);
         SetShaderValue(worldShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
+        CollectSceneLights(effects, aircraft, nullptr, static_cast<float>(GetTime()));
+        ApplySceneLights(worldShader);
         BeginShaderMode(worldShader);
         g_cameraPosition = camera.position;
         BeginMode3D(camera);
         DrawTerrain(trees, terrain);
-        DrawClouds(clouds, camera, particleTexture);
+        DrawClouds(clouds, camera, particleTexture, sunDirection);
         if (airfieldDamageTestMode)
         {
             airfields[1].hp = airfields[1].maxHp*0.35f;

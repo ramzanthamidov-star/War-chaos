@@ -176,6 +176,150 @@ void PostPresentScreen(int screenWidth, int screenHeight)
     EndShaderMode();
 }
 
+// ---------------------------------------------------------------------------
+// Dynamic point lights. Every frame the live game state is scanned for light
+// sources — explosion fireballs, burning airfields, gun muzzle flashes — and
+// the brightest few are uploaded to the world shader's uniform arrays. One
+// scan, one upload, everything in the scene lights up consistently.
+// ---------------------------------------------------------------------------
+namespace
+{
+constexpr int kMaxSceneLights = 10;
+
+struct SceneLight
+{
+    Vector3 pos;
+    float r, g, b;
+    float radius;
+    float score;
+};
+
+SceneLight gSceneLights[kMaxSceneLights];
+int gSceneLightCount = 0;
+
+void OfferSceneLight(Vector3 pos, float r, float g, float b, float radius, float score, float mergeDist)
+{
+    // Merge with a brighter nearby light — an explosion is twenty fire
+    // particles in one spot, not twenty lights.
+    for (int i = 0; i < gSceneLightCount; ++i)
+    {
+        float dx = gSceneLights[i].pos.x - pos.x;
+        float dy = gSceneLights[i].pos.y - pos.y;
+        float dz = gSceneLights[i].pos.z - pos.z;
+        if (dx*dx + dy*dy + dz*dz < mergeDist*mergeDist)
+        {
+            if (score > gSceneLights[i].score)
+            {
+                gSceneLights[i].pos = pos;
+                gSceneLights[i].r = r; gSceneLights[i].g = g; gSceneLights[i].b = b;
+                gSceneLights[i].radius = radius;
+                gSceneLights[i].score = score;
+            }
+            return;
+        }
+    }
+    if (gSceneLightCount < kMaxSceneLights)
+    {
+        gSceneLights[gSceneLightCount++] = {pos, r, g, b, radius, score};
+        return;
+    }
+    // Replace the dimmest if this one is brighter.
+    int dimmest = 0;
+    for (int i = 1; i < kMaxSceneLights; ++i)
+        if (gSceneLights[i].score < gSceneLights[dimmest].score) dimmest = i;
+    if (score > gSceneLights[dimmest].score)
+        gSceneLights[dimmest] = {pos, r, g, b, radius, score};
+}
+
+float LightFlicker(float time, float seed)
+{
+    return 0.78f + 0.22f*sinf(time*11.0f + seed*17.0f)*sinf(time*4.7f + seed*9.0f);
+}
+} // namespace
+
+void CollectSceneLights(const EffectSystem& effects, const std::vector<Aircraft>& aircraft,
+                        const std::vector<Tank>* tanks, float time)
+{
+    gSceneLightCount = 0;
+
+    // Explosion fireballs: bright additive fire particles, clustered.
+    for (const Particle& particle : effects.particles)
+    {
+        if (!particle.additive) continue;
+        if (particle.size < 1.4f) continue;   // sparks and tracers are too small to matter
+        float lifeFrac = std::clamp(particle.life/particle.maxLife, 0.0f, 1.0f);
+        float heat = lifeFrac < 0.45f ? 0.5f : 1.0f;   // cooling embers dim
+        float score = particle.size*lifeFrac*heat;
+        float radius = particle.size*14.0f;
+        OfferSceneLight(particle.position, 1.0f*heat, 0.48f*heat, 0.16f*heat, radius, score, 22.0f);
+    }
+
+    // Fresh shockwaves: the white-hot first instant of a big blast, before
+    // the fireball particles take over.
+    for (const EffectSystem::Shockwave& wave : effects.shockwaves)
+    {
+        float age = 1.0f - wave.life/wave.maxLife;
+        if (age > 0.4f) continue;
+        float flash = 1.0f - age/0.4f;
+        OfferSceneLight(wave.position, 1.0f, 0.72f, 0.42f, wave.maxRadius*2.2f, 6.0f*flash, 22.0f);
+    }
+
+    // Gun muzzle flashes: flickering hot white-orange at the nose of any
+    // aircraft currently shooting.
+    for (const Aircraft& craft : aircraft)
+    {
+        if (!craft.active || craft.wreck) continue;
+        if (!craft.controls.firing) continue;
+        Vector3 fwd = Vector3Normalize(craft.velocity);
+        if (Vector3Length(craft.velocity) < 1.0f) fwd = {0.0f, 0.0f, -1.0f};
+        Vector3 muzzle = Vector3Add(craft.position, Vector3Scale(fwd, 6.5f));
+        float flicker = LightFlicker(time*2.3f, static_cast<float>(craft.id));
+        OfferSceneLight(muzzle, 1.0f*flicker, 0.75f*flicker, 0.38f*flicker, 26.0f, 2.2f*flicker, 8.0f);
+    }
+
+    // Burning tanks: engine and ammunition fires light the battlefield.
+    if (tanks)
+    {
+        for (const Tank& tank : *tanks)
+        {
+            if (!tank.active || tank.burning < 0.05f) continue;
+            float flicker = LightFlicker(time, static_cast<float>(tank.netId) + tank.position.x*0.02f);
+            float heat = std::clamp(tank.burning, 0.0f, 1.0f)*flicker;
+            OfferSceneLight({tank.position.x, tank.position.y + 2.2f, tank.position.z},
+                            1.0f*heat, 0.45f*heat, 0.13f*heat, 34.0f, 3.4f*heat, 10.0f);
+        }
+    }
+
+    // Burning airfields: fire intensity scales with damage suffered.
+    if (gAirfields)
+    {
+        for (const Airfield& field : *gAirfields)
+        {
+            float damageFrac = 1.0f - field.hp/field.maxHp;
+            if (damageFrac < 0.25f) continue;
+            float flicker = LightFlicker(time, field.position.x*0.01f);
+            float heat = (field.destroyed ? 1.0f : damageFrac)*flicker;
+            OfferSceneLight({field.position.x, field.position.y + 3.0f, field.position.z},
+                            1.0f*heat, 0.42f*heat, 0.12f*heat, 60.0f + 50.0f*damageFrac, 4.0f*heat, 30.0f);
+        }
+    }
+}
+
+void ApplySceneLights(Shader shader)
+{
+    int locCount = GetShaderLocation(shader, "dynLightCount");
+    SetShaderValue(shader, locCount, &gSceneLightCount, SHADER_UNIFORM_INT);
+    for (int i = 0; i < gSceneLightCount; ++i)
+    {
+        char name[40];
+        snprintf(name, sizeof(name), "dynLightPos[%d]", i);
+        SetShaderValue(shader, GetShaderLocation(shader, name), &gSceneLights[i].pos, SHADER_UNIFORM_VEC3);
+        snprintf(name, sizeof(name), "dynLightColor[%d]", i);
+        float packed[4] = {gSceneLights[i].r, gSceneLights[i].g, gSceneLights[i].b, gSceneLights[i].radius};
+        SetShaderValue(shader, GetShaderLocation(shader, name), packed, SHADER_UNIFORM_VEC4);
+    }
+}
+
 
 
 void DrawDoubleTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color color)
@@ -1340,6 +1484,45 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
         }
         rlEnd();
     }
+
+    // Sun disc: a burning white-gold core inside layered amber halos, drawn
+    // as camera-facing fans on the dome shell. The core is pure hot white so
+    // the bloom pass picks it up and the sun genuinely glows.
+    {
+        Vector3 sunPos = {cameraPosition.x + sunDirection.x*radius*0.96f,
+                          cameraPosition.y + sunDirection.y*radius*0.96f,
+                          cameraPosition.z + sunDirection.z*radius*0.96f};
+        // Camera-facing basis: the dome is camera-centred so the direction
+        // back toward the camera is simply -sunDirection.
+        Vector3 facing = {-sunDirection.x, -sunDirection.y, -sunDirection.z};
+        Vector3 side = SafeNormalize(Vector3{facing.z, 0.0f, -facing.x}, {1.0f, 0.0f, 0.0f});
+        Vector3 up = Vector3CrossProduct(side, facing);
+        up = Vector3Normalize(up);
+        rlDisableDepthMask();
+        struct SunLayer { float size; unsigned char r, g, b, a; };
+        const SunLayer layers[] = {
+            {5200.0f, 255, 196, 120, 26},   // vast amber haze
+            {2600.0f, 255, 214, 150, 44},   // warm corona
+            {1150.0f, 255, 232, 190, 90},   // inner glow
+            {480.0f,  255, 248, 228, 230},  // burning core
+        };
+        rlBegin(RL_QUADS);
+        for (const SunLayer& layer : layers)
+        {
+            float hs = layer.size*0.5f;
+            Vector3 c00 = {sunPos.x - side.x*hs - up.x*hs, sunPos.y - side.y*hs - up.y*hs, sunPos.z - side.z*hs - up.z*hs};
+            Vector3 c01 = {sunPos.x + side.x*hs - up.x*hs, sunPos.y + side.y*hs - up.y*hs, sunPos.z + side.z*hs - up.z*hs};
+            Vector3 c10 = {sunPos.x + side.x*hs + up.x*hs, sunPos.y + side.y*hs + up.y*hs, sunPos.z + side.z*hs + up.z*hs};
+            Vector3 c11 = {sunPos.x - side.x*hs + up.x*hs, sunPos.y - side.y*hs + up.y*hs, sunPos.z - side.z*hs + up.z*hs};
+            rlColor4ub(layer.r, layer.g, layer.b, layer.a);
+            rlVertex3f(c00.x, c00.y, c00.z);
+            rlVertex3f(c01.x, c01.y, c01.z);
+            rlVertex3f(c10.x, c10.y, c10.z);
+            rlVertex3f(c11.x, c11.y, c11.z);
+        }
+        rlEnd();
+        rlEnableDepthMask();
+    }
     rlEnableBackfaceCulling();
     rlEnableDepthMask();
     rlEnableDepthTest();
@@ -1582,14 +1765,28 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 
 
 
-void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D particleTexture)
+void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D particleTexture, Vector3 sunDirection)
 {
+    // Two-tone puff clusters: a shadowed blue-grey base layer underneath, a
+    // bright white body, and a warm sun-kissed highlight on the sun-facing
+    // shoulder. Cheap billboard layering that reads as volume from any angle.
+    Vector3 sunH = SafeNormalize({sunDirection.x, 0.25f, sunDirection.z}, {0.0f, 1.0f, 0.0f});
+    sunH = Vector3Normalize(sunH);
     for (const Cloud& cloud : clouds)
     {
-        Color cloudColor = {255, 255, 255, 58};
-        DrawBillboard(camera, particleTexture, cloud.position, cloud.size, cloudColor);
-        DrawBillboard(camera, particleTexture, cloud.position + Vector3{cloud.size*0.35f, cloud.size*0.08f, 0.0f}, cloud.size*0.72f, cloudColor);
-        DrawBillboard(camera, particleTexture, cloud.position + Vector3{-cloud.size*0.38f, -cloud.size*0.02f, 0.0f}, cloud.size*0.65f, cloudColor);
+        const Color shade = {148, 158, 178, 40};
+        const Color body = {252, 252, 252, 52};
+        const Color lit = {255, 244, 226, 46};
+        // Shadowed belly: slightly lower, slightly wider.
+        DrawBillboard(camera, particleTexture, cloud.position - Vector3{0.0f, cloud.size*0.10f, 0.0f}, cloud.size*1.06f, shade);
+        // Main body cluster.
+        DrawBillboard(camera, particleTexture, cloud.position, cloud.size, body);
+        DrawBillboard(camera, particleTexture, cloud.position + Vector3{cloud.size*0.35f, cloud.size*0.08f, 0.0f}, cloud.size*0.72f, body);
+        DrawBillboard(camera, particleTexture, cloud.position + Vector3{-cloud.size*0.38f, -cloud.size*0.02f, 0.0f}, cloud.size*0.65f, body);
+        // Sunlit shoulder toward the sun.
+        Vector3 sunOff = Vector3Scale(sunH, cloud.size*0.30f);
+        DrawBillboard(camera, particleTexture, cloud.position + sunOff + Vector3{0.0f, cloud.size*0.09f, 0.0f}, cloud.size*0.66f, lit);
+        DrawBillboard(camera, particleTexture, cloud.position + Vector3{cloud.size*0.35f, cloud.size*0.08f, 0.0f} + Vector3Scale(sunH, cloud.size*0.22f), cloud.size*0.45f, lit);
     }
 }
 

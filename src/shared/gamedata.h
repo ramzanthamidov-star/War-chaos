@@ -375,7 +375,7 @@ void UnloadTerrainVisuals(TerrainVisuals& terrain);
 void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, bool includeBuildings = true);
 void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection);
 void DrawAirfieldDamage(const Airfield& field, float time);
-void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D particleTexture);
+void DrawClouds(const std::vector<Cloud>& clouds, Camera3D camera, Texture2D particleTexture, Vector3 sunDirection);
 void DrawBullets(const std::vector<Bullet>& bullets);
 void DrawMissiles(const std::vector<Missile>& missiles);
 void DrawEffects(const EffectSystem& effects, Camera3D camera, Texture2D particleTexture);
@@ -390,6 +390,11 @@ bool PostPipelineReady();
 void PostSceneBegin();
 void PostSceneEnd();
 void PostPresentScreen(int screenWidth, int screenHeight);
+// Dynamic point lighting: scan live state for explosions/fires/muzzle flashes
+// and upload the brightest sources to the world shader's light arrays.
+void CollectSceneLights(const EffectSystem& effects, const std::vector<Aircraft>& aircraft,
+                        const std::vector<Tank>* tanks, float time);
+void ApplySceneLights(Shader shader);
 void DrawRadarScope(int screenWidth, int screenHeight, const Aircraft& player, const std::vector<Aircraft>& aircraft);
 void DrawHelpText(int screenHeight, bool cockpitView);
 int DrawOwnerBadge(int x, int y, int fontSize);
