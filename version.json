@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "0.8.0",
-  "launcher_version": "0.8.0",
+  "version": "0.8.1",
+  "launcher_version": "0.8.1",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "Space stations at real 100km altitude with stars and earth backdrop, shield upgrade line, realistic crashes and field recovery, 2040s railgun tanks, login/register/recovery screens with real email verification, launcher handshake, expanded fighter upgrades."
+  "notes": "Hotfix: login keyboard input on macOS, session restore deadlock, email field input. Animated landing gear deployment, national insignia on all aircraft, website description matching the game."
 }
