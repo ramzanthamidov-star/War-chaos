@@ -533,20 +533,38 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     gCloudStatus = "Cloud save loaded";
 }
 
+// Home directory that is correct on every platform: Windows has no HOME
+// (it uses USERPROFILE), and falling back to "." would scatter tokens into
+// whatever working directory the process happened to inherit.
+std::string UserHomeDir()
+{
+#if defined(_WIN32)
+    const char* up = std::getenv("USERPROFILE");
+    if (up && up[0]) return up;
+    const char* hd = std::getenv("HOMEDRIVE");
+    const char* hp = std::getenv("HOMEPATH");
+    if (hd && hp && hd[0] && hp[0]) return std::string(hd) + hp;
+    return ".";
+#else
+    const char* home = std::getenv("HOME");
+    return (home && home[0]) ? home : ".";
+#endif
+}
+
 // Session cookie: the refresh token written next to the save file means the
 // next launch can restore the login without the player typing anything —
 // the web-cookie idea applied to a desktop client.
 void CloudWriteSessionCookie()
 {
     if (gCloudRefreshToken.empty()) return;
-    std::string path = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-session";
+    std::string path = UserHomeDir() + "/.war-chaos-session";
     std::ofstream file(path, std::ios::trunc);
     if (file) file << gCloudRefreshToken << "\n";
 }
 
 std::string CloudReadSessionCookie()
 {
-    std::string path = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-session";
+    std::string path = UserHomeDir() + "/.war-chaos-session";
     std::ifstream file(path);
     std::string token;
     if (file) file >> token;

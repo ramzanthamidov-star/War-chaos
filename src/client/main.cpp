@@ -265,7 +265,7 @@ int main(int argc, char** argv)
         && !tankTestMode && !takeoffTestMode && !flightTestMode && !screenshotMode)
     {
         bool tokenOk = false;
-        std::string tokenPath = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-launch-token";
+        std::string tokenPath = UserHomeDir() + "/.war-chaos-launch-token";
         std::ifstream tokenFile(tokenPath);
         if (tokenFile)
         {

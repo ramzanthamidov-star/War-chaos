@@ -1228,7 +1228,17 @@ int main(int argc, char** argv)
                 // start came through the launcher. The game refuses cold
                 // double-click starts without it — one door into the game.
                 {
-                    std::string tokenPath = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-launch-token";
+                    std::string tokenPath;
+                    {
+#if defined(_WIN32)
+                        const char* up = std::getenv("USERPROFILE");
+                        tokenPath = (up && up[0]) ? up : ".";
+#else
+                        const char* home = std::getenv("HOME");
+                        tokenPath = (home && home[0]) ? home : ".";
+#endif
+                        tokenPath += "/.war-chaos-launch-token";
+                    }
                     std::ofstream tokenFile(tokenPath, std::ios::trunc);
                     if (tokenFile) tokenFile << static_cast<long long>(std::time(nullptr)) << "\n";
                 }

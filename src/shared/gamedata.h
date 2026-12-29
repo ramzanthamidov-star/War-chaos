@@ -139,6 +139,7 @@ void CloudLogin(const std::string& callsign, const std::string& password);
 void CloudRegister(const std::string& callsign, const std::string& password);
 void CloudRegisterWithEmail(const std::string& callsign, const std::string& email, const std::string& password);
 void CloudSendRecovery(const std::string& emailOrCallsign);
+std::string UserHomeDir();
 bool CloudLoginWithRefreshToken(const std::string& refreshToken);
 std::string CloudReadSessionCookie();
 void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
