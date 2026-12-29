@@ -450,4 +450,5 @@ CMakeFiles/WarChaos.dir/src/client/menus.cpp.obj: \
  /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/x86_64-w64-mingw32/include/c++/16.2.0/bits/this_thread_sleep.h \
  /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/x86_64-w64-mingw32/include/c++/16.2.0/atomic \
  /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/x86_64-w64-mingw32/include/c++/16.2.0/bits/atomic_base.h \
- /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/x86_64-w64-mingw32/include/c++/16.2.0/bits/atomic_lockfree_defines.h
+ /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/x86_64-w64-mingw32/include/c++/16.2.0/bits/atomic_lockfree_defines.h \
+ /Applications/ww2-dogfight/src/client/../shared/i18n.h

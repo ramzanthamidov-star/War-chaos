@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "0.6.0",
-  "launcher_version": "0.6.0",
+  "version": "0.7.0",
+  "launcher_version": "0.7.0",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "Levitating space stations for 2030+ era sorties, airfield flak batteries, scattered countryside buildings, true-aim tank crosshair, triple missile ripple fire, shield upgrades."
+  "notes": "2030s fighter families across all four nations, Blender-generated aircraft models, Russian and Spanish translations, in-game update notifications, levitating space stations, airfield flak batteries, scattered countryside buildings."
 }

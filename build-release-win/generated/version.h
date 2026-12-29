@@ -3,7 +3,7 @@
 // for every version string in the game and launcher. Never edit the output
 // copy; bump project(WarChaos ... VERSION x.y.z) in CMakeLists.txt instead.
 #define WC_VERSION_MAJOR 0
-#define WC_VERSION_MINOR 6
+#define WC_VERSION_MINOR 7
 #define WC_VERSION_PATCH 0
-#define WC_VERSION_STRING "0.6.0"
-#define WC_VERSION_TAG "v0.6.0"
+#define WC_VERSION_STRING "0.7.0"
+#define WC_VERSION_TAG "v0.7.0"

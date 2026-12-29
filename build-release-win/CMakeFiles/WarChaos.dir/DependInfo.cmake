@@ -16,6 +16,7 @@ set(CMAKE_DEPENDS_DEPENDENCY_FILES
   "/Applications/ww2-dogfight/src/game/sim_aircraft.cpp" "CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.obj" "gcc" "CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.obj.d"
   "/Applications/ww2-dogfight/src/game/sim_tank.cpp" "CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.obj" "gcc" "CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.obj.d"
   "/Applications/ww2-dogfight/src/shared/gamedata.cpp" "CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.obj" "gcc" "CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.obj.d"
+  "/Applications/ww2-dogfight/src/shared/i18n.cpp" "CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.obj" "gcc" "CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.obj.d"
   )
 
 # Targets to which this target links which contain Fortran sources.
