@@ -4,6 +4,13 @@
 
 float g_rescueFade = 0.0f;
 
+#if defined(__APPLE__)
+extern "C" void MacForceActivation();
+static void MacForceActivationSafe() { MacForceActivation(); }
+#else
+static void MacForceActivationSafe() {}
+#endif
+
 // Field-fit text: the part of the input the player is editing is the tail —
 // when the string outgrows the box, show its end rather than letting the
 // glyphs spill out over the buttons.
@@ -266,6 +273,7 @@ int main(int argc, char** argv)
             // One notice frame loop, then out — the player learns the door
             // is the launcher, not a mystery crash.
             InitWindow(980, 560, "War Chaos");
+            MacForceActivationSafe();
             while (!WindowShouldClose())
             {
                 BeginDrawing();
@@ -285,6 +293,7 @@ int main(int argc, char** argv)
     }
 
     InitWindow(initialWidth, initialHeight, "War Chaos");
+    MacForceActivationSafe();
     rlSetClipPlanes(0.5f, 45000.0f);   // the 36 km battlefield needs a real horizon
     SetTargetFPS(60);
     InitPostPipeline();
@@ -338,6 +347,10 @@ int main(int argc, char** argv)
     int passwordCursor = 0;
     bool callsignFocused = true;
     bool passwordFocused = false;
+    int loginMode = 0;   // 0 login, 1 register, 2 recover
+    std::string loginEmail;
+    bool emailFocused = false;
+    int emailCursor = 0;
     float blinkTimer = 0.0f;
     bool gCloudLoadStarted = false;
 
@@ -1308,7 +1321,14 @@ int main(int argc, char** argv)
                 gCloudBusy = true;
                 gCloudStatus = "restoring session...";
                 std::thread([cookie]() {
-                    if (!CloudLoginWithRefreshToken(cookie))
+                    if (CloudLoginWithRefreshToken(cookie))
+                    {
+                        // Success path must release the gate too: the cloud
+                        // load chain below only advances when busy is clear.
+                        gCloudStatus = "session restored";
+                        gCloudBusy = false;
+                    }
+                    else
                     {
                         gCloudStatus = "session expired - please log in";
                         gCloudBusy = false;
@@ -1324,6 +1344,9 @@ int main(int argc, char** argv)
             if (blinkTimer > 0.5f) blinkTimer = 0.0f;
 
             // --- Text input ---
+            callsignCursor = std::clamp(callsignCursor, 0, static_cast<int>(loginCallsign.size()));
+            passwordCursor = std::clamp(passwordCursor, 0, static_cast<int>(loginPassword.size()));
+            emailCursor = std::clamp(emailCursor, 0, static_cast<int>(loginEmail.size()));
             int key = GetCharPressed();
             while (key > 0)
             {
@@ -1348,6 +1371,14 @@ int main(int argc, char** argv)
                             passwordCursor++;
                         }
                     }
+                    else if (emailFocused)
+                    {
+                        if (loginEmail.size() < 64)
+                        {
+                            loginEmail.insert(loginEmail.begin() + emailCursor, static_cast<char>(key));
+                            emailCursor++;
+                        }
+                    }
                 }
                 key = GetCharPressed();
             }
@@ -1365,14 +1396,25 @@ int main(int argc, char** argv)
                     loginPassword.erase(loginPassword.begin() + passwordCursor - 1);
                     passwordCursor--;
                 }
+                else if (emailFocused && emailCursor > 0)
+                {
+                    loginEmail.erase(loginEmail.begin() + emailCursor - 1);
+                    emailCursor--;
+                }
             }
 
-            // Tab switches focus between callsign and password.
+            // Tab switches focus between the visible fields.
             if (IsKeyPressed(KEY_TAB))
             {
                 if (callsignFocused)
                 {
                     callsignFocused = false;
+                    if (loginMode == 1) emailFocused = true;
+                    else passwordFocused = true;
+                }
+                else if (emailFocused)
+                {
+                    emailFocused = false;
                     passwordFocused = true;
                 }
                 else
@@ -1388,13 +1430,8 @@ int main(int argc, char** argv)
             int h = GetScreenHeight();
             Rectangle callsignField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.40f, 400.0f, 44.0f};
             Rectangle passwordField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.48f, 400.0f, 44.0f};
-            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.52f, 260.0f, 52.0f};
-            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.62f, 260.0f, 52.0f};
-
-            static int loginMode = 0;   // 0 login, 1 register, 2 recover
-            static std::string loginEmail;
-            static bool emailFocused = false;
-            static int emailCursor = 0;
+            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.52f + 18.0f, 260.0f, 52.0f};
+            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.62f + 18.0f, 260.0f, 52.0f};
 
             auto beginAuth = [&](bool registering)
             {

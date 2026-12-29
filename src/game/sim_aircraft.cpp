@@ -116,6 +116,13 @@ float StationDeckHeightAt(float x, float z, float y)
 
 void UpdateAircraftFlight(Aircraft& aircraft, float dt)
 {
+    // Gear transit: the legs swing over a second and a half — the state
+    // boolean flips instantly but the mechanism takes its time, and the
+    // landing logic honours only a gear that has actually finished going down.
+    float gearTarget = aircraft.gearDown ? 1.0f : 0.0f;
+    if (aircraft.gearTransition < gearTarget) aircraft.gearTransition = std::min(gearTarget, aircraft.gearTransition + dt/1.4f);
+    else if (aircraft.gearTransition > gearTarget) aircraft.gearTransition = std::max(gearTarget, aircraft.gearTransition - dt/1.4f);
+
     if (!aircraft.active) return;
 
     const AircraftSpec& spec = GetAircraftSpec(aircraft.specIndex);
@@ -1901,7 +1908,7 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
         // Belly landings: gear up turns a marginal touchdown into a gamble —
         // a very gentle arrival can still skid to a halt intact, anything
         // else tears the airframe apart.
-        if (gentle && !wrecked && !aircraft.gearDown)
+        if (gentle && !wrecked && !(aircraft.gearDown && aircraft.gearTransition > 0.7f))
         {
             gentle = sinkRate < 2.2f && speed < 75.0f;
         }
@@ -1941,7 +1948,7 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
             // but the skid leaves a rolling wreck instead of an explosion
             // and the pilot walks away from it.
             float impactEnergy = sinkRate*sinkRate*1.6f + std::max(0.0f, speed - 90.0f)*0.5f;
-            bool fireball = sinkRate > 11.0f || speed > 210.0f || basis.forward.y < -0.55f || wrecked || !aircraft.gearDown;
+            bool fireball = sinkRate > 11.0f || speed > 210.0f || basis.forward.y < -0.55f || wrecked || !(aircraft.gearDown && aircraft.gearTransition > 0.7f);
             if (fireball || impactEnergy > 120.0f)
             {
                 CrashAircraft(aircraft, effects, explosionSound);

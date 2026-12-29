@@ -9,6 +9,7 @@ set(CMAKE_DEPENDS_LANGUAGES
 # The set of dependency files which are needed:
 set(CMAKE_DEPENDS_DEPENDENCY_FILES
   "/Applications/ww2-dogfight/src/client/audio.cpp" "CMakeFiles/WarChaos.dir/src/client/audio.cpp.o" "gcc" "CMakeFiles/WarChaos.dir/src/client/audio.cpp.o.d"
+  "/Applications/ww2-dogfight/src/client/mac_activate.mm" "CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o" "gcc" "CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o.d"
   "/Applications/ww2-dogfight/src/client/main.cpp" "CMakeFiles/WarChaos.dir/src/client/main.cpp.o" "gcc" "CMakeFiles/WarChaos.dir/src/client/main.cpp.o.d"
   "/Applications/ww2-dogfight/src/client/menus.cpp" "CMakeFiles/WarChaos.dir/src/client/menus.cpp.o" "gcc" "CMakeFiles/WarChaos.dir/src/client/menus.cpp.o.d"
   "/Applications/ww2-dogfight/src/client/render.cpp" "CMakeFiles/WarChaos.dir/src/client/render.cpp.o" "gcc" "CMakeFiles/WarChaos.dir/src/client/render.cpp.o.d"

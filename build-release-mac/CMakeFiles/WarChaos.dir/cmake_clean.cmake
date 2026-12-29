@@ -1,6 +1,8 @@
 file(REMOVE_RECURSE
   "CMakeFiles/WarChaos.dir/src/client/audio.cpp.o"
   "CMakeFiles/WarChaos.dir/src/client/audio.cpp.o.d"
+  "CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o"
+  "CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o.d"
   "CMakeFiles/WarChaos.dir/src/client/main.cpp.o"
   "CMakeFiles/WarChaos.dir/src/client/main.cpp.o.d"
   "CMakeFiles/WarChaos.dir/src/client/menus.cpp.o"

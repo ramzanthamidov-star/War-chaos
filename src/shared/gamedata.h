@@ -956,6 +956,7 @@ struct Aircraft
     float fuel = 3600.0f;  // seconds of full-throttle burn: one hour endurance
     bool grounded = false;
     bool gearDown = true;
+    float gearTransition = 1.0f;   // 0 fully retracted, 1 fully deployed — animates
     bool pilotEjected = false;
     int flaresRemaining = 0;
     float flareCooldown = 0.0f;

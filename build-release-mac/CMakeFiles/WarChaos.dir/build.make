@@ -198,6 +198,20 @@ CMakeFiles/WarChaos.dir/src/client/main.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/WarChaos.dir/src/client/main.cpp.s"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /Applications/ww2-dogfight/src/client/main.cpp -o CMakeFiles/WarChaos.dir/src/client/main.cpp.s
 
+CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o: CMakeFiles/WarChaos.dir/flags.make
+CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o: /Applications/ww2-dogfight/src/client/mac_activate.mm
+CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o: CMakeFiles/WarChaos.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/Applications/ww2-dogfight/build-release-mac/CMakeFiles --progress-num=$(CMAKE_PROGRESS_10) "Building CXX object CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o -MF CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o.d -o CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o -c /Applications/ww2-dogfight/src/client/mac_activate.mm
+
+CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.i"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /Applications/ww2-dogfight/src/client/mac_activate.mm > CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.i
+
+CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.s"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /Applications/ww2-dogfight/src/client/mac_activate.mm -o CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.s
+
 # Object files for target WarChaos
 WarChaos_OBJECTS = \
 "CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.o" \
@@ -208,7 +222,8 @@ WarChaos_OBJECTS = \
 "CMakeFiles/WarChaos.dir/src/client/render.cpp.o" \
 "CMakeFiles/WarChaos.dir/src/client/menus.cpp.o" \
 "CMakeFiles/WarChaos.dir/src/client/audio.cpp.o" \
-"CMakeFiles/WarChaos.dir/src/client/main.cpp.o"
+"CMakeFiles/WarChaos.dir/src/client/main.cpp.o" \
+"CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o"
 
 # External object files for target WarChaos
 WarChaos_EXTERNAL_OBJECTS =
@@ -222,10 +237,12 @@ WarChaos: CMakeFiles/WarChaos.dir/src/client/render.cpp.o
 WarChaos: CMakeFiles/WarChaos.dir/src/client/menus.cpp.o
 WarChaos: CMakeFiles/WarChaos.dir/src/client/audio.cpp.o
 WarChaos: CMakeFiles/WarChaos.dir/src/client/main.cpp.o
+WarChaos: CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o
 WarChaos: CMakeFiles/WarChaos.dir/build.make
 WarChaos: /opt/homebrew/opt/raylib/lib/libraylib.a
+WarChaos: /opt/homebrew/opt/raylib/lib/libraylib.a
 WarChaos: CMakeFiles/WarChaos.dir/link.txt
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir=/Applications/ww2-dogfight/build-release-mac/CMakeFiles --progress-num=$(CMAKE_PROGRESS_10) "Linking CXX executable WarChaos"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir=/Applications/ww2-dogfight/build-release-mac/CMakeFiles --progress-num=$(CMAKE_PROGRESS_11) "Linking CXX executable WarChaos"
 	$(CMAKE_COMMAND) -E cmake_link_script CMakeFiles/WarChaos.dir/link.txt --verbose=$(VERBOSE)
 	/opt/homebrew/bin/cmake -E copy_directory /Applications/ww2-dogfight/assets /Applications/ww2-dogfight/build-release-mac/assets
 

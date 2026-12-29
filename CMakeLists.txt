@@ -54,6 +54,12 @@ add_executable(WarChaos
     src/client/menus.cpp
     src/client/audio.cpp
     src/client/main.cpp)
+if(APPLE)
+    # Keyboard-focus activation for unbundled launches: without this the
+    # window can never become key when the launcher spawns the binary.
+    target_sources(WarChaos PRIVATE src/client/mac_activate.mm)
+    target_link_libraries(WarChaos PRIVATE "-framework Cocoa")
+endif()
 if(WIN32)
     # Embed the application icon: windres compiles assets/icon.rc (which
     # references assets/icon.ico) into the executable resources.

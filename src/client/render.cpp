@@ -961,6 +961,37 @@ static bool DrawAircraftArchetypeModel(const Aircraft& aircraft, const AircraftS
     DrawModel(entry.model, {0.0f, 0.0f, 0.0f}, 1.0f, WHITE);
     (void)transform;
 
+    // National insignia: pristine airframes carry their nation's identity —
+    // roundels, stars and crosses on the wingtops, positioned per archetype
+    // so the marking sits on the wing surface rather than floating.
+    {
+        static constexpr float wingMarkLift[8] = {
+            1.02f,   // biplane: the top wing carries the roundel
+            0.16f,   // piston monoplane
+            0.15f,   // piston radial
+            0.10f,   // early jet
+            0.10f,   // swept jet
+            0.09f,   // delta
+            0.09f,   // stealth
+            0.10f,   // future
+        };
+        static constexpr float wingMarkSpread[8] = {
+            0.78f, 0.72f, 0.72f, 0.70f, 0.66f, 0.72f, 0.66f, 0.70f,
+        };
+        int archIndexForMarks = GetAircraftArchetypeIndex(spec);
+        rlPushMatrix();
+        rlTranslatef(0.0f, wingMarkLift[archIndexForMarks] - 0.07f, 0.0f);
+        for (float side : {-1.0f, 1.0f})
+        {
+            rlPushMatrix();
+            float spread = wingMarkSpread[archIndexForMarks];
+            rlTranslatef(side*2.9f*spread - side*2.9f, 0.0f, 0.0f);
+            DrawNationWingMarking(spec.nation, side);
+            rlPopMatrix();
+        }
+        rlPopMatrix();
+    }
+
     // Piston archetypes carry no propeller in the glb — the spinning blades
     // are a live game element, so the procedural assembly overlays the nose.
     if (spec.propulsion != PropulsionType::Jet && !aircraft.damage.engine.detached)
@@ -1265,8 +1296,15 @@ void DrawAircraft(const Aircraft& aircraft)
     // Landing gear: only drawn while deployed — retracting the gear cleans
     // the underside completely, which is half the point of retracting it.
     // Oleo struts plus real wheels, dark rubber with a hub flash.
-    if (aircraft.gearDown)
+    float gearT = aircraft.gearTransition;
+    if (gearT > 0.02f)
     {
+        // Deployment swing: the gear pivots down out of the wing — the strut
+        // bottom sweeps a quarter-arc from tucked to locked. Rotating the
+        // extension direction reads instantly as a mechanism in motion.
+        float swing = (1.0f - gearT)*1.35f;   // radians short of fully down
+        float arcCos = cosf(swing);
+        float arcSin = sinf(swing);
         Color rubber = {26, 26, 28, 255};
         Color hub = {120, 118, 112, 255};
         bool taildragger = spec.propulsion == PropulsionType::Piston;
@@ -1274,26 +1312,30 @@ void DrawAircraft(const Aircraft& aircraft)
         {
             bool wingGone = side < 0.0f ? aircraft.damage.leftWing.detached : aircraft.damage.rightWing.detached;
             if (wingGone) continue;
-            // oleo strut angles slightly outward, wheel at the bottom
-            DrawCylinderEx({side*1.7f, -0.12f, -0.3f}, {side*1.9f, -0.85f, -0.25f}, 0.045f, 0.038f, 6, darkColor);
-            // wheel: a squat cylinder lying on its side
+            // oleo strut angles slightly outward, wheel at the bottom — the
+            // strut pivot swings forward as it retracts
+            float strutBottomY = -0.85f*arcCos + 0.05f*(1.0f - gearT);
+            float strutBottomZ = -0.25f + 0.6f*arcSin;
+            float strutBottomX = side*(1.9f - 0.2f*(1.0f - gearT));
+            DrawCylinderEx({side*1.7f, -0.12f, -0.3f}, {strutBottomX, strutBottomY, strutBottomZ}, 0.045f, 0.038f, 6, darkColor);
             rlPushMatrix();
-            rlTranslatef(side*1.9f, -0.95f, -0.25f);
+            rlTranslatef(strutBottomX, strutBottomY - 0.10f*gearT, strutBottomZ);
             rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
-            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.30f, 0.30f, 0.16f, 10, rubber);
-            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.12f, 0.12f, 0.18f, 8, hub);
+            float wheelScale = 0.4f + 0.6f*gearT;
+            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.30f*wheelScale, 0.30f*wheelScale, 0.16f, 10, rubber);
+            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.12f*wheelScale, 0.12f*wheelScale, 0.18f, 8, hub);
             rlPopMatrix();
         }
-        // nose/tail wheel completes the stance
         if (!aircraft.damage.engine.detached)
         {
             float noseZ = taildragger ? -3.2f : 2.6f;
-            float noseDrop = taildragger ? 0.55f : 0.8f;
-            DrawCylinderEx({0.0f, -0.12f, noseZ}, {0.0f, -noseDrop, noseZ}, 0.035f, 0.03f, 6, darkColor);
+            float noseDrop = (taildragger ? 0.55f : 0.8f)*arcCos;
+            float noseSwingZ = noseZ + 0.45f*arcSin;
+            DrawCylinderEx({0.0f, -0.12f, noseZ}, {0.0f, -noseDrop, noseSwingZ}, 0.035f, 0.03f, 6, darkColor);
             rlPushMatrix();
-            rlTranslatef(0.0f, -noseDrop - 0.12f, noseZ);
+            rlTranslatef(0.0f, -noseDrop - 0.12f*gearT, noseSwingZ);
             rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
-            float nw = taildragger ? 0.18f : 0.24f;
+            float nw = (taildragger ? 0.18f : 0.24f)*(0.4f + 0.6f*gearT);
             DrawCylinder({0.0f, 0.0f, 0.0f}, nw, nw, 0.13f, 8, rubber);
             rlPopMatrix();
         }

@@ -174,6 +174,30 @@ src/client/audio.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/client/audio.cpp.s
 .PHONY : src/client/audio.cpp.s
 
+src/client/mac_activate.o: src/client/mac_activate.mm.o
+.PHONY : src/client/mac_activate.o
+
+# target to build an object file
+src/client/mac_activate.mm.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.o
+.PHONY : src/client/mac_activate.mm.o
+
+src/client/mac_activate.i: src/client/mac_activate.mm.i
+.PHONY : src/client/mac_activate.i
+
+# target to preprocess a source file
+src/client/mac_activate.mm.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.i
+.PHONY : src/client/mac_activate.mm.i
+
+src/client/mac_activate.s: src/client/mac_activate.mm.s
+.PHONY : src/client/mac_activate.s
+
+# target to generate assembly for a file
+src/client/mac_activate.mm.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/client/mac_activate.mm.s
+.PHONY : src/client/mac_activate.mm.s
+
 src/client/main.o: src/client/main.cpp.o
 .PHONY : src/client/main.o
 
@@ -403,6 +427,9 @@ help:
 	@echo "... src/client/audio.o"
 	@echo "... src/client/audio.i"
 	@echo "... src/client/audio.s"
+	@echo "... src/client/mac_activate.o"
+	@echo "... src/client/mac_activate.i"
+	@echo "... src/client/mac_activate.s"
 	@echo "... src/client/main.o"
 	@echo "... src/client/main.i"
 	@echo "... src/client/main.s"
