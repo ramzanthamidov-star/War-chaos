@@ -181,6 +181,33 @@ def ring(y, rx, rz, cz=0.0, cx=0.0, sides=12):
 # archetype builders
 # ----------------------------------------------------------------------------
 
+def add_guns(sx_span, y, z, count, m, length=0.9, radius=0.045):
+    """Gun barrels recessed into the wing leading edge, pairs per side."""
+    for side in (-1, 1):
+        for i in range(count):
+            x = side*(sx_span*0.45 + i*sx_span*0.22)
+            cylinder("gun", (x, y, z), radius, length, m["dark"],
+                     rotation=(math.radians(90), 0, 0), vertices=6)
+
+
+def add_pitot(x, y, z, m):
+    """Pitot tube — the thin spear under the wing that reads as real aircraft."""
+    cylinder("pitot", (x, y, z), 0.02, 0.75, m["dark"],
+             rotation=(math.radians(90), 0, 0), vertices=5)
+
+
+def add_antenna(y, z, m, height=0.55):
+    """Radio mast behind the canopy."""
+    cylinder("mast", (0, y, z + height*0.5), 0.025, height, m["dark"], vertices=5)
+
+
+def add_exhaust_row(sx, y0, z, count, m):
+    """A row of individual exhaust stubs — the piston-engine signature."""
+    for i in range(count):
+        cylinder("exstub", (sx, y0 - i*0.42, z), 0.055, 0.35, m["dark"],
+                 rotation=(math.radians(90), 0, 0), vertices=6)
+
+
 def build_piston_monoplane(m):
     """WW2 inline-engine fighter: Spitfire/Bf109 silhouette."""
     # fuselage: nose at +Y 4.6, tail at -Y 4.4
@@ -206,10 +233,13 @@ def build_piston_monoplane(m):
     fin = wing_panel("fin", 1.25, 1.3, 0.55, 0.08, 0.65, 0.0, -3.7, m["main"], mirror=False)
     fin.rotation_euler = (math.radians(90), 0, 0)  # spanwise now vertical
     fin.location = (0, -0.2, 0.35)
-    # exhaust stacks
+    # exhaust stack rows — the Merlin's six individual stubs per side
     for sx in (-1, 1):
-        cylinder("exhaust", (sx*0.56, 2.6, 0.05), 0.09, 0.8, m["dark"],
-                 rotation=(math.radians(90), 0, 0), vertices=8)
+        add_exhaust_row(sx*0.56, 2.9, 0.12, 6, m)
+    # wing guns, pitot under the starboard wing, antenna mast
+    add_guns(5.0, 1.35, 0.18, 2, m)
+    add_pitot(3.4, 1.15, -0.15, m)
+    add_antenna(-1.35, 0.52, m)
     return "piston_monoplane"
 
 
@@ -232,6 +262,9 @@ def build_piston_radial(m):
     fin = wing_panel("fin", 1.35, 1.4, 0.6, 0.08, 0.55, 0.0, -3.6, m["main"], mirror=False)
     fin.rotation_euler = (math.radians(90), 0, 0)
     fin.location = (0, -0.15, 0.34)
+    add_guns(5.2, 1.3, 0.16, 2, m)
+    add_pitot(3.6, 1.2, -0.12, m)
+    add_antenna(-1.55, 0.48, m)
     return "piston_radial"
 
 
@@ -324,10 +357,22 @@ def build_swept_jet(m):
     fin = wing_panel("fin", 1.5, 1.6, 0.55, 0.08, 1.0, 0.0, -3.9, m["main"], mirror=False)
     fin.rotation_euler = (math.radians(90), 0, 0)
     fin.location = (0, -0.1, 0.3)
-    # wing fences detail skipped; intake cheeks
+    # intake cheeks
     for sx in (-1, 1):
         cylinder("intake", (sx*0.55, 2.2, -0.05), 0.22, 1.4, m["dark"],
                  rotation=(math.radians(90), 0, 0), vertices=10)
+    # wing fences — the little vertical blades that tame swept-wing spanwise flow
+    for sx in (-1, 1):
+        for fx in (2.6, 3.4):
+            fence = wing_panel("fence", 0.28, 0.55, 0.35, 0.03, 0.3, 0.0, 0.55, m["main"], mirror=False)
+            fence.rotation_euler = (math.radians(90), 0, 0)
+            fence.location = (sx*fx, 0.55, 0.28)
+    # nose guns + antenna
+    for sx in (-1, 1):
+        cylinder("nosegun", (sx*0.32, 4.5, -0.15), 0.045, 0.7, m["dark"],
+                 rotation=(math.radians(90), 0, 0), vertices=6)
+    add_antenna(-1.3, 0.5, m)
+    add_pitot(3.2, 0.6, -0.1, m)
     return "swept_jet"
 
 
@@ -356,6 +401,18 @@ def build_delta(m):
     # chin intake cone — MiG-21 flavour nose shock cone
     cone("shockcone", (0, 5.35, 0.05), 0.02, 0.10, 0.5, m["spinner"],
          rotation=(math.radians(90), 0, 0), vertices=8)
+    # leading-edge strakes and missile rail tips — the delta generation's look
+    for sx in (-1, 1):
+        cylinder("railtip", (sx*4.0, -0.4, -0.02), 0.05, 1.1, m["dark"],
+                 rotation=(math.radians(90), 0, 0), vertices=6)
+    # nozzle petal ring — overlapping plates around the jet pipe
+    for i in range(8):
+        ang = i/8.0*2*math.pi
+        px = math.cos(ang)*0.24
+        pz = math.sin(ang)*0.24
+        cylinder("petal", (px, -5.0, pz), 0.045, 0.42, m["dark"],
+                 rotation=(math.radians(90), 0, 0), vertices=4)
+    add_antenna(-1.5, 0.52, m)
     return "delta"
 
 
@@ -390,6 +447,14 @@ def build_stealth(m):
             (sx*0.35, 2.4, -0.1), (sx*0.85, 2.2, -0.15), (sx*0.85, 0.8, -0.2), (sx*0.35, 0.9, -0.15),
             (sx*0.35, 2.4, 0.25), (sx*0.85, 2.2, 0.15), (sx*0.85, 0.8, 0.1), (sx*0.35, 0.9, 0.2),
         ], [(0,1,2,3), (4,7,6,5), (0,4,5,1), (1,5,6,2), (2,6,7,3), (3,7,4,0)], m["dark"])
+    # EOTS sensor window under the nose + distributed-aperture bumps — the
+    # fifth-generation sensor suite is half the silhouette
+    scaled_sphere("eots", (0, 4.1, -0.28), (0.14, 0.3, 0.12), m["canopy"], 8, 6)
+    for sx in (-1, 1):
+        scaled_sphere("das", (sx*0.45, 1.1, 0.35), (0.05, 0.08, 0.04), m["canopy"], 6, 5)
+    # internal gun port door hint
+    cylinder("gunport", (0.42, 3.3, 0.28), 0.05, 0.4, m["dark"],
+             rotation=(math.radians(90), 0, 0), vertices=6)
     return "stealth"
 
 
@@ -409,6 +474,16 @@ def build_future(m):
     scaled_sphere("canopy", (0, 1.9, 0.44), (0.30, 0.75, 0.24), m["canopy"], 12, 8)
     # blended big-chord delta — the wing IS the body
     wing_panel("wing", 4.6, 4.2, 0.6, 0.09, 4.0, 0.0, 0.1, m["wing"])
+    # conformal sensor strips along the chine lines — glowing apertures in
+    # the 2040s skin, using the canopy glass key so nations tint them
+    for sx in (-1, 1):
+        box = new_obj("sensorstrip", [
+            (sx*0.30, 3.6, 0.05), (sx*0.40, 3.5, 0.05), (sx*0.36, 1.6, 0.10), (sx*0.28, 1.7, 0.10),
+            (sx*0.30, 3.6, 0.10), (sx*0.40, 3.5, 0.10), (sx*0.36, 1.6, 0.15), (sx*0.28, 1.7, 0.15),
+        ], [(0,1,2,3), (4,7,6,5), (0,4,5,1), (1,5,6,2), (2,6,7,3), (3,7,4,0)], m["canopy"])
+    # hypersonic nose probe array
+    cone("noseprobe", (0, 5.95, 0.02), 0.01, 0.03, 0.5, m["dark"],
+         rotation=(math.radians(90), 0, 0), vertices=5)
     # twin inward-canted fins at the rear corners
     for sx in (-1, 1):
         fin = wing_panel("fin", 1.1, 1.3, 0.45, 0.06, 0.9, 0.0, -4.2, m["main"], mirror=False)

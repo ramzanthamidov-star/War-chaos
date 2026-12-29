@@ -1915,19 +1915,54 @@ int main(int argc, char** argv)
             previewCraft.propellerAngle += dt*22.0f;
 
             BeginTextureMode(previewTarget);
-            ClearBackground({38, 62, 84, 255});
+            // The hangar: a moody indoor space in the War Thunder spirit —
+            // deep blue-black shadows, a single pool of warm light on the
+            // concrete, roof trusses and dust in the air. The aircraft sits
+            // in the light like a machine waiting for dawn.
+            ClearBackground({10, 12, 16, 255});
             DrawRectangleGradientV(0, 0, previewTarget.texture.width, previewTarget.texture.height,
-                                   Color{82, 122, 156, 255}, Color{40, 64, 86, 255});
+                                   Color{24, 28, 34, 255}, Color{8, 9, 12, 255});
             Camera3D previewCamera = {};
-            previewCamera.position = {9.0f, 3.4f, 9.0f};
+            float cameraDrift = sinf(static_cast<float>(GetTime())*0.12f)*0.6f;
+            previewCamera.position = {9.0f + cameraDrift, 3.2f, 9.0f};
             previewCamera.target = {0.0f, 0.1f, 0.0f};
             previewCamera.up = {0.0f, 1.0f, 0.0f};
             previewCamera.fovy = 36.0f;
             previewCamera.projection = CAMERA_PERSPECTIVE;
             BeginMode3D(previewCamera);
-            DrawCylinder({0.0f, -1.78f, 0.0f}, 8.2f, 8.2f, 0.16f, 36, Color{54, 86, 50, 255});
-            DrawCubeV({0.0f, -1.68f, 0.0f}, {2.3f, 0.05f, 13.5f}, Color{76, 78, 76, 255});
-            DrawCubeV({0.0f, -1.64f, 0.0f}, {0.16f, 0.02f, 12.6f}, Color{198, 198, 188, 255});
+            // concrete floor, big and dark
+            DrawCylinder({0.0f, -1.78f, 0.0f}, 13.0f, 13.0f, 0.16f, 36, Color{34, 34, 36, 255});
+            // the pool of light: layered warm discs, bright centre fading out
+            DrawCylinder({0.0f, -1.66f, 0.0f}, 6.5f, 6.5f, 0.03f, 30, Color{58, 54, 44, 255});
+            DrawCylinder({0.0f, -1.64f, 0.0f}, 4.6f, 4.6f, 0.03f, 28, Color{86, 80, 62, 255});
+            DrawCylinder({0.0f, -1.62f, 0.0f}, 2.8f, 2.8f, 0.03f, 24, Color{118, 108, 82, 255});
+            // roof truss silhouettes overhead — dark angular beams crossing the frame
+            for (int truss = -2; truss <= 2; ++truss)
+            {
+                float tz = truss*4.2f;
+                DrawCubeV({0.0f, 6.8f, tz}, {22.0f, 0.35f, 0.5f}, Color{16, 17, 20, 255});
+                DrawCubeV({-8.5f, 5.2f, tz}, {0.4f, 3.6f, 0.45f}, Color{15, 16, 19, 255});
+                DrawCubeV({8.5f, 5.2f, tz}, {0.4f, 3.6f, 0.45f}, Color{15, 16, 19, 255});
+            }
+            // light shaft volume: a translucent warm column falling on the machine
+            DrawCylinder({0.0f, 2.6f, 0.0f}, 2.2f, 3.4f, 8.0f, 20, Color{96, 88, 64, 32});
+            // dust motes drifting through the shaft — deterministic wander
+            for (int mote = 0; mote < 26; ++mote)
+            {
+                float seed = mote*7.31f;
+                float mx = sinf(seed*3.7f + static_cast<float>(GetTime())*0.21f + mote)*2.6f;
+                float mz = cosf(seed*2.3f + static_cast<float>(GetTime())*0.16f)*2.4f;
+                float my = 4.5f - fmodf(seed + static_cast<float>(GetTime())*0.32f, 7.0f);
+                float twinkle = 0.5f + 0.5f*sinf(static_cast<float>(GetTime())*1.4f + mote*2.0f);
+                unsigned char moteAlpha = static_cast<unsigned char>(60 + 80*twinkle);
+                DrawCubeV({mx, my, mz}, {0.03f, 0.03f, 0.03f}, Color{220, 205, 160, moteAlpha});
+            }
+            // scattered hangar dressing: oil drums and a tool trolley in the shadows
+            for (int drum = 0; drum < 3; ++drum)
+            {
+                DrawCylinder({-7.2f + drum*0.9f, -1.3f, -5.5f}, 0.42f, 0.42f, 0.9f, 10, Color{42, 46, 40, 255});
+            }
+            DrawCubeV({6.8f, -1.2f, -4.6f}, {1.4f, 0.7f, 0.8f}, Color{60, 40, 30, 255});
             DrawAircraft(previewCraft);
             EndMode3D();
             EndTextureMode();
