@@ -137,6 +137,8 @@ std::string CloudEmailForCallsign(const std::string& callsign);
 // Asynchronous cloud operations (run on background std::thread).
 void CloudLogin(const std::string& callsign, const std::string& password);
 void CloudRegister(const std::string& callsign, const std::string& password);
+void CloudRegisterWithEmail(const std::string& callsign, const std::string& email, const std::string& password);
+void CloudSendRecovery(const std::string& emailOrCallsign);
 void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
 void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask);
 

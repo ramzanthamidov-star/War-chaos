@@ -2,6 +2,20 @@
 
 float g_rescueFade = 0.0f;
 
+// Field-fit text: the part of the input the player is editing is the tail —
+// when the string outgrows the box, show its end rather than letting the
+// glyphs spill out over the buttons.
+std::string FitFieldText(const std::string& text, int fontSize, float width)
+{
+    if (MeasureText(text.c_str(), fontSize) <= width - 24.0f) return text;
+    for (size_t cut = 1; cut < text.size(); ++cut)
+    {
+        std::string tail = text.substr(cut);
+        if (MeasureText(tail.c_str(), fontSize) <= width - 24.0f) return tail;
+    }
+    return text;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef _WIN32
@@ -1314,6 +1328,11 @@ int main(int argc, char** argv)
             Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.52f, 260.0f, 52.0f};
             Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.62f, 260.0f, 52.0f};
 
+            static int loginMode = 0;   // 0 login, 1 register, 2 recover
+            static std::string loginEmail;
+            static bool emailFocused = false;
+            static int emailCursor = 0;
+
             auto beginAuth = [&](bool registering)
             {
                 if (loginCallsign.empty() || loginPassword.empty()) return;
@@ -1331,26 +1350,49 @@ int main(int argc, char** argv)
                 {
                     callsignFocused = true;
                     passwordFocused = false;
+                    emailFocused = false;
                     callsignCursor = static_cast<int>(loginCallsign.size());
                 }
                 else if (CheckCollisionPointRec(menuMouse, passwordField))
                 {
                     passwordFocused = true;
                     callsignFocused = false;
+                    emailFocused = false;
                     passwordCursor = static_cast<int>(loginPassword.size());
+                }
+                else if (loginMode == 1 && CheckCollisionPointRec(menuMouse, Rectangle{passwordField.x, passwordField.y + 56.0f, passwordField.width, 44.0f}))
+                {
+                    emailFocused = true;
+                    callsignFocused = false;
+                    passwordFocused = false;
+                    emailCursor = static_cast<int>(loginEmail.size());
                 }
                 else if (CheckCollisionPointRec(menuMouse, loginBtn) && !gCloudBusy)
                 {
-                    beginAuth(false);
+                    if (loginMode == 0) beginAuth(false);
+                    else if (loginMode == 1 && !loginEmail.empty())
+                    {
+                        gCloudBusy = true;
+                        std::thread([callsign = loginCallsign, email = loginEmail, password = loginPassword]() {
+                            CloudRegisterWithEmail(callsign, email, password);
+                        }).detach();
+                    }
+                    else if (loginMode == 2)
+                    {
+                        gCloudBusy = true;
+                        std::thread([id = loginCallsign]() { CloudSendRecovery(id); }).detach();
+                    }
                 }
                 else if (CheckCollisionPointRec(menuMouse, registerBtn) && !gCloudBusy)
                 {
-                    beginAuth(true);
+                    // Mode cycler: LOGIN -> REGISTER -> RESET PASSWORD -> LOGIN.
+                    loginMode = (loginMode + 1)%3;
                 }
                 else
                 {
                     callsignFocused = false;
                     passwordFocused = false;
+                    emailFocused = false;
                 }
             }
 
@@ -1448,10 +1490,15 @@ int main(int argc, char** argv)
             std::string callsignDisplay = loginCallsign;
             if (callsignFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
                 callsignDisplay.insert(callsignDisplay.begin() + callsignCursor, '_');
-            DrawText(callsignDisplay.c_str(), static_cast<int>(cf.x + 12), static_cast<int>(cf.y + 10), 20, RAYWHITE);
+            DrawText(FitFieldText(callsignDisplay, 20, cf.width).c_str(), static_cast<int>(cf.x + 12), static_cast<int>(cf.y + 10), 20, RAYWHITE);
 
-            // Password field
+            // Password field (hidden in recovery mode — the link does the work)
             Rectangle pf = passwordField;
+            if (loginMode == 2)
+            {
+                pf.y = -200.0f;   // off-screen: recover needs only the identifier
+                passwordField.y = -200.0f;
+            }
             Color pfColor = passwordFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
             DrawRectangleRounded(pf, 0.15f, 8, Color{20, 24, 28, 255});
             DrawRectangleRoundedLines(pf, 0.15f, 2.0f, pfColor);
@@ -1460,22 +1507,46 @@ int main(int argc, char** argv)
             for (size_t i = 0; i < loginPassword.size(); ++i) passDisplay += '*';
             if (passwordFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
                 passDisplay.insert(passDisplay.begin() + passwordCursor, '_');
-            DrawText(passDisplay.c_str(), static_cast<int>(pf.x + 12), static_cast<int>(pf.y + 10), 20, RAYWHITE);
+            DrawText(FitFieldText(passDisplay, 20, pf.width).c_str(), static_cast<int>(pf.x + 12), static_cast<int>(pf.y + 10), 20, RAYWHITE);
 
-            // Buttons
+            // Email field — register mode only: this is where verification
+            // links land, so it is a first-class input rather than an afterthought.
+            if (loginMode == 1)
+            {
+                Rectangle ef = {passwordField.x, passwordField.y + 56.0f, passwordField.width, 44.0f};
+                Color efColor = emailFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
+                DrawRectangleRounded(ef, 0.15f, 8, Color{20, 24, 28, 255});
+                DrawRectangleRoundedLines(ef, 0.15f, 2.0f, efColor);
+                DrawText("EMAIL (verification link goes here)", static_cast<int>(ef.x), static_cast<int>(ef.y) - 20, 13, Color{180, 168, 170, 230});
+                std::string emailDisplay = loginEmail;
+                if (emailFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
+                    emailDisplay.insert(emailDisplay.begin() + std::clamp(emailCursor, 0, (int)emailDisplay.size()), '_');
+                DrawText(FitFieldText(emailDisplay, 20, ef.width).c_str(), static_cast<int>(ef.x + 12), static_cast<int>(ef.y + 10), 20, RAYWHITE);
+            }
+
+            // Buttons — labels follow the mode: the top button commits the
+            // mode's action, the bottom one cycles to the next screen.
+            const char* modeAction = loginMode == 0 ? "LOG IN" : (loginMode == 1 ? "CREATE ACCOUNT" : "SEND RESET LINK");
+            const char* modeNext = loginMode == 0 ? "REGISTER" : (loginMode == 1 ? "RESET PASSWORD" : "BACK TO LOGIN");
             Color loginColor = gCloudBusy ? Color{80, 80, 80, 255} : Color{34, 50, 58, 245};
             DrawRectangleRounded(loginBtn, 0.2f, 8, loginColor);
             DrawRectangleRoundedLines(loginBtn, 0.2f, 2.0f, gCloudBusy ? Color{120, 120, 120, 255} : GOLD);
-            DrawText(gCloudBusy ? "AUTHENTICATING..." : "LOG IN",
-                     static_cast<int>(loginBtn.x + loginBtn.width/2 - MeasureText(gCloudBusy ? "AUTHENTICATING..." : "LOG IN", 20)/2),
+            DrawText(gCloudBusy ? "WORKING..." : modeAction,
+                     static_cast<int>(loginBtn.x + loginBtn.width/2 - MeasureText(gCloudBusy ? "WORKING..." : modeAction, 20)/2),
                      static_cast<int>(loginBtn.y + 14), 20, RAYWHITE);
 
             Color regColor = gCloudBusy ? Color{80, 80, 80, 255} : Color{34, 50, 58, 245};
             DrawRectangleRounded(registerBtn, 0.2f, 8, regColor);
             DrawRectangleRoundedLines(registerBtn, 0.2f, 2.0f, gCloudBusy ? Color{120, 120, 120, 255} : GOLD);
-            DrawText(gCloudBusy ? "CREATING..." : "REGISTER",
-                     static_cast<int>(registerBtn.x + registerBtn.width/2 - MeasureText(gCloudBusy ? "CREATING..." : "REGISTER", 20)/2),
+            DrawText(modeNext,
+                     static_cast<int>(registerBtn.x + registerBtn.width/2 - MeasureText(modeNext, 20)/2),
                      static_cast<int>(registerBtn.y + 14), 20, RAYWHITE);
+
+            // Support contact — the mailbox verification and recovery mail
+            // reference, in case anything goes wrong with either.
+            DrawText("support: warchaossupport@duckduckgo.com",
+                     w/2 - MeasureText("support: warchaossupport@duckduckgo.com", 13)/2,
+                     static_cast<int>(h*0.90f), 13, Color{140, 150, 152, 170});
 
             // Status message
             if (!gCloudStatus.empty())

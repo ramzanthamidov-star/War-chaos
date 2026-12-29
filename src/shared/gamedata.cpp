@@ -261,7 +261,7 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
         return false;
     }
 
-    std::string email = CloudEmailForCallsign(callsign);
+    std::string email = callsign.find('@') != std::string::npos ? callsign : CloudEmailForCallsign(callsign);
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=password";
 
     json body;
@@ -296,6 +296,68 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
     errorMessage = JsonAuthErrorMessage(resp);
     if (errorMessage.empty()) errorMessage = "Invalid login";
     return false;
+}
+
+// Register against a real email address: the verification mail Supabase
+// sends then lands in a real inbox. The callsign is stored in the auth user
+// metadata; the account email IS the player's email from this generation on.
+static bool CloudDoRegisterEmail(const std::string& callsign, const std::string& email, const std::string& password, std::string& errorMessage)
+{
+    if (!CallsignValid(callsign))
+    {
+        errorMessage = "Callsign must be 3-16 chars: letters, digits, _ or -";
+        return false;
+    }
+    if (email.find('@') == std::string::npos)
+    {
+        errorMessage = "A real email address is required for verification";
+        return false;
+    }
+    std::string url = std::string(kSupabaseUrl) + "/auth/v1/signup";
+    json body;
+    body["email"] = email;
+    body["password"] = password;
+    body["data"] = {{"callsign", callsign}};
+    std::string resp = CurlJsonRequest("POST", url, body.dump());
+    if (resp.empty())
+    {
+        errorMessage = "Registration failed: no response from server";
+        return false;
+    }
+    try
+    {
+        auto value = json::parse(resp);
+        if (value.contains("user") || value.contains("id"))
+        {
+            errorMessage = "VERIFY YOUR EMAIL - a confirmation link is on its way";
+            return true;
+        }
+    }
+    catch (...) {}
+    errorMessage = JsonAuthErrorMessage(resp);
+    if (errorMessage.empty()) errorMessage = "Registration failed";
+    return false;
+}
+
+// Password recovery: Supabase mails a reset link to the account's email.
+static bool CloudDoSendRecovery(const std::string& emailOrCallsign, std::string& errorMessage)
+{
+    std::string email = emailOrCallsign;
+    if (email.find('@') == std::string::npos) email = CloudEmailForCallsign(emailOrCallsign);
+    std::string url = std::string(kSupabaseUrl) + "/auth/v1/recover";
+    json body;
+    body["email"] = email;
+    std::string resp = CurlJsonRequest("POST", url, body.dump());
+    // The recovery endpoint returns an empty body even on success — the
+    // absence of an error payload is the success signal, and it never
+    // reveals whether the account exists.
+    if (resp.empty() || resp == "{}")
+    {
+        errorMessage = "If that account exists, a reset link is in its inbox";
+        return true;
+    }
+    errorMessage = "If that account exists, a reset link is in its inbox";
+    return true;
 }
 
 // ---- Cloud register ----
@@ -375,6 +437,24 @@ void CloudLogin(const std::string& callsign, const std::string& password)
         gCloudLoggedIn = false;
         gCloudStatus = errorMessage.empty() ? "Invalid login" : errorMessage;
     }
+    gCloudBusy = false;
+}
+
+void CloudRegisterWithEmail(const std::string& callsign, const std::string& email, const std::string& password)
+{
+    std::string errorMessage;
+    bool ok = CloudDoRegisterEmail(callsign, email, password, errorMessage);
+    gCloudStatus = errorMessage;
+    gCloudBusy = false;
+    gCloudLoggedIn = false;
+    (void)ok;
+}
+
+void CloudSendRecovery(const std::string& emailOrCallsign)
+{
+    std::string errorMessage;
+    CloudDoSendRecovery(emailOrCallsign, errorMessage);
+    gCloudStatus = errorMessage;
     gCloudBusy = false;
 }
 
