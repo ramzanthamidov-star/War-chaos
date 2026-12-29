@@ -1,5 +1,7 @@
 #include "../shared/gamedata.h"
 
+float g_rescueFade = 0.0f;
+
 int main(int argc, char** argv)
 {
 #ifdef _WIN32
@@ -4171,6 +4173,38 @@ int main(int argc, char** argv)
             }
         }
 
+        // Recovery away from base: a pilot who survives a landing (or a
+        // survivable crash-landing) out in the countryside waits for the
+        // patrol truck. When it arrives the pilot is taken home — the sortie
+        // ends in a small rescue bonus rather than a death.
+        static float rescueTimer = 0.0f;
+        if (player.grounded && !nearAirfield && groundSpeed < 8.0f && player.active && g_ejectSequence <= 0.0f)
+        {
+            rescueTimer += dt;
+        }
+        else if (!player.grounded || groundSpeed >= 8.0f)
+        {
+            rescueTimer = 0.0f;
+        }
+        if (rescueTimer > 4.0f)
+        {
+            thunderMetal += player.wreck ? 12 : 30;   // intact arrivals are worth more than wrecks
+            SaveProgress(thunderMetal, unlockedMask, tankMask);
+            rescueTimer = 0.0f;
+            g_rescueFade = 1.6f;   // seconds of fade before the screen change
+        }
+        if (g_rescueFade > 0.0f)
+        {
+            g_rescueFade -= dt;
+            if (g_rescueFade <= 0.0f)
+            {
+                // Taken away: back to the home screen, airframe written off or recovered.
+                screen = GameScreen::NationSelect;
+                player.active = false;
+                continue;
+            }
+        }
+
         // Every bullet or missile hit landed by the player is worth Thunder
         // Metal, scaled by the tech era of the machine being flown: a 2040
         // airframe pays double what a 1940 airframe pays.
@@ -4614,6 +4648,20 @@ int main(int argc, char** argv)
         if (player.grounded)
         {
             bool nearAirfieldHud = std::fabs(player.position.x) < 130.0f && player.position.z > -340.0f && player.position.z < 840.0f;
+            if (!nearAirfieldHud && player.grounded && Vector3Length(player.velocity) < 8.0f && player.active && g_rescueFade <= 0.0f)
+            {
+                const char* rescueText = player.wreck ? "WRECKED IN THE FIELD - recovery team inbound..." : "LANDED IN HOSTILE COUNTRY - recovery team inbound...";
+                int rtw = MeasureText(rescueText, 18);
+                DrawText(rescueText, screenWidth/2 - rtw/2, screenHeight - 180, 18, Color{255, 210, 120, 255});
+            }
+            if (g_rescueFade > 0.0f)
+            {
+                float fadeAmt = 1.0f - std::clamp(g_rescueFade/1.6f, 0.0f, 1.0f);
+                DrawRectangle(0, 0, screenWidth, screenHeight, Color{0, 0, 0, static_cast<unsigned char>(fadeAmt*230)});
+                const char* rescueOut = "RECOVERED - the patrol truck takes you home";
+                int rw2 = MeasureText(rescueOut, 22);
+                DrawText(rescueOut, screenWidth/2 - rw2/2, screenHeight/2 - 11, 22, Color{240, 220, 170, static_cast<unsigned char>(std::min(255.0f, fadeAmt*400.0f))});
+            }
             if (nearAirfieldHud && Vector3Length(player.velocity) < 8.0f)
             {
                 const char* serviceText = "GROUND CREW: REPAIRING - REFUELING - REARMING";

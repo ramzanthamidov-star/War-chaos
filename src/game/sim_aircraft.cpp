@@ -1897,13 +1897,24 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
         float speed = Vector3Length(aircraft.velocity);
         float bankAmount = std::fabs(basis.right.y);
         bool wrecked = aircraft.wreck || aircraft.damage.leftWing.detached || aircraft.damage.rightWing.detached;
-        bool gentle = sinkRate > -0.5f && sinkRate < 4.5f && speed < 130.0f && bankAmount < 0.35f && basis.forward.y > -0.35f;
+        bool gentle = sinkRate > -0.5f && sinkRate < 5.5f && speed < 140.0f && bankAmount < 0.4f && basis.forward.y > -0.35f;
         // Belly landings: gear up turns a marginal touchdown into a gamble —
         // a very gentle arrival can still skid to a halt intact, anything
         // else tears the airframe apart.
         if (gentle && !wrecked && !aircraft.gearDown)
         {
             gentle = sinkRate < 2.2f && speed < 75.0f;
+        }
+        // Terrain decides survival away from the prepared strips: a slope
+        // steeper than a hillside pasture tears the gear off even a perfect
+        // arrival — the difference between a meadow landing and a mountainside.
+        if (gentle)
+        {
+            float hC = TerrainHeight(aircraft.position.x, aircraft.position.z);
+            float hX = TerrainHeight(aircraft.position.x + 4.0f, aircraft.position.z);
+            float hZ = TerrainHeight(aircraft.position.x, aircraft.position.z + 4.0f);
+            float slope = Vector2Length({(hX - hC)/4.0f, (hZ - hC)/4.0f});
+            if (slope > 0.42f && !onDeck) gentle = false;
         }
         if (gentle && !wrecked)
         {
@@ -1924,7 +1935,30 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
         }
         else
         {
-            CrashAircraft(aircraft, effects, explosionSound);
+            // Realistic crashes: impact energy decides the outcome. A steep
+            // fast arrival is a fireball; a shallow too-fast or gear-up arrival
+            // is a breakup-and-skid — the airframe is a writeoff either way,
+            // but the skid leaves a rolling wreck instead of an explosion
+            // and the pilot walks away from it.
+            float impactEnergy = sinkRate*sinkRate*1.6f + std::max(0.0f, speed - 90.0f)*0.5f;
+            bool fireball = sinkRate > 11.0f || speed > 210.0f || basis.forward.y < -0.55f || wrecked || !aircraft.gearDown;
+            if (fireball || impactEnergy > 120.0f)
+            {
+                CrashAircraft(aircraft, effects, explosionSound);
+            }
+            else
+            {
+                aircraft.grounded = true;
+                aircraft.wreck = true;
+                aircraft.position.y = groundHeight + 1.15f;
+                aircraft.velocity.y = 0.0f;
+                aircraft.angularRates = {0.0f, 0.0f, 0.0f};
+                aircraft.controls.firing = false;
+                aircraft.controls.missileLaunch = false;
+                aircraft.controls.missileLaunchLong = false;
+                effects.SpawnExplosion({aircraft.position.x, groundHeight + 1.0f, aircraft.position.z}, aircraft.velocity*0.15f, 0.45f);
+                aircraft.damage.fireIntensity = std::max(aircraft.damage.fireIntensity, 0.4f);
+            }
         }
     }
 }
