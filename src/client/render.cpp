@@ -1262,11 +1262,42 @@ void DrawAircraft(const Aircraft& aircraft)
     DrawCubeV({0.0f, -0.2f, -0.2f}, {0.65f, 0.14f, 1.5f}, undersideColor);
     if (!radialEngine) DrawCubeV({0.0f, -0.42f, -1.0f}, {0.55f, 0.24f, 0.8f}, undersideColor);
 
-    // Landing gear struts.
-    if (!aircraft.damage.leftWing.detached)
-        DrawCylinderEx({-2.0f, -0.15f, -0.4f}, {-2.0f, -0.45f, -0.4f}, 0.03f, 0.03f, 6, darkColor);
-    if (!aircraft.damage.rightWing.detached)
-        DrawCylinderEx({2.0f, -0.15f, -0.4f}, {2.0f, -0.45f, -0.4f}, 0.03f, 0.03f, 6, darkColor);
+    // Landing gear: only drawn while deployed — retracting the gear cleans
+    // the underside completely, which is half the point of retracting it.
+    // Oleo struts plus real wheels, dark rubber with a hub flash.
+    if (aircraft.gearDown)
+    {
+        Color rubber = {26, 26, 28, 255};
+        Color hub = {120, 118, 112, 255};
+        bool taildragger = spec.propulsion == PropulsionType::Piston;
+        for (float side : {-1.0f, 1.0f})
+        {
+            bool wingGone = side < 0.0f ? aircraft.damage.leftWing.detached : aircraft.damage.rightWing.detached;
+            if (wingGone) continue;
+            // oleo strut angles slightly outward, wheel at the bottom
+            DrawCylinderEx({side*1.7f, -0.12f, -0.3f}, {side*1.9f, -0.85f, -0.25f}, 0.045f, 0.038f, 6, darkColor);
+            // wheel: a squat cylinder lying on its side
+            rlPushMatrix();
+            rlTranslatef(side*1.9f, -0.95f, -0.25f);
+            rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.30f, 0.30f, 0.16f, 10, rubber);
+            DrawCylinder({0.0f, 0.0f, 0.0f}, 0.12f, 0.12f, 0.18f, 8, hub);
+            rlPopMatrix();
+        }
+        // nose/tail wheel completes the stance
+        if (!aircraft.damage.engine.detached)
+        {
+            float noseZ = taildragger ? -3.2f : 2.6f;
+            float noseDrop = taildragger ? 0.55f : 0.8f;
+            DrawCylinderEx({0.0f, -0.12f, noseZ}, {0.0f, -noseDrop, noseZ}, 0.035f, 0.03f, 6, darkColor);
+            rlPushMatrix();
+            rlTranslatef(0.0f, -noseDrop - 0.12f, noseZ);
+            rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+            float nw = taildragger ? 0.18f : 0.24f;
+            DrawCylinder({0.0f, 0.0f, 0.0f}, nw, nw, 0.13f, 8, rubber);
+            rlPopMatrix();
+        }
+    }
 
     // Tail section details.
     if (!airframe.twinBoom)

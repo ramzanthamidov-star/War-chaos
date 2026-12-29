@@ -1140,7 +1140,54 @@ void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Natio
     statLine("SPEED", TextFormat("%.0f km/h", spec.maxSpeed*3.6f), Color{215, 210, 195, 255});
     statLine("CREW SURVIVABILITY", TextFormat("%d RRW", spec.rrw), Color{215, 210, 195, 255});
     ly += 12;
-    DrawText("Weak points: lower glacis, gun mantlet, flanks.", lx, ly, 14, Color{120, 116, 104, 255});
+    // Armour anatomy diagram: the tank's real protection values painted as a
+    // heat map over a front silhouette and a flank silhouette — green holds,
+    // amber is a gamble, red is a wound. The classic weak strips (lower
+    // glacis, mantlet ring) use this machine's actual multipliers, so the
+    // picture is the truth rather than a generic poster.
+    {
+        auto armourColor = [&](float mm) {
+            float t = std::clamp(mm/450.0f, 0.0f, 1.0f);
+            if (t < 0.5f) return Color{static_cast<unsigned char>(200 + 30*(1.0f - t*2.0f)), static_cast<unsigned char>(60 + 140*t*2.0f), 60, 255};
+            return Color{static_cast<unsigned char>(230 - 180*(t - 0.5f)*2.0f), 200, static_cast<unsigned char>(60 + 60*(t - 0.5f)*2.0f), 255};
+        };
+        int dx = lx;
+        int dy = ly + 6;
+        DrawText("ARMOUR ANATOMY", dx, dy, 13, Color{150, 146, 132, 255});
+        dy += 20;
+        // Front silhouette: upper glacis, lower glacis (weak strip), turret
+        // face, mantlet zone — schematic but proportioned like the machine.
+        float scale = 1.0f;
+        int fw = static_cast<int>(110*scale);
+        int hullH = 46;
+        int turH = 26;
+        // hull upper
+        DrawRectangle(dx, dy + turH + 8, fw, hullH - 16, armourColor(spec.armor.hullFront));
+        // lower glacis — the weak strip
+        DrawRectangle(dx, dy + turH + 8 + hullH - 16, fw, 12, armourColor(spec.armor.hullFront*spec.weakGlacis));
+        // turret face
+        int turW = fw*2/3;
+        int turX = dx + (fw - turW)/2;
+        DrawRectangle(turX, dy, turW, turH, armourColor(spec.armor.turretFront));
+        // mantlet — the centre wound
+        int manW = turW/3;
+        DrawRectangle(turX + (turW - manW)/2, dy + 4, manW, turH - 8, armourColor(spec.armor.turretFront*spec.weakMantlet));
+        // gun barrel hint
+        DrawRectangle(dx + fw/2 - 2, dy - 16, 4, 18, Color{90, 92, 84, 255});
+        DrawText("FRONT", dx, dy + turH + hullH + 18, 11, Color{130, 126, 114, 255});
+
+        // Flank silhouette beside it: hull side, turret side, rear quarter.
+        int sx = dx + fw + 26;
+        DrawRectangle(sx, dy + turH + 8, fw, hullH - 12, armourColor(spec.armor.hullSide));
+        DrawRectangle(sx + fw/5, dy, turW, turH, armourColor(spec.armor.turretSide));
+        // track run visual
+        DrawRectangle(sx, dy + turH + hullH + 4, fw, 8, Color{52, 50, 44, 255});
+        // engine deck rear — thin and fire-prone
+        DrawRectangle(sx + fw - 12, dy + turH + 8, 12, hullH - 12, armourColor(spec.armor.hullRear));
+        DrawText("FLANK / REAR", sx, dy + turH + hullH + 18, 11, Color{130, 126, 114, 255});
+        ly = dy + turH + hullH + 36;
+    }
+    DrawText("green holds - amber gambles - red is a wound", lx, ly, 12, Color{120, 116, 104, 255});
 
     // ---- Thunder-metal workshop: four upgrade lines, three levels each.
     // This is the whole point of the economy — a maxed machine is a different
