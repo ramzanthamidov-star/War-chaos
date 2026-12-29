@@ -1737,7 +1737,7 @@ int main(int argc, char** argv)
                 // saves to the cloud immediately like a research unlock.
                 if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
                 {
-                    for (int line = 0; line < 4; ++line)
+                    for (int line = 0; line < 5; ++line)
                     {
                         if (!CheckCollisionPointRec(menuMouse, GetFighterUpgradeButtonRect(screenWidth, screenHeight, line))) continue;
                         int level = g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
