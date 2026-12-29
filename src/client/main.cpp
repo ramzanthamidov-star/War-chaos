@@ -6,6 +6,7 @@ int main(int argc, char** argv)
     WsaLifetime wsaLifetime;
 #endif
     bool screenshotMode = false;
+    bool stationTestMode = false;
     bool flightTestMode = false;
     bool combatTestMode = false;
     bool dogfightTestMode = false;
@@ -186,6 +187,7 @@ int main(int argc, char** argv)
             screenshotMode = true;
             screenshotPath = argument.substr(13);
         }
+        if (argument == "--station-test") stationTestMode = true;
         if (argument.rfind("--screenshot-frame=", 0) == 0)
         {
             screenshotCaptureFrame = std::max(1, atoi(argument.substr(19).c_str()));
@@ -200,6 +202,7 @@ int main(int argc, char** argv)
             tankSpecOverride = std::clamp(atoi(argument.substr(12).c_str()), 0, kTankSpecCount - 1);
         }
     }
+    if (stationTestMode && !aircraftArgumentGiven) initialSpecIndex = 13;
     if (missileTestMode && !aircraftArgumentGiven)
     {
         for (int i = 0; i < kAircraftSpecCount; ++i)
@@ -401,7 +404,7 @@ int main(int argc, char** argv)
     SetRandomSeed(static_cast<unsigned int>(GetTime()*1000.0));
 
     bool anyTestMode = flightTestMode || maneuverTestMode || gunneryTestMode || rollTestMode || combatTestMode
-        || stallTestMode || dogfightTestMode || collisionTestMode || debriefTestMode || missileTestMode || chaseViewTestMode || wingTestMode || tankTestMode;
+        || stallTestMode || dogfightTestMode || collisionTestMode || debriefTestMode || missileTestMode || chaseViewTestMode || wingTestMode || tankTestMode || stationTestMode;
 
     std::vector<Aircraft> aircraft;
     std::vector<Bullet> bullets;
@@ -412,6 +415,8 @@ int main(int argc, char** argv)
     // hostile complex whose destruction wins the battle.
     std::vector<Airfield> airfields(2);
     gAirfields = &airfields;
+    std::vector<AirfieldGun> airfieldGuns;
+    gAirfieldGuns = &airfieldGuns;
     bool airfieldVictory = false;
     float airfieldVictoryTimer = 0.0f;
     EffectSystem effects;
@@ -524,6 +529,35 @@ int main(int argc, char** argv)
     }
     ResetScenario(aircraft, selectedSpecIndex, takeoffTestMode);
     if (flightTestMode) aircraft.resize(1);
+    if (stationTestMode)
+    {
+        // The era-correct airfield layout: test paths skip startSortie, so the
+        // stations would never exist without this. Then put the player a
+        // whisper above the deck on short final — slow, wings level, sinking
+        // gently — so the deck-landing evaluation fires within the first
+        // seconds and the rest of the run exercises the service zone.
+        bool spaceEra = GetAircraftSpec(aircraft[0].specIndex).year >= 2030;
+        if (spaceEra)
+        {
+            airfields[0] = Airfield{{60.0f, kStationDeckY, 3400.0f}, 200.0f, 1600.0f, 1600.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, kStationDeckY + 260.0f, -5200.0f}, 220.0f, 2000.0f, 2000.0f, 1 - aircraft[0].faction, false};
+        }
+        else
+        {
+            airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        }
+        ResetAirfieldGuns();
+        Aircraft& subject = aircraft[0];
+        subject.position = {60.0f, kStationDeckY + 0.9f, 3400.0f + 130.0f};
+        subject.velocity = {0.0f, -1.2f, -42.0f};
+        subject.throttle = 0.0f;
+        subject.controls.throttle = 0.0f;
+        subject.grounded = false;
+        printf("station-test: deckY=%.0f fields=%d guns=%d\n",
+               kStationDeckY, static_cast<int>(gAirfields->size()),
+               gAirfieldGuns != nullptr ? static_cast<int>(gAirfieldGuns->size()) : -1);
+    }
     if (wingTestMode)
     {
         aircraft.resize(1);
@@ -562,8 +596,21 @@ int main(int argc, char** argv)
         aircraft.resize(1);
         aircraft[0].bombsCarried = kMaxBombsCarried;
         aircraft[0].rocketsCarried = kMaxRocketsCarried;
-        airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
-        airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        bool spaceEra = GetAircraftSpec(aircraft[0].specIndex).year >= 2030;
+        if (spaceEra)
+        {
+            // 2030+ era: no ground strips at all. Each side fields a levitating
+            // space station instead — the deck is the runway, the hull is the
+            // target, and killing the hostile station wins the sortie.
+            airfields[0] = Airfield{{60.0f, kStationDeckY, 3400.0f}, 200.0f, 1600.0f, 1600.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, kStationDeckY + 260.0f, -5200.0f}, 220.0f, 2000.0f, 2000.0f, 1 - aircraft[0].faction, false};
+        }
+        else
+        {
+            airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        }
+        ResetAirfieldGuns();
         screen = GameScreen::Combat;
     }
 
@@ -681,8 +728,21 @@ int main(int argc, char** argv)
         effects.debris.clear();
         // Airfields reset each sortie: home strip at the player base, hostile
         // complex on the north-west dispersal site among its hangars.
-        airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
-        airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        bool spaceEra = GetAircraftSpec(aircraft[0].specIndex).year >= 2030;
+        if (spaceEra)
+        {
+            // 2030+ era: no ground strips at all. Each side fields a levitating
+            // space station instead — the deck is the runway, the hull is the
+            // target, and killing the hostile station wins the sortie.
+            airfields[0] = Airfield{{60.0f, kStationDeckY, 3400.0f}, 200.0f, 1600.0f, 1600.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, kStationDeckY + 260.0f, -5200.0f}, 220.0f, 2000.0f, 2000.0f, 1 - aircraft[0].faction, false};
+        }
+        else
+        {
+            airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        }
+        ResetAirfieldGuns();
         airfieldVictory = false;
         airfieldVictoryTimer = 0.0f;
         // The airframe is loaded from the account stockpile; unbought ordnance
@@ -2911,6 +2971,9 @@ int main(int argc, char** argv)
             g_cameraPosition = camera.position;
             BeginMode3D(camera);
             DrawTerrain(trees, terrain, false);
+            DrawAirfieldGuns();
+        DrawSpaceStations();
+            DrawSpaceStations();
             DrawClouds(clouds, camera, particleTexture, sunDirection);
             DrawTankObstacles(tankObstacles, terrain);
             {
@@ -3411,8 +3474,17 @@ int main(int argc, char** argv)
                         lossTimer = 0.0f;
                         hitMarkerTimer = 0.0f;
                         playerHitTimer = 0.0f;
-                        airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
-                        airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+                        if (GetAircraftSpec(aircraft[0].specIndex).year >= 2030)
+                        {
+                            airfields[0] = Airfield{{60.0f, kStationDeckY, 3400.0f}, 200.0f, 1600.0f, 1600.0f, aircraft[0].faction, false};
+                            airfields[1] = Airfield{{-6800.0f, kStationDeckY + 260.0f, -5200.0f}, 220.0f, 2000.0f, 2000.0f, 1 - aircraft[0].faction, false};
+                        }
+                        else
+                        {
+                            airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+                            airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+                        }
+        ResetAirfieldGuns();
                         ordnance.clear();
                         bullets.clear();
                         missiles.clear();
@@ -3828,6 +3900,14 @@ int main(int argc, char** argv)
 
         UpdateFlares(flares, effects, dt);
         UpdateBullets(bullets, aircraft, effects, dt, hitMarkerTimer, playerHitTimer, playerHitCount);
+        UpdateAirfieldGuns(dt, aircraft, bullets, effects);
+        if (stationTestMode && (static_cast<int>(GetTime()*60.0f) % 30) == 0)
+        {
+            const Aircraft& p = aircraft[0];
+            printf("station-test t=%.1f y=%.0f z=%.0f grounded=%d spd=%.0f fuel=%.0f srm=%d\n",
+                   GetTime(), p.position.y, p.position.z, p.grounded ? 1 : 0,
+                   Vector3Length(p.velocity), p.fuel, p.missilesShort);
+        }
         UpdateMissiles(missiles, aircraft, flares, effects, dt, explosionSound, hitMarkerTimer, playerHitTimer, playerHitCount);
         UpdateOrdnance(ordnance, aircraft, effects, dt, explosionSound, hitMarkerTimer, playerHitCount);
         if (tutorialTestMode)
@@ -3961,7 +4041,17 @@ int main(int argc, char** argv)
 
         // Airfield service: parked on or near the runway, the ground crew repairs
         // damage, refuels the tank and reloads missiles and flares.
+        bool spaceEraNow = airfields[0].position.y > 100.0f;
         bool nearAirfield = std::fabs(player.position.x) < 130.0f && player.position.z > -340.0f && player.position.z < 840.0f;
+        if (spaceEraNow)
+        {
+            // On or beside the friendly station deck: the deck crew is the same
+            // ground crew, the strip is just five kilometres up.
+            float deckDx = std::fabs(player.position.x - airfields[0].position.x);
+            float deckDz = std::fabs(player.position.z - airfields[0].position.z);
+            float deckDy = std::fabs(player.position.y - airfields[0].position.y);
+            nearAirfield = deckDx < kStationDeckWidth && deckDz < kStationDeckLength*0.5f + 40.0f && deckDy < 24.0f;
+        }
         float groundSpeed = Vector3Length(player.velocity);
         if (player.grounded && nearAirfield && groundSpeed < 8.0f && player.active && !player.wreck)
         {
@@ -4242,6 +4332,8 @@ int main(int argc, char** argv)
         g_cameraPosition = camera.position;
         BeginMode3D(camera);
         DrawTerrain(trees, terrain);
+        DrawAirfieldGuns();
+        DrawSpaceStations();
         DrawClouds(clouds, camera, particleTexture, sunDirection);
         if (airfieldDamageTestMode)
         {

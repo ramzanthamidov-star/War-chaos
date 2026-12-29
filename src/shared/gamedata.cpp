@@ -876,7 +876,15 @@ void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player,
     // Countermeasures/Avionics upgrade (fighter_upgrades line 3) adds flares.
     if (player)
         aircraft.flaresRemaining += 8*g_fighterUpgrades[specIndex][3];
-    if (HasEnergyShield(GetAircraftSpec(specIndex))) aircraft.shield = kEnergyShieldMax;
+    if (HasEnergyShield(GetAircraftSpec(specIndex)))
+    {
+        // Countermeasures/avionics investment hardens the emitter grid:
+        // +25% capacity per line-3 level (60 base -> 105 fully upgraded).
+        float cap = kEnergyShieldMax;
+        if (player) cap *= 1.0f + 0.25f*static_cast<float>(g_fighterUpgrades[specIndex][3]);
+        aircraft.shieldMax = cap;
+        aircraft.shield = cap;
+    }
     aircraft.missileCooldown = player ? 0.0f : RandomFloat(9.0f, 16.0f);
     aircraft.aiPhase = RandomFloat(0.0f, 10.0f);
     aircraft.aiSkill = RandomFloat(0.55f, 0.9f);

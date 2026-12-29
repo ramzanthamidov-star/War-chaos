@@ -93,6 +93,27 @@ float eraSpeedScaleGround(const AircraftSpec& spec)
 
 
 
+// Levitating station decks count as ground for anything flying at their
+// level: within the deck rectangle and close to deck height, the deck is the
+// floor. Flying beneath the station must not snap the aircraft up to it, so
+// the deck only exists for aircraft already near its altitude.
+float StationDeckHeightAt(float x, float z, float y)
+{
+    if (gAirfields == nullptr) return -1000.0f;
+    for (const Airfield& field : *gAirfields)
+    {
+        if (field.position.y < 100.0f) continue; // ground strip, not a station
+        float dx = std::fabs(x - field.position.x);
+        float dz = std::fabs(z - field.position.z);
+        if (dx < kStationDeckWidth*0.5f && dz < kStationDeckLength*0.5f &&
+            y > field.position.y - 14.0f)
+        {
+            return field.position.y;
+        }
+    }
+    return -1000.0f;
+}
+
 void UpdateAircraftFlight(Aircraft& aircraft, float dt)
 {
     if (!aircraft.active) return;
@@ -181,13 +202,16 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
         signedSpeed = std::max(0.0f, signedSpeed + acceleration);
         aircraft.velocity = levelForward*signedSpeed;
         aircraft.position += aircraft.velocity*dt;
-        aircraft.position.y = TerrainHeight(aircraft.position.x, aircraft.position.z) + 1.15f;
+        float rollDeck = StationDeckHeightAt(aircraft.position.x, aircraft.position.z, aircraft.position.y + 4.0f);
+        float rollGround = TerrainHeight(aircraft.position.x, aircraft.position.z);
+        if (rollDeck > rollGround) rollGround = rollDeck;
+        aircraft.position.y = rollGround + 1.15f;
 
         // Rotation: once past rotation speed with the nose up, lift takes over.
         if (pitchAngle > 0.06f && signedSpeed > rotationSpeed*1.05f)
         {
             aircraft.grounded = false;
-            aircraft.position.y = TerrainHeight(aircraft.position.x, aircraft.position.z) + 1.6f;
+            aircraft.position.y = rollGround + 1.6f;
             aircraft.velocity += Vector3{0.0f, 4.5f, 0.0f};
         }
         aircraft.angularRates = {0.0f, 0.0f, 0.0f};
@@ -569,7 +593,13 @@ void UpdateDamageAndFire(Aircraft& aircraft, float dt)
     {
         aircraft.shieldRegenDelay = std::max(0.0f, aircraft.shieldRegenDelay - dt);
         if (aircraft.shieldRegenDelay <= 0.0f)
-            aircraft.shield = std::min(kEnergyShieldMax, aircraft.shield + kEnergyShieldRegenRate*dt);
+        {
+            float shieldCap = aircraft.shieldMax > 0.0f ? aircraft.shieldMax : kEnergyShieldMax;
+            // Upgraded emitters also recharge faster: +20% per countermeasures level.
+            float regenRate = kEnergyShieldRegenRate;
+            if (aircraft.player) regenRate *= 1.0f + 0.20f*static_cast<float>(g_fighterUpgrades[aircraft.specIndex][3]);
+            aircraft.shield = std::min(shieldCap, aircraft.shield + regenRate*dt);
+        }
     }
 
     if (aircraft.damage.fireIntensity > 0.0f)
@@ -904,7 +934,10 @@ void TryFireMissile(Aircraft& shooter, const std::vector<Aircraft>& aircraft, st
     {
         if (missile.active && missile.ownerId == shooter.id) ++activeMissiles;
     }
-    if (activeMissiles >= (shooter.player ? 2 : 1)) return;
+    // Ripple-fire: up to three live missiles per player aircraft — enough to
+    // salvo a target or split shots across a furball. AI stays at two so a
+    // single bandit can't delete you with one lock.
+    if (activeMissiles >= (shooter.player ? 3 : 2)) return;
 
     int targetId = FindMissileTarget(shooter, aircraft, wantLong);
     if (targetId < 0 && wantLong)
@@ -1183,10 +1216,11 @@ float DamageAirfieldsAt(Vector3 point, float blastRadius, float maxDamage)
         if (damage >= 4.0f)
         {
             Vector3 labelPos = {field.position.x, field.position.y + 14.0f, field.position.z};
+            bool station = field.position.y > 100.0f;
             if (field.hp <= 0.0f)
-                AddCombatText(labelPos, "AIRFIELD DESTROYED", {255, 200, 70, 255});
+                AddCombatText(labelPos, station ? "STATION DESTROYED" : "AIRFIELD DESTROYED", {255, 200, 70, 255});
             else
-                AddCombatText(labelPos, "AIRFIELD HIT", {255, 220, 110, 255});
+                AddCombatText(labelPos, station ? "STATION HIT" : "AIRFIELD HIT", {255, 220, 110, 255});
         }
         if (field.hp <= 0.0f) field.destroyed = true;
     }
@@ -1766,8 +1800,19 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
 {
     if (!aircraft.active) return;
     float groundHeight = TerrainHeight(aircraft.position.x, aircraft.position.z);
+    float deckHeight = StationDeckHeightAt(aircraft.position.x, aircraft.position.z, aircraft.position.y);
+    bool onDeck = deckHeight > groundHeight;
+    if (onDeck) groundHeight = deckHeight;
     if (aircraft.grounded)
     {
+        // Rolling off the deck edge: the deck stops holding the aircraft up
+        // and it drops back into flight rather than floating on thin air.
+        bool wasOnDeck = aircraft.position.y > 100.0f;
+        if (wasOnDeck && !onDeck)
+        {
+            aircraft.grounded = false;
+            return;
+        }
         aircraft.position.y = std::max(aircraft.position.y, groundHeight + 1.15f);
         return;
     }
@@ -2148,6 +2193,95 @@ TerrainVisuals CreateTerrainVisuals()
         addBuilding(BuildingBunker, site.x + 20.0f, site.z - 116.0f, site.yaw - 20.0f, 16.0f, 6.0f, 14.0f, WHITE);
     }
 
+    // Scattered rural settlement: the organised towns and complexes cluster in
+    // a handful of places, but real countryside is never empty — farmsteads,
+    // lone barns, isolated mills and the occasional radar mast everywhere. A
+    // jittered grid with less-than-half occupancy keeps it organic rather than
+    // checkerboard, and exclusion zones keep the runways, lakes and towns
+    // from doubling up.
+    auto clearOf = [&](float x, float z) {
+        // Home strip and the three dispersal fields.
+        if (std::fabs(x) < 260.0f && z > -460.0f && z > -460.0f && z < 960.0f) return false;
+        for (const AirfieldSite& site : airfields)
+        {
+            float dx = x - site.x, dz = z - site.z;
+            if (dx*dx + dz*dz < 430.0f*430.0f) return false;
+        }
+        for (const TownSite& town : towns)
+        {
+            float dx = x - town.x, dz = z - town.z;
+            if (dx*dx + dz*dz < 340.0f*340.0f) return false;
+        }
+        for (const IndustrySite& site : industry)
+        {
+            float dx = x - site.x, dz = z - site.z;
+            if (dx*dx + dz*dz < 320.0f*320.0f) return false;
+        }
+        for (int li = 0; li < GetLakeCount(); ++li)
+        {
+            const LakeInfo* lake = GetLake(li);
+            if (!lake) continue;
+            float dx = x - lake->x, dz = z - lake->z;
+            float rim = lake->radius + 90.0f;
+            if (dx*dx + dz*dz < rim*rim) return false;
+        }
+        return true;
+    };
+
+    constexpr float scatterCell = 1150.0f;
+    for (int cx = -15; cx <= 15; ++cx)
+    {
+        for (int cz = -15; cz <= 15; ++cz)
+        {
+            if (nextRandom() < 0.62f) continue;    // most cells stay open fields
+            float x = cx*scatterCell + randomRange(-330.0f, 330.0f);
+            float z = cz*scatterCell + randomRange(-330.0f, 330.0f);
+            if (!clearOf(x, z)) continue;
+
+            float clusterRoll = nextRandom();
+            if (clusterRoll < 0.55f)
+            {
+                // Farmstead: two or three small blocks huddled together — a
+                // barn, a house, sometimes a silo-bunker — random orientations.
+                int count = 2 + static_cast<int>(nextRandom()*2.0f);
+                for (int b = 0; b < count; ++b)
+                {
+                    float bx = x + randomRange(-42.0f, 42.0f);
+                    float bz = z + randomRange(-42.0f, 42.0f);
+                    if (!clearOf(bx, bz)) continue;
+                    unsigned char tone = static_cast<unsigned char>(randomRange(200.0f, 244.0f));
+                    addBuilding(BuildingCityBlock, bx, bz, randomRange(0.0f, 180.0f),
+                                randomRange(11.0f, 19.0f), randomRange(6.0f, 10.0f), randomRange(9.0f, 15.0f),
+                                {tone, static_cast<unsigned char>(tone*0.92f), static_cast<unsigned char>(tone*0.78f), 255});
+                }
+            }
+            else if (clusterRoll < 0.80f)
+            {
+                // Lone big barn or storage hangar out in the fields.
+                if (!clearOf(x, z)) continue;
+                unsigned char tone = static_cast<unsigned char>(randomRange(210.0f, 240.0f));
+                addBuilding(BuildingHangar, x, z, randomRange(0.0f, 180.0f),
+                            randomRange(20.0f, 30.0f), randomRange(8.0f, 12.0f), randomRange(15.0f, 22.0f),
+                            {tone, tone, static_cast<unsigned char>(tone*0.9f), 255});
+            }
+            else if (clusterRoll < 0.93f)
+            {
+                // Isolated small works: one factory shed with a bunker office.
+                addBuilding(BuildingFactory, x, z, randomRange(0.0f, 180.0f),
+                            randomRange(30.0f, 44.0f), randomRange(12.0f, 18.0f), randomRange(24.0f, 36.0f),
+                            {228, 220, 206, 255});
+                addBuilding(BuildingBunker, x + randomRange(30.0f, 46.0f), z + randomRange(-30.0f, 30.0f),
+                            randomRange(0.0f, 180.0f), 13.0f, 5.0f, 11.0f, WHITE);
+            }
+            else
+            {
+                // Lone radar or relay mast watching the sky over the hills.
+                addBuilding(BuildingRadarTower, x, z, randomRange(0.0f, 180.0f),
+                            randomRange(9.0f, 13.0f), randomRange(20.0f, 30.0f), randomRange(9.0f, 13.0f), WHITE);
+            }
+        }
+    }
+
     terrain.patches.reserve(180);
     terrain.hedgerows.reserve(340);
 
@@ -2410,11 +2544,20 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
     // 2040-era projected-wing concepts never touch concrete: the sortie
     // starts in near-space darkness twelve kilometres up, already at speed,
     // and the whole mission is one long falling engagement.
-    bool futureEra = GetAircraftSpec(playerSpecIndex).year >= 2040;
+    bool futureEra = GetAircraftSpec(playerSpecIndex).year >= 2030;
     bool spaceStart = futureEra;
 
     Aircraft player;
-    if (spaceStart)
+    if (spaceStart && groundStart)
+    {
+        // Parked on the friendly station deck, nose down the strip.
+        ResetAircraft(player, {60.0f, kStationDeckY + 1.15f, 3400.0f + 120.0f}, 0.0f, true, 0, 0, playerSpecIndex);
+        player.grounded = true;
+        player.velocity = {0.0f, 0.0f, 0.0f};
+        player.throttle = 0.0f;
+        player.controls.throttle = 0.0f;
+    }
+    else if (spaceStart)
     {
         ResetAircraft(player, {0.0f, 12000.0f, 2600.0f}, 0.0f, true, 0, 0, playerSpecIndex);
         const AircraftSpec& dropSpec = GetAircraftSpec(playerSpecIndex);
@@ -2474,8 +2617,8 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
     {
         Aircraft enemy;
         int enemySpecIndex = PickOpponentSpec(playerSpecIndex, i);
-        bool enemyFuture = GetAircraftSpec(enemySpecIndex).year >= 2040;
-        if (enemyFuture)
+        bool enemyFuture = GetAircraftSpec(enemySpecIndex).year >= 2030;
+        if (spaceStart || enemyFuture)
         {
             // Hostile concepts drop in from altitude over their own complex.
             float x = -6400.0f + static_cast<float>(i)*170.0f;
@@ -2668,3 +2811,127 @@ Rectangle GetRetryButtonRect(int screenWidth, int screenHeight)
 }
 
 
+
+// ---------------------------------------------------------------------------
+// Airfield flak batteries. Three guns per strip, ringing the apron. They are
+// deliberately moderate: visible tracer bursts with real spread, a slowish
+// shell you can out-fly, and an engagement bubble small enough that the
+// correct answer is simply not loitering over a hostile field. But they do
+// shoot — and a straight-and-level bombing run through the bubble costs you.
+// ---------------------------------------------------------------------------
+
+std::vector<AirfieldGun>* gAirfieldGuns = nullptr;
+
+void ResetAirfieldGuns()
+{
+    if (gAirfieldGuns == nullptr || gAirfields == nullptr) return;
+    gAirfieldGuns->clear();
+    static constexpr float offsets[3][2] = {{-110.0f, -80.0f}, {130.0f, 40.0f}, {-30.0f, 130.0f}};
+    for (int f = 0; f < static_cast<int>(gAirfields->size()); ++f)
+    {
+        const Airfield& field = (*gAirfields)[f];
+        bool station = field.position.y > 100.0f;
+        for (const auto& off : offsets)
+        {
+            AirfieldGun gun;
+            gun.position = {field.position.x + off[0], 0.0f, field.position.z + off[1]};
+            if (station)
+            {
+                // Aboard a station the battery clamps to the deck rim: lengthwise
+                // spacing along the strip edges, never floating over the abyss.
+                float rimX = (off[0] > 0.0f ? 1.0f : -1.0f)*(kStationDeckWidth*0.5f - 5.0f);
+                float rimZ = std::clamp(off[1], -kStationDeckLength*0.5f + 16.0f, kStationDeckLength*0.5f - 16.0f);
+                gun.position = {field.position.x + rimX, field.position.y, field.position.z + rimZ};
+            }
+            else
+            {
+                gun.position.y = TerrainHeight(gun.position.x, gun.position.z);
+            }
+            gun.airfieldIndex = f;
+            gun.faction = field.faction;
+            gun.cooldown = RandomFloat(0.0f, 1.6f);
+            gAirfieldGuns->push_back(gun);
+        }
+    }
+}
+
+void UpdateAirfieldGuns(float dt, std::vector<Aircraft>& aircraft, std::vector<Bullet>& bullets, EffectSystem& effects)
+{
+    if (gAirfieldGuns == nullptr || gAirfields == nullptr) return;
+    for (AirfieldGun& gun : *gAirfieldGuns)
+    {
+        if (!gun.active) continue;
+        const Airfield& field = (*gAirfields)[gun.airfieldIndex];
+        if (field.destroyed) { gun.firing = false; continue; }
+
+        // Acquire the nearest hostile aircraft inside the engagement bubble.
+        float bestDist = 2200.0f;
+        const Aircraft* target = nullptr;
+        for (const Aircraft& candidate : aircraft)
+        {
+            if (!candidate.active || candidate.wreck) continue;
+            if (candidate.faction == gun.faction) continue;
+            if (candidate.grounded) continue;      // parked aircraft are not a flak problem
+            float dist = Vector3Distance(candidate.position, gun.position);
+            if (dist < bestDist) { bestDist = dist; target = &candidate; }
+        }
+
+        gun.cooldown -= dt;
+        if (target == nullptr)
+        {
+            gun.firing = false;
+            gun.burstLeft = 0.0f;
+            continue;
+        }
+
+        // Lead the target by shell time-of-flight; flak shells fly at 320 m/s.
+        constexpr float shellSpeed = 320.0f;
+        float tof = bestDist/shellSpeed;
+        gun.aimPoint = target->position + target->velocity*tof*0.82f;
+
+        if (gun.cooldown <= 0.0f && gun.burstLeft <= 0.0f)
+        {
+            gun.burstLeft = 5.0f;     // five-round burst, then a long breath
+            gun.burstTimer = 0.0f;
+            gun.cooldown = 2.6f;
+        }
+
+        if (gun.burstLeft > 0.0f)
+        {
+            gun.firing = true;
+            gun.burstTimer -= dt;
+            if (gun.burstTimer <= 0.0f)
+            {
+                gun.burstTimer = 0.14f;
+                gun.burstLeft -= 1.0f;
+                Vector3 muzzle = gun.position + Vector3{0.0f, 2.4f, 0.0f};
+                Vector3 dir = SafeNormalize(gun.aimPoint - muzzle, {0.0f, 1.0f, 0.0f});
+                // Honest spread: roughly a 40-60 m circle at the edges of the
+                // bubble — enough to threaten a straight run, not a jinking one.
+                dir.x += RandomFloat(-0.028f, 0.028f);
+                dir.y += RandomFloat(-0.020f, 0.020f);
+                dir.z += RandomFloat(-0.028f, 0.028f);
+                dir = Vector3Normalize(dir);
+
+                Bullet shell;
+                shell.position = muzzle;
+                shell.previous = muzzle;
+                shell.velocity = dir*shellSpeed;
+                shell.life = 3.2f;
+                shell.ownerId = -1000 - gun.airfieldIndex;   // flak owns no pilot
+                shell.faction = gun.faction;
+                shell.damage = 7.0f;          // moderate — a burst that connects hurts, one shell does not end you
+                shell.tracer = true;
+                shell.explosive = true;
+                shell.explosionRadius = 4.0f;
+                shell.isHeavy = true;
+                bullets.push_back(shell);
+                effects.SpawnFire(muzzle, dir*6.0f, 0.55f, 0.12f);
+            }
+        }
+        else
+        {
+            gun.firing = false;
+        }
+    }
+}

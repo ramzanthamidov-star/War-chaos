@@ -813,6 +813,33 @@ struct Airfield
     bool destroyed = false;
 };
 
+// Airfield flak battery: a light AA emplacement that defends its strip.
+// Deliberately moderate — tracers you can see and dodge, not a death wall.
+// Levitating space-station airfields (2030+ era): the deck dimensions every
+// system agrees on — physics for landing, rendering for the hull, service
+// zones for rearming. The deck runs along z like the ground runway does.
+constexpr float kStationDeckY = 5200.0f;
+constexpr float kStationDeckLength = 300.0f;
+constexpr float kStationDeckWidth = 70.0f;
+
+struct AirfieldGun
+{
+    Vector3 position = {0.0f, 0.0f, 0.0f};
+    int airfieldIndex = 0;
+    int faction = 0;
+    float cooldown = 0.0f;
+    float burstLeft = 0.0f;      // shots remaining in the current burst
+    float burstTimer = 0.0f;
+    Vector3 aimPoint = {0.0f, 0.0f, 0.0f};
+    bool firing = false;
+    bool active = true;
+};
+extern std::vector<AirfieldGun>* gAirfieldGuns;
+void UpdateAirfieldGuns(float dt, std::vector<Aircraft>& aircraft, std::vector<Bullet>& bullets, EffectSystem& effects);
+void ResetAirfieldGuns();
+void DrawAirfieldGuns();
+void DrawSpaceStations();
+
 // Live airfields for the running sortie, indexed [0]=friendly [1]=hostile.
 // The sim touches them through this pointer, the same pattern as gLanSession,
 // so UpdateBullets/UpdateOrdnance stay free of menu-state includes.
@@ -850,6 +877,7 @@ struct Aircraft
     bool criticallyDamagedByPlayer = false;
     float hitFlashTimer = 0.0f;
     float shield = 0.0f;          // 2040s regenerative energy-shield hit points
+    float shieldMax = 0.0f;       // upgraded capacity — countermeasures line lifts it
     float shieldRegenDelay = 0.0f; // counts down from 4 s after the last shield impact
     float shieldHitTimer = 0.0f;   // impact flash envelope for the blue shield bubble
     Vector3 shieldHitLocal = {0.0f, 1.0f, 0.0f};  // normalized direction of the last shield impact

@@ -1290,7 +1290,8 @@ void DrawAircraft(const Aircraft& aircraft)
     if (HasEnergyShield(spec))
     {
         float envelope = std::clamp(aircraft.shieldHitTimer/0.45f, 0.0f, 1.0f);
-        bool recharging = !aircraft.wreck && aircraft.shield < kEnergyShieldMax - 0.5f && aircraft.shieldRegenDelay <= 0.0f && aircraft.shield > 0.0f;
+        float shieldCapFx = aircraft.shieldMax > 0.0f ? aircraft.shieldMax : kEnergyShieldMax;
+        bool recharging = !aircraft.wreck && aircraft.shield < shieldCapFx - 0.5f && aircraft.shieldRegenDelay <= 0.0f && aircraft.shield > 0.0f;
         if (envelope > 0.0f)
         {
             float t = static_cast<float>(GetTime());
@@ -2075,16 +2076,23 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 
         float groundOff = 0.0f;
         float groundOn = 1.0f;
+        // 2030+ era: the strips are gone — both sides operate from levitating
+        // stations, so the concrete never existed. Everything else stays.
+        bool spaceEra = (gAirfields != nullptr) && !gAirfields->empty() && (*gAirfields)[0].position.y > 100.0f;
         if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOff, SHADER_UNIFORM_FLOAT);
+        if (!spaceEra)
         DrawModel(terrain.runwayModel, {0.0f, -0.025f, 250.0f}, 1.0f, Color{190, 190, 184, 255});
         // Three dispersal strips give the enlarged air war meaningful distant
         // airfield targets instead of one lone runway in an empty plain.
+        if (!spaceEra)
+        {
         DrawModelEx(terrain.runwayModel, {-6800.0f, -0.025f, -5200.0f}, {0.0f, 1.0f, 0.0f}, 28.0f,
                     {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
         DrawModelEx(terrain.runwayModel, {7200.0f, -0.025f, 6400.0f}, {0.0f, 1.0f, 0.0f}, -42.0f,
                     {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
         DrawModelEx(terrain.runwayModel, {300.0f, -0.025f, 11200.0f}, {0.0f, 1.0f, 0.0f}, 8.0f,
                     {1.0f, 1.0f, 1.0f}, {176, 176, 168, 255});
+        }
         if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOn, SHADER_UNIFORM_FLOAT);
 
         // Lakes: flat water discs sitting partway down their analytic basins.
@@ -2558,7 +2566,8 @@ void DrawCockpitOverlay(int screenWidth, int screenHeight, const Aircraft& playe
     int damageY = screenHeight - (shielded ? 171 : 150);
     if (shielded)
     {
-        DrawDamageBar("SHIELD", player.shield/kEnergyShieldMax*100.0f, damageX, damageY, {60, 170, 255, 255});
+        float shieldCap = player.shieldMax > 0.0f ? player.shieldMax : kEnergyShieldMax;
+        DrawDamageBar("SHIELD", player.shield/shieldCap*100.0f, damageX, damageY, {60, 170, 255, 255});
         damageY += 21;
     }
     DrawDamageBar("ENGINE", player.damage.engine.integrity, damageX, damageY);
@@ -4261,3 +4270,124 @@ void DrawMenuStatBar(const char* label, float value, int x, int y, int width, fl
 }
 
 
+
+// Airfield flak battery: squat carriage, blast shield, twin barrels that
+// track the gun's current aim point. Reads at distance as "something down
+// there is about to shoot at me" — which is exactly the warning it should be.
+void DrawAirfieldGuns()
+{
+    if (gAirfieldGuns == nullptr) return;
+    for (const AirfieldGun& gun : *gAirfieldGuns)
+    {
+        if (!gun.active) continue;
+        Vector3 base = gun.position;
+        Color steel = {72, 78, 70, 255};
+        Color darkSteel = {48, 52, 46, 255};
+        // Turntable and outrigger base.
+        DrawCylinder({base.x, base.y + 0.35f, base.z}, 1.9f, 2.2f, 0.7f, 8, darkSteel);
+        DrawCylinder({base.x, base.y + 0.95f, base.z}, 1.1f, 1.4f, 0.55f, 8, steel);
+
+        // Barrels pivot toward the aim point.
+        Vector3 pivot = {base.x, base.y + 1.6f, base.z};
+        Vector3 dir = SafeNormalize(gun.aimPoint - pivot, {0.0f, 0.3f, -1.0f});
+        float yaw = atan2f(dir.x, dir.z);
+        float pitch = asinf(std::clamp(dir.y, -1.0f, 1.0f));
+
+        // Blast shield: a tilted plate facing the target.
+        Vector3 shieldPos = pivot + dir*0.55f;
+        DrawCubeV(shieldPos, {2.4f, 1.5f, 0.14f}, steel);
+
+        // Twin barrels along the aim direction.
+        Vector3 right = {cosf(yaw), 0.0f, -sinf(yaw)};
+        float barrelLen = 3.1f;
+        for (float side : {-0.28f, 0.28f})
+        {
+            Vector3 start = pivot + right*side + Vector3{0.0f, 0.1f, 0.0f};
+            Vector3 end = start + dir*barrelLen;
+            DrawCylinderEx(start, end, 0.09f, 0.11f, 6, darkSteel);
+        }
+        (void)pitch;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Levitating space stations (2030+ era): a flat flight deck on a slab hull,
+// held up by four glowing graviton emitters. The deck reads as a runway —
+// centreline dashes, threshold bars, rim lights — because that is what the
+// pilot needs it to be at eight kilometres a minute.
+// ---------------------------------------------------------------------------
+void DrawSpaceStations()
+{
+    if (gAirfields == nullptr) return;
+    for (const Airfield& field : *gAirfields)
+    {
+        if (field.position.y < 100.0f) continue;   // ground strip — not ours
+        Vector3 c = field.position;
+        float halfL = kStationDeckLength*0.5f;
+        float halfW = kStationDeckWidth*0.5f;
+        float hpFrac = field.hp/std::max(1.0f, field.maxHp);
+
+        Color hullDark = {52, 56, 66, 255};
+        Color hullMid = {74, 80, 94, 255};
+        Color deckGrey = {96, 100, 110, 255};
+        Color stripeWhite = {156, 160, 166, 255};
+
+        // Main deck slab: a shallow box, deck surface exactly at field.y.
+        DrawCubeV({c.x, c.y - 2.5f, c.z}, {kStationDeckWidth, 5.0f, kStationDeckLength}, deckGrey);
+        // Armoured hull tapering below the slab.
+        DrawCubeV({c.x, c.y - 9.0f, c.z}, {halfW*1.5f, 9.0f, halfL*1.55f}, hullMid);
+        DrawCubeV({c.x, c.y - 16.5f, c.z}, {halfW*1.05f, 7.5f, halfL*1.1f}, hullDark);
+        // Bow and stern caps so the silhouette is a ship, not a brick.
+        DrawCubeV({c.x, c.y - 6.0f, c.z - halfL - 8.0f}, {halfW*1.3f, 8.0f, 18.0f}, hullMid);
+        DrawCubeV({c.x, c.y - 6.0f, c.z + halfL + 8.0f}, {halfW*1.3f, 8.0f, 18.0f}, hullMid);
+
+        // Centreline dashes and threshold bars — the landing picture.
+        for (float dz = -halfL + 24.0f; dz < halfL - 20.0f; dz += 26.0f)
+        {
+            DrawCubeV({c.x, c.y + 0.08f, c.z + dz}, {1.1f, 0.10f, 9.0f}, stripeWhite);
+        }
+        for (int side = -1; side <= 1; side += 2)
+        {
+            float threshZ = c.z + static_cast<float>(side)*(halfL - 12.0f);
+            for (int bar = -2; bar <= 2; ++bar)
+            {
+                DrawCubeV({c.x + bar*5.5f, c.y + 0.08f, threshZ}, {2.6f, 0.12f, 8.0f}, stripeWhite);
+            }
+        }
+
+        // Rim lights: alternating cyan/amber beads down both deck edges. Cheap
+        // and exactly what a night carrier does.
+        for (float dz = -halfL + 6.0f; dz <= halfL - 6.0f; dz += 15.0f)
+        {
+            bool cyan = (static_cast<int>((dz + halfL)/15.0f) % 2) == 0;
+            Color bead = cyan ? Color{90, 220, 255, 255} : Color{255, 190, 90, 255};
+            DrawSphere({c.x - halfW + 1.2f, c.y + 0.6f, c.z + dz}, 0.55f, bead);
+            DrawSphere({c.x + halfW - 1.2f, c.y + 0.6f, c.z + dz}, 0.55f, bead);
+        }
+
+        // Island superstructure starboard-aft: bridge tower with a lit crown.
+        float towerZ = c.z + halfL*0.35f;
+        DrawCubeV({c.x + halfW*0.55f, c.y + 5.0f, towerZ}, {10.0f, 12.0f, 22.0f}, hullMid);
+        DrawCubeV({c.x + halfW*0.55f, c.y + 13.0f, towerZ}, {7.0f, 5.0f, 14.0f}, hullDark);
+        DrawCubeV({c.x + halfW*0.55f, c.y + 15.8f, towerZ}, {5.0f, 0.9f, 11.0f}, {110, 220, 255, 255});
+
+        // Graviton emitters: four glow-discs under the hull corners, pulsing
+        // with a slow breathing brightness. Damaged stations dim as the lift
+        // cells burn out — a readable damage tell from across the map.
+        float pulse = 0.75f + 0.25f*sinf(static_cast<float>(GetTime())*2.2f);
+        float glow = hpFrac*pulse;
+        Color emitter = {
+            static_cast<unsigned char>(90*glow + 20),
+            static_cast<unsigned char>(200*glow + 30),
+            static_cast<unsigned char>(255*glow + 40), 255};
+        for (int ex = -1; ex <= 1; ex += 2)
+        {
+            for (int ez = -1; ez <= 1; ez += 2)
+            {
+                Vector3 ringPos = {c.x + ex*halfW*0.62f, c.y - 21.0f, c.z + ez*halfL*0.42f};
+                DrawCylinder(ringPos, 6.5f, 4.2f, 2.6f, 12, emitter);
+                DrawSphere({ringPos.x, ringPos.y - 1.8f, ringPos.z}, 3.2f, emitter);
+            }
+        }
+    }
+}
