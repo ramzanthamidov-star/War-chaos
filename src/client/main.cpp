@@ -1239,11 +1239,20 @@ int main(int argc, char** argv)
     };
 
     bool cursorLocked = (screen == GameScreen::Combat);
+    int activationFrames = 0;
     while (!WindowShouldClose())
     {
         float dt = std::min(GetFrameTime(), 0.033f);
         int screenWidth = GetScreenWidth();
         int screenHeight = GetScreenHeight();
+        // Re-assert key-window activation across the first second: the window
+        // server can hand the application its focus only after the window is
+        // exposed, and the one-shot activation at InitWindow can race that.
+        if (activationFrames < 90)
+        {
+            ++activationFrames;
+            MacForceActivationSafe();
+        }
 
         // Cursor authority: exactly one place in the program decides cursor
         // state, and only on TRANSITIONS. Spamming EnableCursor every frame
