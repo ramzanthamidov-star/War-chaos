@@ -517,8 +517,12 @@ void DrawNationWingMarking(Nation nation, float side)
     }
     else
     {
-        DrawCubeV({side*2.9f, 0.08f, 0.05f}, {1.0f, 0.025f, 0.16f}, {18, 18, 18, 255});
-        DrawCubeV({side*2.9f, 0.08f, 0.05f}, {0.16f, 0.025f, 1.0f}, {18, 18, 18, 255});
+        // Balkenkreuz: black cross with the white flank outline it always
+        // carried — without the white it vanishes into grey camouflage.
+        DrawCubeV({side*2.9f, 0.075f, 0.05f}, {1.1f, 0.022f, 0.26f}, {228, 228, 220, 255});
+        DrawCubeV({side*2.9f, 0.075f, 0.05f}, {0.26f, 0.022f, 1.1f}, {228, 228, 220, 255});
+        DrawCubeV({side*2.9f, 0.085f, 0.05f}, {1.0f, 0.025f, 0.16f}, {18, 18, 18, 255});
+        DrawCubeV({side*2.9f, 0.085f, 0.05f}, {0.16f, 0.025f, 1.0f}, {18, 18, 18, 255});
     }
 }
 
