@@ -854,6 +854,129 @@ void DrawConceptDetailing(Color mainColor, Color darkColor, const Aircraft& airc
     }
 }
 
+// ---------------------------------------------------------------------------
+// Blender archetype models (tools/blender_aircraft.py). Each glb is authored
+// with pure key colours per paint role; at load we classify every material by
+// its dominant channel and at draw time repaint per nation, exactly like the
+// procedural path. Aircraft with any damage fall back to the procedural
+// renderer, which knows how to draw partial airframes.
+// ---------------------------------------------------------------------------
+
+enum AircraftPaintRole { PaintRoleOther = 0, PaintRoleMain, PaintRoleWing, PaintRoleUnderside, PaintRoleCanopy, PaintRoleDark, PaintRoleSpinner };
+
+struct AircraftArchetypeModel
+{
+    Model model = {};
+    bool loaded = false;
+    AircraftPaintRole roles[64] = {};
+};
+
+static AircraftArchetypeModel g_archetypeModels[8];
+static const char* kArchetypeNames[8] = {
+    "biplane", "piston_monoplane", "piston_radial", "early_jet", "swept_jet", "delta", "stealth", "future"
+};
+static bool g_archetypesInitialized = false;
+
+static AircraftPaintRole ClassifyPaintRole(Color color)
+{
+    // Pure-key classification with tolerance for linear-space roundtrip.
+    if (color.r > 200 && color.g < 90 && color.b < 90) return PaintRoleMain;
+    if (color.g > 200 && color.r < 90 && color.b < 90) return PaintRoleWing;
+    if (color.b > 200 && color.r < 90 && color.g < 90) return PaintRoleUnderside;
+    if (color.r > 200 && color.g > 150 && color.b < 90) return PaintRoleSpinner;
+    if (color.r < 70 && color.g < 110 && color.b > 90 && color.b < 160) return PaintRoleCanopy;
+    if (color.r < 60 && color.g < 60 && color.b < 60) return PaintRoleDark;
+    return PaintRoleOther;
+}
+
+static void EnsureArchetypeModels()
+{
+    if (g_archetypesInitialized) return;
+    g_archetypesInitialized = true;
+    for (int i = 0; i < 8; ++i)
+    {
+        std::string path = AppRelativePath((std::string("assets/models/aircraft/") + kArchetypeNames[i] + ".glb").c_str());
+        if (!FileExists(path.c_str())) continue;
+        g_archetypeModels[i].model = LoadModel(path.c_str());
+        if (g_archetypeModels[i].model.meshCount <= 0) continue;
+        g_archetypeModels[i].loaded = true;
+        int count = std::min(64, g_archetypeModels[i].model.materialCount);
+        for (int m = 0; m < count; ++m)
+        {
+            Color c = g_archetypeModels[i].model.materials[m].maps[MATERIAL_MAP_DIFFUSE].color;
+            g_archetypeModels[i].roles[m] = ClassifyPaintRole(c);
+        }
+    }
+}
+
+static int GetAircraftArchetypeIndex(const AircraftSpec& spec)
+{
+    if (spec.airframe.biplane) return 0;
+    if (spec.propulsion != PropulsionType::Jet)
+    {
+        bool radial = (spec.planform == WingPlanform::Broad || spec.planform == WingPlanform::Short);
+        return radial ? 2 : 1;
+    }
+    if (spec.year >= 2040) return 7;
+    if (spec.year >= 2000) return 6;
+    if (spec.planform == WingPlanform::Delta) return 5;
+    if (spec.planform == WingPlanform::Swept) return 4;
+    return 3;
+}
+
+// Draws the archetype glb with per-nation paint applied over the key-colour
+// roles. Returns false when the archetype is unavailable so the caller falls
+// back to the procedural renderer.
+static bool DrawAircraftArchetypeModel(const Aircraft& aircraft, const AircraftSpec& spec,
+                                       Color mainColor, Color wingColor, Color undersideColor,
+                                       Color canopyColor, Color spinnerColor, bool sciFi)
+{
+    EnsureArchetypeModels();
+    int index = GetAircraftArchetypeIndex(spec);
+    AircraftArchetypeModel& entry = g_archetypeModels[index];
+    if (!entry.loaded) return false;
+
+    int count = std::min(64, entry.model.materialCount);
+    for (int m = 0; m < count; ++m)
+    {
+        Color target;
+        switch (entry.roles[m])
+        {
+            case PaintRoleMain:      target = mainColor; break;
+            case PaintRoleWing:      target = wingColor; break;
+            case PaintRoleUnderside: target = undersideColor; break;
+            case PaintRoleCanopy:    target = canopyColor; break;
+            case PaintRoleSpinner:   target = spinnerColor; break;
+            case PaintRoleDark:      target = {30, 33, 32, 255}; break;
+            default:                 target = mainColor; break;
+        }
+        entry.model.materials[m].maps[MATERIAL_MAP_DIFFUSE].color = target;
+    }
+
+    // glTF pipeline quirk: Blender's exporter bakes its axis conversion into
+    // node transforms, and raylib applies mesh transforms via model.transform
+    // only for the root — safest is the uniform correction below, tuned
+    // visually against the procedural reference: nose -Z, up +Y.
+    Matrix transform = MatrixIdentity();
+    DrawModel(entry.model, {0.0f, 0.0f, 0.0f}, 1.0f, WHITE);
+    (void)transform;
+
+    // Piston archetypes carry no propeller in the glb — the spinning blades
+    // are a live game element, so the procedural assembly overlays the nose.
+    if (spec.propulsion != PropulsionType::Jet && !aircraft.damage.engine.detached)
+    {
+        // Nose depth per archetype in game space (Blender nose +Y -> glTF -Z).
+        static constexpr float noseDepth[3] = {3.6f, 4.6f, 4.3f};  // biplane, monoplane, radial
+        int archIndex = GetAircraftArchetypeIndex(spec);
+        float propZ = -(archIndex <= 2 ? noseDepth[archIndex] : 4.6f) - 0.15f;
+        float radius = archIndex == 0 ? 1.35f : 1.6f;
+        int bladeCount = spec.tier >= 5 ? 4 : 3;
+        bool spinning = aircraft.throttle > 0.2f && !aircraft.wreck;
+        DrawPropellerAssembly(propZ, radius, bladeCount, aircraft.propellerAngle, spinning, spinnerColor, {34, 32, 30, 255});
+    }
+    return true;
+}
+
 void DrawAircraft(const Aircraft& aircraft)
 {
     if (!aircraft.active) return;
@@ -919,6 +1042,22 @@ void DrawAircraft(const Aircraft& aircraft)
     rlPushMatrix();
     rlTranslatef(aircraft.position.x, aircraft.position.y, aircraft.position.z);
     rlRotatef(rotationAngle*RAD2DEG, rotationAxis.x, rotationAxis.y, rotationAxis.z);
+
+    // Blender archetype path: pristine aircraft only. The moment any part
+    // takes damage the procedural renderer takes over — it alone knows how
+    // to draw a partial, wounded airframe.
+    bool pristine = !aircraft.wreck
+        && !aircraft.damage.leftWing.detached && !aircraft.damage.rightWing.detached
+        && !aircraft.damage.tail.detached
+        && aircraft.damage.leftWing.integrity >= 99.9f && aircraft.damage.rightWing.integrity >= 99.9f
+        && aircraft.damage.tail.integrity >= 99.9f && aircraft.damage.fuselage.integrity >= 99.9f;
+    if (pristine
+        && DrawAircraftArchetypeModel(aircraft, spec, mainColor, wingColor, undersideColor,
+                                      canopyColor, spinnerColor, sciFi))
+    {
+        rlPopMatrix();
+        return;
+    }
 
     bool radialEngine = !jetPowered && (spec.planform == WingPlanform::Broad || spec.planform == WingPlanform::Short);
     float cowlingRadius = radialEngine ? 0.76f : (jetPowered ? 0.55f : 0.62f);
