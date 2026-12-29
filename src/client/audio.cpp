@@ -89,6 +89,49 @@ Sound CreateMachineGunSound()
 
 
 
+// Radar lock-on warning: urgent alternating two-tone warble, exactly the
+// shape of a NATO RWR tone. Looping it is the caller's job.
+Sound CreateLockWarningSound()
+{
+    constexpr unsigned int sampleRate = 22050;
+    constexpr unsigned int frames = sampleRate/2;
+    Wave wave = {frames, sampleRate, 16, 1, malloc(frames*sizeof(short))};
+    short* samples = static_cast<short*>(wave.data);
+    for (unsigned int i = 0; i < frames; ++i)
+    {
+        float t = static_cast<float>(i)/sampleRate;
+        float freq = (fmodf(t, 0.25f) < 0.125f) ? 1040.0f : 780.0f;
+        float tone = (sinf(2.0f*PI*freq*t) > 0.0f ? 1.0f : -1.0f)*0.42f;
+        samples[i] = static_cast<short>(tone*14000.0f);
+    }
+    Sound sound = LoadSoundFromWave(wave);
+    UnloadWave(wave);
+    return sound;
+}
+
+// Missile inbound warning: fast high triple-chirp, far more frantic than the
+// lock tone — the difference between "someone is looking at you" and "death
+// is already in the air".
+Sound CreateMissileWarningSound()
+{
+    constexpr unsigned int sampleRate = 22050;
+    constexpr unsigned int frames = sampleRate/2;
+    Wave wave = {frames, sampleRate, 16, 1, malloc(frames*sizeof(short))};
+    short* samples = static_cast<short*>(wave.data);
+    for (unsigned int i = 0; i < frames; ++i)
+    {
+        float t = static_cast<float>(i)/sampleRate;
+        float chirp = fmodf(t, 0.16f);
+        float freq = 1350.0f + chirp*900.0f;
+        float gate = chirp < 0.1f ? 1.0f : 0.0f;
+        float tone = sinf(2.0f*PI*freq*t)*gate*0.5f;
+        samples[i] = static_cast<short>(tone*15000.0f);
+    }
+    Sound sound = LoadSoundFromWave(wave);
+    UnloadWave(wave);
+    return sound;
+}
+
 Sound CreateExplosionSound()
 {
     constexpr unsigned int sampleRate = 22050;

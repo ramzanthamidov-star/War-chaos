@@ -231,6 +231,11 @@ extern int g_dbgTankRicochets ;
 extern int g_dbgTankTracks ;
 extern int g_enemyNationPick ;
 extern int g_ffaMode;
+extern float g_missileInboundTimer;
+extern float g_lockOnExposure;
+extern float g_gearToggleFlash;
+extern float g_ejectSequence;   // >0 while the eject camera animation runs
+extern int g_rescueOutcome;     // 0 none, 1 rescued, 2 captured, 3 died
 extern int g_enemyTierOffset ;   // 0 equal, -1 weaker, -2 much weaker
 // Player upgrade investment: [specIndex][line] where line is 0 armor,
 // 1 shells, 2 crew, 3 camo. Persisted in the save file.
@@ -240,7 +245,7 @@ int GetTankUpgradeCost(int specIndex, int line);
 // Fighter upgrade investment: [specIndex][line] where line is
 // 0 engine/compressor, 1 airframe/wing, 2 weapons/cooling, 3 countermeasures/avionics.
 // Persisted in the save file (fighter_upgrades column).
-extern unsigned char g_fighterUpgrades[64][4];
+extern unsigned char g_fighterUpgrades[64][5];
 int GetFighterUpgradeCost(int specIndex, int line);
 
 // ---- Function prototypes ----
@@ -342,7 +347,7 @@ int FindMissileTarget(const Aircraft& shooter, const std::vector<Aircraft>& airc
 const Aircraft* FindAircraftById(const std::vector<Aircraft>& aircraft, int id);
 void TryFireMissile(Aircraft& shooter, const std::vector<Aircraft>& aircraft, std::vector<Missile>& missiles, EffectSystem& effects);
 void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSystem& effects, Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, Aircraft* directTarget, int hitPart, int& playerHitCount);
-void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects);
+void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects, std::vector<Missile>* missiles = nullptr);
 void UpdateFlares(std::vector<Flare>& flares, EffectSystem& effects, float dt);
 void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircraft, std::vector<Flare>& flares, EffectSystem& effects, float dt, Sound explosionSound, float& hitMarkerTimer, float& playerHitTimer, int& playerHitCount);
 float DamageAirfieldsAt(Vector3 point, float blastRadius, float maxDamage);
@@ -440,6 +445,8 @@ float MusicNoise(unsigned long long index);
 Sound CreateGunSound();
 Sound CreateCannonSound();
 Sound CreateMachineGunSound();
+Sound CreateLockWarningSound();
+Sound CreateMissileWarningSound();
 Sound CreateExplosionSound();
 Sound CreateEngineSound();
 TankArmorProfile EvaluateTankArmor(const Tank& target, Vector3 shellDirection, float hitHeight);
@@ -870,7 +877,7 @@ struct Airfield
 // Levitating space-station airfields (2030+ era): the deck dimensions every
 // system agrees on — physics for landing, rendering for the hull, service
 // zones for rearming. The deck runs along z like the ground runway does.
-constexpr float kStationDeckY = 5200.0f;
+constexpr float kStationDeckY = 100000.0f;
 constexpr float kStationDeckLength = 300.0f;
 constexpr float kStationDeckWidth = 70.0f;
 
@@ -943,6 +950,8 @@ struct Aircraft
     float throttle = 0.72f;
     float fuel = 3600.0f;  // seconds of full-throttle burn: one hour endurance
     bool grounded = false;
+    bool gearDown = true;
+    bool pilotEjected = false;
     int flaresRemaining = 0;
     float flareCooldown = 0.0f;
     int aiTargetId = -1;
@@ -1222,6 +1231,8 @@ struct Missile
     int ownerId = -1;
     int faction = 0;
     int targetId = -1;
+    bool targetIsStation = false;
+    Vector3 stationAimPoint = {};
     // 1.0 for the player: crisp seeker. Lower for the AI: sluggish, easily
     // out-turned, with a smaller proximity fuse and worse lead prediction.
     float guidance = 1.0f;

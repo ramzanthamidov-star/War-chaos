@@ -479,7 +479,7 @@ Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight)
 // guaranteed to match the pixels are the ones the draw pass itself used.
 // Clicks therefore hit-test against last frame's capture — exact in practice,
 // because the layout only moves when the selection changes.
-static Rectangle s_fighterRects[4] = {};
+static Rectangle s_fighterRects[5] = {};
 static Rectangle s_ordnanceRects[2] = {};
 
 void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation)
@@ -698,22 +698,23 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
     // ---- Fighter Upgrades workshop (fighter_upgrades column) ----
     if (selectedUnlocked)
     {
-        static const char* fighterNames[4] = {"ENGINE", "AIRFRAME", "WEAPONS", "TACTICS"};
+        static const char* fighterNames[5] = {"ENGINE", "AIRFRAME", "WEAPONS", "TACTICS", "SHIELD"};
         Vector2 mpos = GetMousePosition();
         // 2x2 grid flowing directly under the armament list: the sidebar has
         // no room for four full-width rows, and caching the cells as they are
         // drawn keeps the click handling in exact agreement with the pixels.
         int upgradeY = lineY + 8;
         DrawText("FIGHTER UPGRADES", sideX, upgradeY, 13, GOLD);
-        DrawText("engine spd  airframe turn+hp  weapons fire  tactics flares", sideX + 128, upgradeY + 2, 9, Color{130, 128, 116, 255});
+        DrawText("engine spd  airframe turn+hp  weapons fire  tactics flares  shield +10%/lvl", sideX + 128, upgradeY + 2, 9, Color{130, 128, 116, 255});
         upgradeY += 20;
         float cellWidth = (sideWidth - 8.0f)*0.5f;
-        for (int line = 0; line < 4; ++line)
+        for (int line = 0; line < 5; ++line)
         {
             int gridX = line%2;
             int gridY = line/2;
             Rectangle cell = {static_cast<float>(sideX) + gridX*(cellWidth + 8.0f),
                               static_cast<float>(upgradeY) + gridY*30.0f, cellWidth, 26.0f};
+            if (line == 4) cell.width = cellWidth*2.0f + 8.0f;  // shield row spans the full width: it is the headline upgrade
             s_fighterRects[line] = cell;
             int rx = static_cast<int>(cell.x);
             int ry = static_cast<int>(cell.y);
@@ -732,7 +733,7 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
             DrawText(fCostText, rx + rw - MeasureText(fCostText, 12) - 7, ry + 7, 12,
                      fMaxed ? Color{255, 200, 90, 255} : (fAffordable ? GOLD : Color{150, 110, 80, 255}));
         }
-        lineY = upgradeY + 62;
+        lineY = upgradeY + 92;
     }
 
     // ---- Ordnance shop (account-wide stockpile, cloud-persisted) ----

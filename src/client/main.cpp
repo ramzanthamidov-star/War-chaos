@@ -361,6 +361,8 @@ int main(int argc, char** argv)
     Sound gunSound = CreateGunSound();
     Sound cannonSound = CreateCannonSound();
     Sound machineGunSound = CreateMachineGunSound();
+    Sound lockWarningSound = CreateLockWarningSound();
+    Sound missileWarningSound = CreateMissileWarningSound();
     Sound explosionSound = CreateExplosionSound();
     Sound engineSound = CreateEngineSound();
     SetSoundVolume(gunSound, 0.22f);
@@ -3613,12 +3615,35 @@ int main(int argc, char** argv)
         Aircraft& player = aircraft[0];
         if (IsKeyPressed(KEY_ESCAPE)) break;
 
-        if (IsKeyPressed(KEY_T))
+        // T no longer yanks the pilot back to the tech tree mid-sortie —
+        // leaving a fight means ejecting, and ejecting is a decision with a
+        // button and a consequence, not a stray keypress.
+        if (IsKeyPressed(KEY_H) && player.active && !player.wreck && !player.grounded)
         {
-            g_tutorial.active = false;
-            screen = GameScreen::TechTree;
-            SetSoundVolume(engineSound, 0.0f);
-            continue;
+            player.gearDown = !player.gearDown;
+            g_gearToggleFlash = 1.6f;
+        }
+
+        // Lock-on exposure: any bandit with the player inside its forward
+        // missile cone and range accumulates lock time; once the seeker
+        // would plausibly be tone-locked the RWR screams. This is the warn-
+        // before-the-warn — the launch itself is flagged in TryFireMissile.
+        {
+            bool exposed = false;
+            for (const Aircraft& bandit : aircraft)
+            {
+                if (!bandit.active || bandit.wreck || bandit.player || bandit.faction == player.faction) continue;
+                const AircraftSpec& banditSpec = GetAircraftSpec(bandit.specIndex);
+                if (banditSpec.armament.missileCount <= 0) continue;
+                Vector3 toPlayer = player.position - bandit.position;
+                float distance = Vector3Length(toPlayer);
+                if (distance > banditSpec.armament.missileRange || distance < 60.0f) continue;
+                Basis banditBasis = GetBasis(bandit);
+                float alignment = Vector3DotProduct(banditBasis.forward, toPlayer/distance);
+                if (alignment > 0.55f) { exposed = true; break; }
+            }
+            if (exposed) g_lockOnExposure += dt; else g_lockOnExposure = std::max(0.0f, g_lockOnExposure - dt*2.0f);
+            if (g_lockOnExposure > 8.0f) g_lockOnExposure = 8.0f;
         }
 
         if (IsKeyPressed(KEY_C)) cockpitView = !cockpitView;
@@ -3649,7 +3674,7 @@ int main(int argc, char** argv)
             player.controls.missileLaunchLong = IsKeyDown(KEY_N);
             if (IsKeyPressed(KEY_F))
             {
-                FireFlares(player, flares, effects);
+                FireFlares(player, flares, effects, &missiles);
                 if (lan.active && player.flaresRemaining >= 0)
                 {
                     LanFlarePacket flareBurst;
@@ -3940,7 +3965,7 @@ int main(int argc, char** argv)
                     // sometimes save the AI, not invalidate every missile.
                     if (Vector3Distance(missile.position, bot.position) < 170.0f && GetRandomValue(0, 1000) < 25)
                     {
-                        FireFlares(bot, flares, effects);
+                        FireFlares(bot, flares, effects, &missiles);
                         bot.flareCooldown = 3.0f;
                         break;
                     }
@@ -4458,6 +4483,95 @@ int main(int argc, char** argv)
             DrawCircle(ax, ay, 1.6f, crossColor);
             DrawCircleLines(static_cast<int>(virtualMouse.x), static_cast<int>(virtualMouse.y), 8, Color{255, 255, 255, 130});
         }
+        // ---- RWR warnings: screaming red, impossible to miss by design ----
+        g_missileInboundTimer = std::max(0.0f, g_missileInboundTimer - dt);
+        g_gearToggleFlash = std::max(0.0f, g_gearToggleFlash - dt);
+        {
+            bool missileThreat = false;
+            for (const Missile& missile : missiles)
+                if (missile.active && !missile.targetIsStation && missile.targetId == player.id) { missileThreat = true; break; }
+            if (missileThreat) g_missileInboundTimer = std::max(g_missileInboundTimer, 0.6f);
+
+            float flashPhase = sinf(static_cast<float>(GetTime())*14.0f);
+            bool flashOn = flashPhase > -0.2f;
+            if (g_missileInboundTimer > 0.0f)
+            {
+                if (!IsSoundPlaying(missileWarningSound)) PlaySound(missileWarningSound);
+                if (flashOn)
+                {
+                    const char* warn = "!!! MISSILE INBOUND - BREAK - FLARE [F] !!!";
+                    int tw = MeasureText(warn, 34);
+                    DrawText(warn, screenWidth/2 - tw/2 + 2, screenHeight*3/4 + 2, 34, Color{40, 0, 0, 235});
+                    DrawText(warn, screenWidth/2 - tw/2, screenHeight*3/4, 34, Color{255, 30, 20, 255});
+                }
+            }
+            else if (g_lockOnExposure > 1.1f)
+            {
+                if (!IsSoundPlaying(lockWarningSound)) PlaySound(lockWarningSound);
+                if (flashOn)
+                {
+                    const char* warn = "!! LOCK ON WARNING - MANEUVER !!";
+                    int tw = MeasureText(warn, 28);
+                    DrawText(warn, screenWidth/2 - tw/2 + 2, screenHeight*3/4 + 2, 28, Color{40, 0, 0, 235});
+                    DrawText(warn, screenWidth/2 - tw/2, screenHeight*3/4, 28, Color{255, 60, 30, 245});
+                }
+            }
+            else
+            {
+                StopSound(lockWarningSound);
+            }
+            if (g_missileInboundTimer <= 0.0f) StopSound(missileWarningSound);
+        }
+
+        // Gear state annunciator
+        if (player.active && !player.wreck)
+        {
+            const char* gearText = player.gearDown ? "GEAR DOWN [H]" : "GEAR UP [H]";
+            Color gearColor = player.gearDown ? Color{120, 255, 140, 220} : Color{255, 200, 90, 220};
+            if (g_gearToggleFlash > 0.0f || player.gearDown)
+                DrawText(gearText, 18, screenHeight - 152, 15, gearColor);
+        }
+
+        // Eject button: the only honourable exit from a losing fight. Bottom
+        // right of the HUD, deliberately small and out of the firing hand's
+        // way — clicking it is never an accident.
+        if (player.active && !player.wreck && !player.grounded && g_ejectSequence <= 0.0f)
+        {
+            Rectangle ejectButton = {static_cast<float>(screenWidth - 132), static_cast<float>(screenHeight - 64), 112.0f, 36.0f};
+            bool ejectHover = CheckCollisionPointRec(GetMousePosition(), ejectButton);
+            DrawRectangleRounded(ejectButton, 0.2f, 6, ejectHover ? Color{120, 30, 24, 220} : Color{64, 22, 18, 190});
+            DrawRectangleRoundedLines(ejectButton, 0.2f, 6, Color{200, 80, 60, 220});
+            DrawText("EJECT", static_cast<int>(ejectButton.x + 30), static_cast<int>(ejectButton.y) + 10, 16, RAYWHITE);
+            if (ejectHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                g_ejectSequence = 2.8f;
+                player.pilotEjected = true;
+                player.controls.throttle = 0.0f;
+                player.throttle = 0.0f;
+            }
+        }
+
+        // Eject sequence: canopy blows, the aircraft drifts pilotless, the
+        // screen fades to black and the sortie ends back at the home screen.
+        if (g_ejectSequence > 0.0f)
+        {
+            g_ejectSequence -= dt;
+            float fadeT = std::clamp((2.8f - g_ejectSequence)/2.2f, 0.0f, 1.0f);
+            if (g_ejectSequence < 1.9f)
+            {
+                DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, fadeT*0.85f));
+                const char* ejectText = "EJECTED - RECOVERY TEAM EN ROUTE";
+                DrawText(ejectText, screenWidth/2 - MeasureText(ejectText, 22)/2, screenHeight/2 - 11, 22, Fade(RAYWHITE, fadeT));
+            }
+            if (g_ejectSequence <= 0.0f)
+            {
+                player.wreck = true;
+                screen = GameScreen::NationSelect;
+                SetSoundVolume(engineSound, 0.0f);
+                continue;
+            }
+        }
+
         DrawRadarScope(screenWidth, screenHeight, player, aircraft);
         DrawHelpText(screenHeight, cockpitView);
 

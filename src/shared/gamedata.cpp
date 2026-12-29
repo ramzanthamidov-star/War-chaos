@@ -434,11 +434,13 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     gCloudIsDeveloper = isDeveloper;
     gCloudRole = role;
 
-    // Apply fighter_upgrades from the cloud profile.
+    // Apply fighter_upgrades from the cloud profile. Legacy profiles carry
+    // 256 digits (4 lines per aircraft); current ones carry 320 (5 lines).
     if (!fighterUpgrades.empty() && fighterUpgrades.size() >= 64 * 4)
     {
-        for (int i = 0; i < 64 * 4; ++i)
-            g_fighterUpgrades[i / 4][i % 4] = static_cast<unsigned char>(std::min(3, fighterUpgrades[i] - '0'));
+        int width = (fighterUpgrades.size() >= static_cast<size_t>(64*5)) ? 5 : 4;
+        for (int i = 0; i < 64*width && static_cast<size_t>(i) < fighterUpgrades.size(); ++i)
+            g_fighterUpgrades[i/width][i%width] = static_cast<unsigned char>(std::min(3, fighterUpgrades[i] - '0'));
     }
 
     gCloudStatus = "Cloud save loaded";
@@ -455,9 +457,9 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
             tankUpgrades += static_cast<char>('0' + g_tankUpgrades[i][line]);
 
     std::string fighterUpgrades;
-    fighterUpgrades.reserve(256);
+    fighterUpgrades.reserve(320);
     for (int i = 0; i < 64; ++i)
-        for (int line = 0; line < 4; ++line)
+        for (int line = 0; line < 5; ++line)
             fighterUpgrades += static_cast<char>('0' + g_fighterUpgrades[i][line]);
 
     const std::string userId = gCloudUserId;
@@ -882,6 +884,9 @@ void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player,
         // +25% capacity per line-3 level (60 base -> 105 fully upgraded).
         float cap = kEnergyShieldMax;
         if (player) cap *= 1.0f + 0.25f*static_cast<float>(g_fighterUpgrades[AircraftUnlockBit(specIndex)][3]);
+        // Dedicated shield line (line 4): +10% emitter capacity per level,
+        // stacking multiplicatively with the avionics hardening above.
+        if (player) cap *= 1.0f + 0.10f*static_cast<float>(g_fighterUpgrades[AircraftUnlockBit(specIndex)][4]);
         aircraft.shieldMax = cap;
         aircraft.shield = cap;
     }
@@ -1112,7 +1117,12 @@ bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
 
 unsigned char g_tankUpgrades[64][4] = {};
 
-unsigned char g_fighterUpgrades[64][4] = {};
+unsigned char g_fighterUpgrades[64][5] = {};
+float g_missileInboundTimer = 0.0f;
+float g_lockOnExposure = 0.0f;
+float g_gearToggleFlash = 0.0f;
+float g_ejectSequence = 0.0f;
+int g_rescueOutcome = 0;
 
 // Upgrade costs scale with machine tier and level — endgame machines demand
 // endgame earnings. Level 1 is cheap enough to taste, level 3 is an investment.
@@ -1131,7 +1141,7 @@ int GetFighterUpgradeCost(int specIndex, int line)
     int level = g_fighterUpgrades[AircraftUnlockBit(specIndex)][line];
     if (level >= 3) return 0;   // maxed
     int tier = GetAircraftSpec(specIndex).tier;
-    static const int base[4] = {1000, 1400, 900, 800};
+    static const int base[5] = {1000, 1400, 900, 800, 1100};
     return base[line]*(level + 1)*tier;
 }
 
@@ -1164,8 +1174,14 @@ void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned 
         if (line.rfind("fighter_upgrades=", 0) == 0)
         {
             const char* p = line.c_str() + 17;
-            for (int i = 0; i < 64*4 && p[i] != 0 && p[i] != '\n'; ++i)
-                g_fighterUpgrades[i/4][i%4] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
+            // Legacy saves carry 256 digits (4 lines per aircraft); current
+            // saves carry 320 (5 lines, the fifth being shield capacity).
+            // Width detection keeps old progress exactly where it was.
+            int digits = 0;
+            while (p[digits] != 0 && p[digits] != '\n' && p[digits] != '\r') ++digits;
+            int width = (digits >= 64*5) ? 5 : 4;
+            for (int i = 0; i < 64*width && p[i] != 0 && p[i] != '\n'; ++i)
+                g_fighterUpgrades[i/width][i%width] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
         }
         if (line.rfind("language=", 0) == 0) WcSetLanguage(std::clamp(std::atoi(line.c_str() + 9), 0, WC_LANG_COUNT - 1));
         if (line.rfind("ordnance=", 0) == 0)
@@ -1197,7 +1213,7 @@ void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned lo
     file << "\n";
     file << "fighter_upgrades=";
     for (int i = 0; i < 64; ++i)
-        for (int line = 0; line < 4; ++line)
+        for (int line = 0; line < 5; ++line)
             file << static_cast<int>(g_fighterUpgrades[i][line]);
     file << "\n";
     file << "ordnance=" << std::clamp(g_ordnanceBombs, 0, 999) << "," << std::clamp(g_ordnanceRockets, 0, 999) << "\n";

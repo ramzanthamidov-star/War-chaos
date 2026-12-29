@@ -940,13 +940,37 @@ void TryFireMissile(Aircraft& shooter, const std::vector<Aircraft>& aircraft, st
     if (activeMissiles >= (shooter.player ? 3 : 2)) return;
 
     int targetId = FindMissileTarget(shooter, aircraft, wantLong);
+    bool stationTarget = false;
+    Vector3 stationAim = {};
     if (targetId < 0 && wantLong)
     {
         // No radar shot available: fall back to a heat seeker if one was also requested.
         if (wantShort) { wantLong = false; targetId = FindMissileTarget(shooter, aircraft, false); }
-        if (targetId < 0) return;
     }
-    if (targetId < 0) return;
+    if (targetId < 0 && wantLong && gAirfields != nullptr)
+    {
+        // Anti-radiation-style lock: radar missiles can home on the hostile
+        // airfield or levitating station when it sits inside the forward cone.
+        Basis shooterBasis = GetBasis(shooter);
+        float bestDistance = 1e9f;
+        for (const Airfield& field : *gAirfields)
+        {
+            if (field.faction == shooter.faction || field.destroyed) continue;
+            Vector3 toField = field.position - shooter.position;
+            float distance = Vector3Length(toField);
+            if (distance < 500.0f || distance > GetLongMissileRange(spec)*1.5f) continue;
+            float alignment = Vector3DotProduct(shooterBasis.forward, toField/distance);
+            if (alignment < 0.3f) continue;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                stationTarget = true;
+                stationAim = field.position;
+            }
+        }
+        if (!stationTarget) return;
+    }
+    else if (targetId < 0) return;
 
     Basis basis = GetBasis(shooter);
     int totalRemaining = shooter.missilesShort + shooter.missilesLong;
@@ -960,9 +984,15 @@ void TryFireMissile(Aircraft& shooter, const std::vector<Aircraft>& aircraft, st
     missile.maxSpeed = armament.missileSpeed;
     missile.turnRate = armament.missileTurnRate;
     missile.damage = armament.missileDamage;
-    missile.ownerId = shooter.id;
-    missile.faction = shooter.faction;
+    missile.targetIsStation = stationTarget;
+    missile.stationAimPoint = stationAim;
+    if (stationTarget) targetId = -1;
     missile.targetId = targetId;
+    missile.ownerId = shooter.id;
+    // Warn the human: a seeker inbound on the player screams on the HUD.
+    const Aircraft* warnedTarget = FindAircraftById(aircraft, targetId);
+    if (warnedTarget != nullptr && warnedTarget->player) g_missileInboundTimer = std::max(g_missileInboundTimer, 3.5f);
+    missile.faction = shooter.faction;
     missile.guidance = shooter.player ? 1.0f : 0.55f;
     missile.turnRate *= 1.45f;
     missile.longRange = wantLong;
@@ -1018,11 +1048,27 @@ void ExplodeMissile(Missile& missile, std::vector<Aircraft>& aircraft, EffectSys
 
 
 
-void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects)
+void FireFlares(Aircraft& aircraft, std::vector<Flare>& flares, EffectSystem& effects, std::vector<Missile>* missiles)
 {
     if (!aircraft.active || aircraft.wreck || aircraft.flaresRemaining <= 0 || aircraft.flareCooldown > 0.0f) return;
     aircraft.flareCooldown = 1.2f;
     --aircraft.flaresRemaining;
+    // Countermeasure roll: each missile currently homing on this aircraft has
+    // a flat 50% chance to lose the lock entirely and continue ballistic.
+    // Geometry-based seduction still applies to the survivors.
+    if (missiles != nullptr)
+    {
+        for (Missile& missile : *missiles)
+        {
+            if (!missile.active || missile.targetIsStation || missile.targetId != aircraft.id) continue;
+            if (Vector3Distance(missile.position, aircraft.position) > 2200.0f) continue;
+            if (RandomFloat(0.0f, 1.0f) < 0.5f)
+            {
+                missile.targetId = -1;
+                missile.guidance = 0.0f;
+            }
+        }
+    }
     Basis basis = GetBasis(aircraft);
     for (int i = 0; i < 3; ++i)
     {
@@ -1104,6 +1150,16 @@ void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircr
                 continue;
             }
         }
+        else if (missile.targetIsStation)
+        {
+            // Fixed-point homing: the station does not move, so plain pursuit.
+            Vector3 desiredDirection = SafeNormalize(missile.stationAimPoint - missile.position, direction);
+            float cosine = std::clamp(Vector3DotProduct(direction, desiredDirection), -1.0f, 1.0f);
+            float angle = acosf(cosine);
+            float maxTurn = missile.turnRate*missile.guidance*dt;
+            float steer = angle > 0.0001f ? std::min(1.0f, maxTurn/angle) : 0.0f;
+            direction = SafeNormalize(direction*(1.0f - steer) + desiredDirection*steer, desiredDirection);
+        }
         else if (target != nullptr && target->active && !target->wreck)
         {
             // Proportional-navigation-inspired simplified lead pursuit.
@@ -1163,6 +1219,22 @@ void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircr
                 ExplodeMissile(missile, aircraft, effects, explosionSound, hitMarkerTimer, playerHitTimer, &targetAircraft, 0, playerHitCount);
                 exploded = true;
                 break;
+            }
+        }
+        if (!exploded && missile.targetIsStation && gAirfields != nullptr)
+        {
+            for (Airfield& field : *gAirfields)
+            {
+                if (field.faction == missile.faction || field.destroyed) continue;
+                float deckProximity = Vector3Distance(field.position, missile.position);
+                if (deckProximity < std::max(field.radius*0.8f, 40.0f))
+                {
+                    DamageAirfieldsAt(missile.position, 30.0f, missile.damage*2.2f);
+                    effects.SpawnExplosion(missile.position, missile.velocity*0.1f, 2.2f);
+                    missile.active = false;
+                    exploded = true;
+                    break;
+                }
             }
         }
         if (exploded) continue;
@@ -1826,6 +1898,13 @@ void HandleGroundCollision(Aircraft& aircraft, EffectSystem& effects, Sound expl
         float bankAmount = std::fabs(basis.right.y);
         bool wrecked = aircraft.wreck || aircraft.damage.leftWing.detached || aircraft.damage.rightWing.detached;
         bool gentle = sinkRate > -0.5f && sinkRate < 4.5f && speed < 130.0f && bankAmount < 0.35f && basis.forward.y > -0.35f;
+        // Belly landings: gear up turns a marginal touchdown into a gamble —
+        // a very gentle arrival can still skid to a halt intact, anything
+        // else tears the airframe apart.
+        if (gentle && !wrecked && !aircraft.gearDown)
+        {
+            gentle = sinkRate < 2.2f && speed < 75.0f;
+        }
         if (gentle && !wrecked)
         {
             aircraft.grounded = true;
@@ -2559,7 +2638,7 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
     }
     else if (spaceStart)
     {
-        ResetAircraft(player, {0.0f, 12000.0f, 2600.0f}, 0.0f, true, 0, 0, playerSpecIndex);
+        ResetAircraft(player, {0.0f, kStationDeckY + 9000.0f, 2600.0f}, 0.0f, true, 0, 0, playerSpecIndex);
         const AircraftSpec& dropSpec = GetAircraftSpec(playerSpecIndex);
         float entrySpeed = 210.0f*dropSpec.speedFactor;
         player.velocity = {0.0f, -entrySpeed*0.22f, -entrySpeed*0.94f};
@@ -2582,15 +2661,16 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
     aircraft.push_back(player);
 
     // Allied wingmen: same side of the front, drawn from the player's own nation pool.
+    // Free-for-all sorties have no allies at all: every machine out there is hostile.
     int nationBase = (playerSpecIndex/kAircraftsPerNation)*kAircraftsPerNation;
-    for (int i = 0; i < kAllyCount; ++i)
+    for (int i = 0; i < (g_ffaMode ? 0 : kAllyCount); ++i)
     {
         Aircraft ally;
         int allySpec = nationBase + std::clamp((playerSpecIndex - nationBase) - 1 + i, 0, kAircraftsPerNation - 1);
         float side = (i == 0) ? -1.0f : 1.0f;
         if (spaceStart)
         {
-            ResetAircraft(ally, {side*160.0f, 12030.0f + i*40.0f, 2750.0f + i*90.0f}, 0.0f, false, 10 + i, 0, allySpec);
+            ResetAircraft(ally, {side*160.0f, kStationDeckY + 9030.0f + i*40.0f, 2750.0f + i*90.0f}, 0.0f, false, 10 + i, 0, allySpec);
             float entrySpeed = 205.0f*GetAircraftSpec(allySpec).speedFactor;
             ally.velocity = {0.0f, -entrySpeed*0.22f, -entrySpeed*0.94f};
             ally.controls.throttle = 0.85f;
@@ -2622,7 +2702,7 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
         {
             // Hostile concepts drop in from altitude over their own complex.
             float x = -6400.0f + static_cast<float>(i)*170.0f;
-            float y = 11200.0f + static_cast<float>(i)*280.0f;
+            float y = kStationDeckY + 6000.0f + static_cast<float>(i)*280.0f;
             float z = -4800.0f - static_cast<float>(i)*120.0f;
             ResetAircraft(enemy, {x, y, z}, PI, false, 20 + i, 1, enemySpecIndex);
             float entrySpeed = 200.0f*GetAircraftSpec(enemySpecIndex).speedFactor;
@@ -2653,8 +2733,27 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
             enemy.controls.throttle = 0.95f;
         }
         enemy.shellType = ShellType::AP;
+        if (g_ffaMode)
+        {
+            // Free-for-all: every machine fights for itself, scattered wide
+            // across the map so the opening minute is a hunt, not a furball.
+            enemy.faction = 20 + i;
+            float angle = (static_cast<float>(i)/kEnemyCount)*2.0f*PI + RandomFloat(-0.4f, 0.4f);
+            float radius = RandomFloat(6500.0f, 11000.0f);
+            float baseAltitude = spaceStart ? kStationDeckY + RandomFloat(3000.0f, 7000.0f) : RandomFloat(900.0f, 2400.0f);
+            ResetAircraft(enemy, {cosf(angle)*radius, baseAltitude, sinf(angle)*radius},
+                          angle + PI*0.5f, false, 20 + i, enemy.faction, enemySpecIndex);
+            enemy.velocity = {0.0f, 0.0f, 0.0f};
+            enemy.grounded = false;
+            enemy.controls.throttle = 0.9f;
+            enemy.shellType = ShellType::AP;
+        }
         aircraft.push_back(enemy);
     }
+
+    // In free-for-all the player keeps faction 0 (so the home guns stay
+    // friendly) while every bot carries its own faction and hunts whatever
+    // is nearest — including each other.
 }
 
 

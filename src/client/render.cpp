@@ -1945,6 +1945,106 @@ void DrawTerrainCasterGeometry(const TerrainVisuals& terrain)
     }
 }
 
+// Deep-space dressing: a deterministic starfield that fades in with altitude,
+// and the earth rendered as a vast shaded sphere far below — from a hundred
+// kilometres up the curvature, the blue marble tones and the razor-thin
+// glowing atmosphere limb are the whole vista.
+void DrawStarfield(Vector3 cameraPosition, float spaceFade)
+{
+    if (spaceFade < 0.25f) return;
+    float starAlpha = std::clamp((spaceFade - 0.25f)/0.5f, 0.0f, 1.0f);
+    constexpr float radius = 19000.0f;
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlBegin(RL_QUADS);
+    unsigned starSeed = 1337u;
+    for (int i = 0; i < 700; ++i)
+    {
+        starSeed = starSeed*1664525u + 1013904223u;
+        float u = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
+        starSeed = starSeed*1664525u + 1013904223u;
+        float v = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
+        starSeed = starSeed*1664525u + 1013904223u;
+        float w = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
+        float theta = u*2.0f*PI;
+        float elev = asinf(v*2.0f - 0.6f);
+        if (elev < -0.35f) continue;
+        float cosE = cosf(elev);
+        Vector3 dir = {cosf(theta)*cosE, sinf(elev), sinf(theta)*cosE};
+        Vector3 p = {cameraPosition.x + dir.x*radius, cameraPosition.y + dir.y*radius, cameraPosition.z + dir.z*radius};
+        float brightness = 0.35f + w*0.65f;
+        float size = (w > 0.92f ? 26.0f : (w > 0.75f ? 18.0f : 11.0f))*(1.0f + brightness*0.5f);
+        unsigned char alpha = static_cast<unsigned char>(starAlpha*brightness*255.0f);
+        unsigned char warm = static_cast<unsigned char>(200 + w*55);
+        Vector3 right = {size, 0.0f, 0.0f};
+        Vector3 up = {0.0f, size, 0.0f};
+        rlColor4ub(warm, warm, static_cast<unsigned char>(std::min(255, warm + 30)), alpha);
+        rlVertex3f(p.x - right.x - up.x, p.y - right.y - up.y, p.z - right.z - up.z);
+        rlVertex3f(p.x + right.x - up.x, p.y + right.y - up.y, p.z + right.z - up.z);
+        rlVertex3f(p.x + right.x + up.x, p.y + right.y + up.y, p.z + right.z + up.z);
+        rlVertex3f(p.x - right.x + up.x, p.y - right.y + up.y, p.z - right.z + up.z);
+    }
+    rlEnd();
+    rlEnableDepthMask();
+    rlEnableDepthTest();
+}
+
+void DrawEarthBackdrop(Vector3 cameraPosition, Vector3 sunDirection)
+{
+    if (cameraPosition.y < 15000.0f) return;
+    float visibility = std::clamp((cameraPosition.y - 15000.0f)/30000.0f, 0.0f, 1.0f);
+    Vector3 earthCenter = {cameraPosition.x, cameraPosition.y - 105000.0f, cameraPosition.z};
+    float earthRadius = 62000.0f;
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    int slices = 48;
+    int stacks = 24;
+    rlBegin(RL_TRIANGLES);
+    for (int lat = 0; lat < stacks/2; ++lat)
+    {
+        float phi0 = (static_cast<float>(lat)/stacks)*PI;
+        float phi1 = (static_cast<float>(lat + 1)/stacks)*PI;
+        for (int lon = 0; lon < slices; ++lon)
+        {
+            float theta0 = (static_cast<float>(lon)/slices)*2.0f*PI;
+            float theta1 = (static_cast<float>(lon + 1)/slices)*2.0f*PI;
+            auto surf = [&](float phi, float theta) {
+                Vector3 normal = {sinf(phi)*cosf(theta), cosf(phi), sinf(phi)*sinf(theta)};
+                Vector3 point = {earthCenter.x + normal.x*earthRadius, earthCenter.y + normal.y*earthRadius, earthCenter.z + normal.z*earthRadius};
+                return std::pair<Vector3, Vector3>(point, normal);
+            };
+            auto earthShade = [&](Vector3 normal) {
+                float sunAmt = std::clamp(Vector3DotProduct(normal, sunDirection)*1.4f - 0.05f, 0.02f, 1.0f);
+                float noise = sinf(normal.x*14.0f)*sinf(normal.z*11.0f + 1.7f)*sinf(normal.y*9.0f + 0.4f);
+                Color day = noise > 0.10f ? Color{22, 68, 34, 255} : Color{8, 28, 84, 255};
+                if (noise < -0.30f) day = {150, 158, 162, 255};
+                Color col = {
+                    static_cast<unsigned char>(day.r*sunAmt*visibility),
+                    static_cast<unsigned char>(day.g*sunAmt*visibility),
+                    static_cast<unsigned char>(day.b*sunAmt*visibility), 255};
+                return col;
+            };
+            auto s00 = surf(phi0, theta0);
+            auto s01 = surf(phi0, theta1);
+            auto s10 = surf(phi1, theta0);
+            auto s11 = surf(phi1, theta1);
+            Color c00 = earthShade(s00.second); Color c01 = earthShade(s01.second);
+            Color c10 = earthShade(s10.second); Color c11 = earthShade(s11.second);
+            rlColor4ub(c00.r, c00.g, c00.b, 255); rlVertex3f(s00.first.x, s00.first.y, s00.first.z);
+            rlColor4ub(c10.r, c10.g, c10.b, 255); rlVertex3f(s10.first.x, s10.first.y, s10.first.z);
+            rlColor4ub(c11.r, c11.g, c11.b, 255); rlVertex3f(s11.first.x, s11.first.y, s11.first.z);
+            rlColor4ub(c00.r, c00.g, c00.b, 255); rlVertex3f(s00.first.x, s00.first.y, s00.first.z);
+            rlColor4ub(c11.r, c11.g, c11.b, 255); rlVertex3f(s11.first.x, s11.first.y, s11.first.z);
+            rlColor4ub(c01.r, c01.g, c01.b, 255); rlVertex3f(s01.first.x, s01.first.y, s01.first.z);
+        }
+    }
+    rlEnd();
+    rlEnableDepthMask();
+    rlEnableDepthTest();
+}
+
 void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
 {
     constexpr float radius = 20000.0f;
@@ -2004,9 +2104,17 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
             float elevationFade = std::clamp(0.35f + elev/38.0f, 0.0f, 1.0f);
             float blacken = spaceFade*elevationFade;
             sky = lerpColor(sky, spaceBlack, std::min(1.0f, blacken));
-            float limbness = std::max(0.0f, 1.0f - std::fabs(elev - 2.0f)/9.0f);
+            float limbness = std::max(0.0f, 1.0f - std::fabs(elev - 1.0f)/5.0f);
             limbness = limbness*limbness;
-            sky = lerpColor(sky, limbGlow, limbness*spaceFade*0.75f);
+            sky = lerpColor(sky, limbGlow, limbness*spaceFade*0.55f);
+            // True space: below the limb there is no airlight at all — the
+            // ground-haze bands die completely and only the earth itself
+            // (drawn separately) fills the lower hemisphere.
+            if (elev < 0.5f)
+            {
+                float underDeath = spaceFade*std::clamp((0.5f - elev)/4.0f, 0.0f, 1.0f);
+                sky = lerpColor(sky, spaceBlack, std::min(1.0f, underDeath*1.35f));
+            }
         }
         return sky;
     };
@@ -2083,6 +2191,9 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
     }
     rlEnableBackfaceCulling();
     rlEnableDepthMask();
+    float spaceFadeForStars = std::clamp((cameraPosition.y - 2600.0f)/8500.0f, 0.0f, 1.0f);
+    DrawStarfield(cameraPosition, spaceFadeForStars);
+    DrawEarthBackdrop(cameraPosition, sunDirection);
     rlEnableDepthTest();
 }
 
