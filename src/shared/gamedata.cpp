@@ -1,4 +1,5 @@
 #include "gamedata.h"
+#include <fstream>
 
 #include <chrono>
 #include <filesystem>
@@ -74,6 +75,7 @@ bool gCloudLoggedIn = false;
 std::string gCloudCallsign;
 std::string gCloudUserId;
 std::string gCloudAccessToken;
+std::string gCloudRefreshToken;
 std::string gCloudStatus;
 std::string gCloudRole;
 std::atomic<bool> gCloudBusy{false};
@@ -280,6 +282,7 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
     {
         auto value = json::parse(resp);
         gCloudAccessToken = value.value("access_token", std::string{});
+        gCloudRefreshToken = value.value("refresh_token", std::string{});
         // Supabase nests the auth user id under "user.id".
         if (value.contains("user") && value["user"].contains("id"))
             gCloudUserId = value["user"]["id"].get<std::string>();
@@ -297,6 +300,8 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
     if (errorMessage.empty()) errorMessage = "Invalid login";
     return false;
 }
+
+void CloudWriteSessionCookie();
 
 // Register against a real email address: the verification mail Supabase
 // sends then lands in a real inbox. The callsign is stored in the auth user
@@ -429,6 +434,7 @@ void CloudLogin(const std::string& callsign, const std::string& password)
     if (CloudDoLogin(callsign, password, errorMessage))
     {
         gCloudLoggedIn = true;
+        CloudWriteSessionCookie();
         gCloudCallsign = callsign;
         gCloudStatus = "Logged in as " + callsign;
     }
@@ -465,6 +471,7 @@ void CloudRegister(const std::string& callsign, const std::string& password)
     if (CloudDoRegister(callsign, password, errorMessage))
     {
         gCloudLoggedIn = true;
+        CloudWriteSessionCookie();
         gCloudCallsign = callsign;
         gCloudStatus = "Account created";
     }
@@ -524,6 +531,52 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     }
 
     gCloudStatus = "Cloud save loaded";
+}
+
+// Session cookie: the refresh token written next to the save file means the
+// next launch can restore the login without the player typing anything —
+// the web-cookie idea applied to a desktop client.
+void CloudWriteSessionCookie()
+{
+    if (gCloudRefreshToken.empty()) return;
+    std::string path = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-session";
+    std::ofstream file(path, std::ios::trunc);
+    if (file) file << gCloudRefreshToken << "\n";
+}
+
+std::string CloudReadSessionCookie()
+{
+    std::string path = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-session";
+    std::ifstream file(path);
+    std::string token;
+    if (file) file >> token;
+    return token;
+}
+
+// Refresh-token login: exchanges the cookie for a fresh access token.
+bool CloudLoginWithRefreshToken(const std::string& refreshToken)
+{
+    std::string url = std::string(kSupabaseUrl) + "/auth/v1/token?grant_type=refresh_token";
+    json body;
+    body["refresh_token"] = refreshToken;
+    std::string resp = CurlJsonRequest("POST", url, body.dump());
+    if (resp.empty()) return false;
+    try
+    {
+        auto value = json::parse(resp);
+        gCloudAccessToken = value.value("access_token", std::string{});
+        std::string newRefresh = value.value("refresh_token", std::string{});
+        if (!newRefresh.empty()) gCloudRefreshToken = newRefresh;
+        if (value.contains("user") && value["user"].contains("id"))
+            gCloudUserId = value["user"]["id"].get<std::string>();
+    }
+    catch (...) { return false; }
+    if (!gCloudAccessToken.empty() && !gCloudUserId.empty())
+    {
+        gCloudLoggedIn = true;
+        return true;
+    }
+    return false;
 }
 
 void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask)

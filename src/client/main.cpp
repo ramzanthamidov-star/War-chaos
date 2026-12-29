@@ -1296,6 +1296,27 @@ int main(int argc, char** argv)
 
         // ===================================================================
         // LOGIN SCREEN — default entry point (cloud save / auth)
+        // Session cookie: a returning player goes straight through — the
+        // refresh token exchanges silently for a live session.
+        static bool sessionCookieTried = false;
+        if (!sessionCookieTried && !gCloudLoggedIn && !gCloudBusy)
+        {
+            sessionCookieTried = true;
+            std::string cookie = CloudReadSessionCookie();
+            if (!cookie.empty())
+            {
+                gCloudBusy = true;
+                gCloudStatus = "restoring session...";
+                std::thread([cookie]() {
+                    if (!CloudLoginWithRefreshToken(cookie))
+                    {
+                        gCloudStatus = "session expired - please log in";
+                        gCloudBusy = false;
+                    }
+                }).detach();
+            }
+        }
+        
         // ===================================================================
         if (screen == GameScreen::Login)
         {
