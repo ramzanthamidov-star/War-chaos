@@ -47,6 +47,7 @@ int main(int argc, char** argv)
     bool rollTestMode = false;
     bool stallTestMode = false;
     bool menuTestMode = false;
+    bool loginTestMode = false;
     bool tankMenuTestMode = false;
     bool mpTestMode = false;
     bool nationTestMode = false;
@@ -159,6 +160,11 @@ int main(int argc, char** argv)
         {
             screenshotMode = true;
             menuTestMode = true;
+        }
+        if (argument == "--login-test")
+        {
+            screenshotMode = true;
+            loginTestMode = true;
         }
         if (argument == "--mp-test")
         {
@@ -298,7 +304,7 @@ int main(int argc, char** argv)
     SetTargetFPS(60);
     InitPostPipeline();
 
-    GameScreen screen = (screenshotMode && !menuTestMode && !nationTestMode && !tankMenuTestMode) ? GameScreen::Combat
+    GameScreen screen = (screenshotMode && !menuTestMode && !nationTestMode && !tankMenuTestMode && !loginTestMode) ? GameScreen::Combat
         : (menuTestMode ? GameScreen::TechTree
            : (nationTestMode ? GameScreen::NationSelect
               : (tankMenuTestMode ? GameScreen::TankSelect : GameScreen::Login)));
@@ -343,6 +349,7 @@ int main(int argc, char** argv)
     // ---- Login / cloud auth state ----
     std::string loginCallsign;
     std::string loginPassword;
+
     int callsignCursor = 0;
     int passwordCursor = 0;
     bool callsignFocused = true;
@@ -351,6 +358,7 @@ int main(int argc, char** argv)
     std::string loginEmail;
     bool emailFocused = false;
     int emailCursor = 0;
+    if (loginTestMode) { loginCallsign = "TESTPILOT"; loginPassword = "secret123"; loginEmail = "pilot@example.com"; }
     float blinkTimer = 0.0f;
     bool gCloudLoadStarted = false;
 
@@ -1439,8 +1447,9 @@ int main(int argc, char** argv)
             int h = GetScreenHeight();
             Rectangle callsignField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.40f, 400.0f, 44.0f};
             Rectangle passwordField = {static_cast<float>(w)*0.5f - 200.0f, static_cast<float>(h)*0.48f, 400.0f, 44.0f};
-            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.52f + 18.0f, 260.0f, 52.0f};
-            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.62f + 18.0f, 260.0f, 52.0f};
+            float modeShift = (loginMode == 1) ? 62.0f : 0.0f;
+            Rectangle loginBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.52f + 18.0f + modeShift, 260.0f, 52.0f};
+            Rectangle registerBtn = {static_cast<float>(w)*0.5f - 130.0f, static_cast<float>(h)*0.62f + 18.0f + modeShift, 260.0f, 52.0f};
 
             auto beginAuth = [&](bool registering)
             {
@@ -1690,6 +1699,12 @@ int main(int argc, char** argv)
             if (IsKeyPressed(KEY_ESCAPE)) break;
 
             EndDrawing();
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
             continue;
         }
 
