@@ -2013,7 +2013,7 @@ int main(int argc, char** argv)
                 if (thunderMetal >= cost)
                 {
                     thunderMetal -= cost;
-                    tankMask |= (1ULL << specIndex);
+                    tankMask |= (1ULL << TankUnlockBit(specIndex));
                     unlocked = true;
                     SaveProgress(thunderMetal, unlockedMask, tankMask);
                 }

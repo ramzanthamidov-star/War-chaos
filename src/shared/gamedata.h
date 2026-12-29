@@ -312,6 +312,7 @@ float GetAircraftShieldMax(const AircraftSpec& spec);
 void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player, int id, int faction, int specIndex = 0);
 bool SegmentSphere(Vector3 start, Vector3 end, Vector3 center, float radius, float& hitT);
 const TankSpec& GetTankSpec(int index);
+int TankUnlockBit(int specIndex);
 int GetTankNationBase(Nation nation);
 int GetTankNationCount(Nation nation);
 int GetTankUnlockCost(const TankSpec& spec);
@@ -1823,10 +1824,51 @@ constexpr TankSpec kTankSpecs[] = {
         {220.0f, 100.0f, 85.0f, 210.0f, 100.0f, 90.0f}, {220.0f, 95.0f, 7.0f, 1100.0f}, 8.4f, 4.0f, 4, 0.82f, 0.9f, "tiger", 4},
     {"E-100 Entwicklung", Nation::Axis, 16, 1949, 520.0f, 7.5f, 2.7f, 0.75f, 1.8f,
         {250.0f, 120.0f, 100.0f, 240.0f, 120.0f, 100.0f}, {250.0f, 130.0f, 9.5f, 1050.0f}, 9.0f, 4.2f, 5, 0.85f, 0.95f, "tiger", 0},
+
+    // ---- The future: main battle tanks into the railgun era ----
+    // These share the unlock bits of their nation's tier-16 linehead — one
+    // research family, escalating generations. Armour values are composite
+    // arrays: hull front/side/rear, then turret front/side/rear.
+    // Britain.
+    {"Chieftain Mk 5", Nation::Britain, 17, 1966, 560.0f, 12.5f, 5.0f, 1.15f, 2.7f,
+        {260.0f, 100.0f, 60.0f, 290.0f, 120.0f, 70.0f}, {280.0f, 150.0f, 8.0f, 1350.0f}, 8.5f, 3.6f, 5, 0.8f, 0.8f, "sherman", 1},
+    {"Challenger 1", Nation::Britain, 18, 1983, 620.0f, 15.0f, 5.5f, 1.25f, 3.0f,
+        {320.0f, 120.0f, 70.0f, 400.0f, 160.0f, 80.0f}, {330.0f, 180.0f, 7.4f, 1500.0f}, 8.6f, 3.7f, 5, 0.8f, 0.8f, "sherman", 2},
+    {"Challenger 2", Nation::Britain, 19, 1998, 680.0f, 15.5f, 5.8f, 1.3f, 3.2f,
+        {400.0f, 140.0f, 80.0f, 480.0f, 200.0f, 90.0f}, {360.0f, 210.0f, 6.8f, 1650.0f}, 8.6f, 3.7f, 5, 0.82f, 0.82f, "sherman", 3},
+    {"Challenger 3 Blacknight", Nation::Britain, 20, 2040, 850.0f, 17.0f, 6.5f, 1.45f, 3.6f,
+        {520.0f, 180.0f, 100.0f, 600.0f, 260.0f, 120.0f}, {780.0f, 420.0f, 9.5f, 2400.0f}, 9.2f, 4.0f, 6, 0.85f, 0.85f, "sherman", 4},
+    // United States.
+    {"M60A3 Patton", Nation::UnitedStates, 17, 1966, 540.0f, 13.0f, 5.2f, 1.15f, 2.7f,
+        {250.0f, 95.0f, 60.0f, 280.0f, 110.0f, 65.0f}, {270.0f, 145.0f, 8.2f, 1350.0f}, 8.4f, 3.6f, 5, 0.8f, 0.8f, "sherman", 0},
+    {"M1 Abrams", Nation::UnitedStates, 18, 1980, 640.0f, 16.5f, 6.0f, 1.35f, 3.3f,
+        {350.0f, 130.0f, 70.0f, 420.0f, 180.0f, 85.0f}, {340.0f, 190.0f, 7.2f, 1550.0f}, 8.8f, 3.8f, 5, 0.8f, 0.8f, "sherman", 1},
+    {"M1A2 SEP v3", Nation::UnitedStates, 19, 1999, 720.0f, 16.8f, 6.2f, 1.38f, 3.4f,
+        {430.0f, 150.0f, 85.0f, 510.0f, 220.0f, 95.0f}, {380.0f, 220.0f, 6.5f, 1700.0f}, 8.8f, 3.8f, 6, 0.82f, 0.82f, "sherman", 2},
+    {"M1E3 Thumper", Nation::UnitedStates, 20, 2042, 900.0f, 18.5f, 7.0f, 1.5f, 3.8f,
+        {560.0f, 190.0f, 105.0f, 640.0f, 280.0f, 130.0f}, {820.0f, 450.0f, 9.0f, 2500.0f}, 9.4f, 4.1f, 6, 0.85f, 0.85f, "sherman", 3},
+    // Soviet Union / Russia.
+    {"T-62", Nation::SovietUnion, 17, 1961, 480.0f, 13.5f, 5.0f, 1.2f, 2.8f,
+        {220.0f, 100.0f, 60.0f, 240.0f, 120.0f, 70.0f}, {260.0f, 140.0f, 8.4f, 1400.0f}, 6.6f, 3.3f, 5, 0.84f, 0.66f, "kv1", 1},
+    {"T-72B", Nation::SovietUnion, 18, 1985, 590.0f, 15.5f, 5.5f, 1.3f, 3.1f,
+        {340.0f, 130.0f, 75.0f, 420.0f, 170.0f, 85.0f}, {330.0f, 185.0f, 7.0f, 1600.0f}, 7.0f, 3.4f, 5, 0.84f, 0.66f, "kv1", 2},
+    {"T-90M Proryv", Nation::SovietUnion, 19, 2020, 680.0f, 15.8f, 5.8f, 1.34f, 3.3f,
+        {420.0f, 150.0f, 85.0f, 500.0f, 210.0f, 95.0f}, {370.0f, 215.0f, 6.4f, 1750.0f}, 7.0f, 3.4f, 6, 0.85f, 0.67f, "kv1", 3},
+    {"T-14 Armata RG", Nation::SovietUnion, 20, 2040, 880.0f, 18.0f, 6.8f, 1.5f, 3.7f,
+        {550.0f, 185.0f, 100.0f, 630.0f, 270.0f, 125.0f}, {800.0f, 440.0f, 8.8f, 2450.0f}, 8.2f, 4.0f, 6, 0.86f, 0.68f, "kv1", 4},
+    // Germany / Axis successor programmes.
+    {"Leopard 1A5", Nation::Axis, 17, 1965, 500.0f, 15.0f, 5.5f, 1.25f, 3.0f,
+        {180.0f, 80.0f, 50.0f, 200.0f, 90.0f, 55.0f}, {280.0f, 150.0f, 7.8f, 1450.0f}, 7.6f, 3.4f, 5, 0.7f, 0.6f, "panzer", 4},
+    {"Leopard 2A4", Nation::Axis, 18, 1985, 620.0f, 16.5f, 6.0f, 1.35f, 3.3f,
+        {360.0f, 135.0f, 75.0f, 440.0f, 185.0f, 85.0f}, {350.0f, 195.0f, 7.0f, 1650.0f}, 8.0f, 3.6f, 5, 0.75f, 0.65f, "panzer", 0},
+    {"Leopard 2A7V", Nation::Axis, 19, 2020, 710.0f, 16.5f, 6.2f, 1.38f, 3.4f,
+        {440.0f, 155.0f, 88.0f, 530.0f, 230.0f, 98.0f}, {390.0f, 225.0f, 6.3f, 1750.0f}, 8.0f, 3.6f, 6, 0.76f, 0.66f, "panzer", 1},
+    {"KF-51 Panther RG", Nation::Axis, 20, 2040, 860.0f, 18.5f, 7.0f, 1.52f, 3.9f,
+        {540.0f, 180.0f, 100.0f, 620.0f, 265.0f, 125.0f}, {810.0f, 445.0f, 8.6f, 2500.0f}, 8.6f, 3.9f, 6, 0.78f, 0.68f, "panzer", 2},
 };
 
 constexpr int kTankSpecCount = static_cast<int>(sizeof(kTankSpecs)/sizeof(kTankSpecs[0]));
-static_assert(kTankSpecCount == 64, "tank progression masks reserve exactly one bit per tank");
+static_assert(kTankSpecCount == 80, "64 classic tanks plus 16 future generations sharing family bits");
 
 
 struct Tank

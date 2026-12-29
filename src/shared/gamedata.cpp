@@ -1041,8 +1041,9 @@ int GetTankUnlockCost(const TankSpec& spec)
 {
     // Armour is cheaper to research than aircraft: the tree is short.
     constexpr int tierCosts[] = {0, 25000, 60000, 110000, 175000, 260000, 380000, 480000,
-                                 600000, 740000, 900000, 1100000, 1350000, 1650000, 2000000, 2400000};
-    return tierCosts[std::clamp(spec.tier, 1, 16) - 1];
+                                 600000, 740000, 900000, 1100000, 1350000, 1650000, 2000000, 2400000,
+                                 2900000, 3500000, 4200000, 5000000};
+    return tierCosts[std::clamp(spec.tier, 1, 20) - 1];
 }
 
 
@@ -1186,11 +1187,26 @@ bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask)
 
 
 
+// Future-generation tanks share the unlock bit of their nation's tier-16
+// linehead, mirroring the aircraft variant families: the 64-bit progression
+// mask stays save-compatible while the roster grows past it.
+int TankUnlockBit(int specIndex)
+{
+    if (specIndex < 64) return specIndex;
+    const TankSpec& spec = GetTankSpec(specIndex);
+    for (int i = 0; i < 64; ++i)
+    {
+        const TankSpec& candidate = GetTankSpec(i);
+        if (candidate.nation == spec.nation && candidate.tier == 16) return i;
+    }
+    return 0;
+}
+
 bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
 {
     if (DeveloperUnlockAll()) return true;
     if (GetTankSpec(specIndex).tier == 1) return true;
-    return (tankMask & (1ULL << specIndex)) != 0;
+    return (tankMask & (1ULL << TankUnlockBit(specIndex))) != 0;
 }
 
 
