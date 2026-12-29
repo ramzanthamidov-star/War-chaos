@@ -705,7 +705,7 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
         // drawn keeps the click handling in exact agreement with the pixels.
         int upgradeY = lineY + 8;
         DrawText("FIGHTER UPGRADES", sideX, upgradeY, 13, GOLD);
-        DrawText("engine spd  airframe turn+hp  weapons fire  tactics flares+shield", sideX + 130, upgradeY + 2, 10, Color{130, 128, 116, 255});
+        DrawText("engine spd  airframe turn+hp  weapons fire  tactics flares", sideX + 128, upgradeY + 2, 9, Color{130, 128, 116, 255});
         upgradeY += 20;
         float cellWidth = (sideWidth - 8.0f)*0.5f;
         for (int line = 0; line < 4; ++line)
