@@ -213,8 +213,7 @@ const Dictionary& GetDictionary()
         {"AGILITY", {"МАНЕВРЕННОСТЬ", "AGILIDAD"}},
         {"ARMOR", {"БРОНЯ", "BLINDAJE"}},
         {"FIREPOWER", {"ОГНЕВАЯ МОЩЬ", "POTENCIA DE FUEGO"}},
-        {"ENGINE", {"ДВИГАТЕЛЬ", "MOTOR"}},
-        {"AIRFRAME", {"ПЛАНЕР", "CÉLULA"}},
+                {"AIRFRAME", {"ПЛАНЕР", "CÉLULA"}},
         {"WEAPONS", {"ВООРУЖЕНИЕ", "ARMAS"}},
         {"TACTICS", {"ТАКТИКА", "TÁCTICA"}},
         {"engine spd  airframe turn+hp  weapons fire  tactics flares+shield",
@@ -225,6 +224,69 @@ const Dictionary& GetDictionary()
         {"CONTINUE", {"ПРОДОЛЖИТЬ", "CONTINUAR"}},
         {"BOMB", {"БОМБА", "BOMBA"}},
         {"ROCKET", {"РАКЕТА", "COHETE"}},
+
+        // ---- Combat / HUD / flow ----
+        {"ENEMY AIRFIELD DESTROYED", {"АЭРОДРОМ ПРОТИВНИКА УНИЧТОЖЕН", "AERÓDROMO ENEMIGO DESTRUIDO"}},
+        {"TARGET DESTROYED", {"ЦЕЛЬ УНИЧТОЖЕНА", "OBJETIVO DESTRUIDO"}},
+        {"MACHINE LOST - BATTLE CONTINUES", {"МАШИНА ПОТЕРЯНА - БОЙ ПРОДОЛЖАЕТСЯ", "MÁQUINA PERDIDA - LA BATALLA CONTINÚA"}},
+        {"GROUND CREW: REPAIRING - REFUELING - REARMING", {"ТЕХНИКИ: РЕМОНТ - ЗАПРАВКА - ПЕРЕВООРУЖЕНИЕ", "EQUIPO DE TIERRA: REPARANDO - REPOSTANDO - REARMANDO"}},
+        {"ESC to withdraw", {"ESC - отступить", "ESC para retirarse"}},
+        {"PENETRATION", {"ПРОБИТИЕ", "PENETRACIÓN"}},
+        {"RICOCHET", {"РИКОШЕТ", "REBOTE"}},
+        {"RETURN TO HQ", {"ВОЗВРАТ В ШТАБ", "VOLVER AL CUARTEL"}},
+        {"COMMENCE BATTLE", {"НАЧАТЬ БОЙ", "COMENZAR BATALLA"}},
+        {"DEPLOY  [ENTER]", {"РАЗВЁРНУТЬ  [ENTER]", "DESPLEGAR  [ENTER]"}},
+        {"INTO MULTIPLAYER BATTLE", {"В СЕТЕВОЙ БОЙ", "A BATALLA MULTIJUGADOR"}},
+        {"Loss recorded - proceeding to debrief", {"Поражение записано - переход к разбору", "Derrota registrada - pasando al informe"}},
+        {"Victory recorded - proceeding to debrief", {"Победа записана - переход к разбору", "Victoria registrada - pasando al informe"}},
+        {"RESEARCH this machine first  [R]", {"Сначала ИССЛЕДУЙТЕ машину  [R]", "INVESTIGA esta máquina primero  [R]"}},
+        {"FAMILY", {"СЕМЕЙСТВО", "FAMILIA"}},
+        {"ESC - back to the hangar", {"ESC - назад в ангар", "ESC - volver al hangar"}},
+        {"ENTER - continue to FLIGHT & STRIKE BASICS", {"ENTER - перейти к ОСНОВАМ ПОЛЁТА И УДАРОВ", "ENTER - continuar a VUELO Y ATAQUE"}},
+        {"Hold the mouse away from centre to turn; bring it back to centre to straighten out.",
+         {"Держите мышь в стороне от центра для поворота; верните в центр для выравнивания.",
+          "Aleja el ratón del centro para girar; devuélvelo al centro para nivelar."}},
+        {"Mouse steer | LMB/SPACE guns | RMB/M short msl | N long msl | B bomb | G rocket | W/S throttle | A/D rudder",
+         {"Мышь - поворот | ЛКМ/ПРОБЕЛ пушки | ПКМ/M ближ. рак. | N дальн. рак. | B бомба | G НУРС | W/S газ | A/D руль",
+          "Ratón gira | LMB/ESPACIO cañones | RMB/M msl corto | N msl largo | B bomba | G cohete | W/S potencia | A/D timón"}},
+        {"W/S drive | A/D steer hull | mouse turret+elevation | LMB fire | SPACE mg | V gunner sight | T menu | ESC quit",
+         {"W/S движение | A/D корпус | мышь - башня | ЛКМ огонь | ПРОБЕЛ пулемёт | V прицел | T меню | ESC выход",
+          "W/S conducir | A/D casco | ratón torreta | LMB fuego | ESPACIO mg | V mira | T menú | ESC salir"}},
+        {"Arrows / mouse: browse   |   R or RESEARCH button: unlock   |   Enter: start sortie   |   Esc: back to nations",
+         {"Стрелки/мышь: обзор   |   R: исследовать   |   Enter: вылет   |   Esc: к нациям",
+          "Flechas/ratón: explorar   |   R: investigar   |   Enter: salida   |   Esc: naciones"}},
+        {"Armour selected: pick a nation for its WW2 tank line",
+         {"Бронетехника: выберите нацию танковой линейки ВМВ", "Blindaje: elige una nación para su línea de tanques"}},
+        {"The armour tech tree, 1939-1960. Armour in mm front/side/rear, gun penetration at 500m. Front is not side is not rear.",
+         {"Дерево бронетехники 1939-1960. Броня в мм лоб/борт/корма, пробитие на 500 м. Лоб - не борт - не корма.",
+          "Árbol de blindados 1939-1960. Blindaje en mm frente/lado/trasera, penetración a 500 m."}},
+        {"Your tank was knocked out. The crew bailed and the recovery teams will drag the hulk home.",
+         {"Ваш танк подбит. Экипаж покинул машину, эвакуационные команды оттащат обломки домой.",
+          "Tu tanque fue destruido. La tripulación abandonó y los equipos de recuperación arrastrarán el casco."}},
+        {"Host a battle on this network, or join one by address",
+         {"Создайте сетевой бой или присоединитесь по адресу", "Crea una batalla en red o únete por dirección"}},
+        {"Enter host address (e.g. 192.168.1.20) and press CONNECT or Enter",
+         {"Введите адрес хоста (напр. 192.168.1.20) и нажмите ENTER", "Introduce la dirección del host (ej. 192.168.1.20) y pulsa Enter"}},
+        {"The host starts the battle for everyone", {"Хост начинает бой для всех", "El host inicia la batalla para todos"}},
+        {"Waiting for the host to commence...", {"Ожидание начала боя хостом...", "Esperando al host..."}},
+        {"Support & Bug Reports: warchaossupport@duck.com",
+         {"Поддержка и ошибки: warchaossupport@duck.com", "Soporte y errores: warchaossupport@duck.com"}},
+        {"run the War Chaos Launcher to update, or press U for the download page",
+         {"запустите War Chaos Launcher для обновления, или нажмите U", "ejecuta War Chaos Launcher para actualizar, o pulsa U"}},
+        {"N nation  M strength  F FFA   M cycle strength",
+         {"N нация  M сила  F FFA", "N nación  M fuerza  F FFA"}},
+        {"STATION DESTROYED", {"СТАНЦИЯ УНИЧТОЖЕНА", "ESTACIÓN DESTRUIDA"}},
+        {"ENEMY STATION DESTROYED", {"СТАНЦИЯ ПРОТИВНИКА УНИЧТОЖЕНА", "ESTACIÓN ENEMIGA DESTRUIDA"}},
+        {"READY", {"ГОТОВ", "LISTO"}},
+        {"HANGAR PREVIEW", {"АНГАР", "HANGAR"}},
+        {"CONNECT", {"ПОДКЛЮЧИТЬ", "CONECTAR"}},
+        {"HOST", {"СОЗДАТЬ", "CREAR"}},
+        {"CANCEL", {"ОТМЕНА", "CANCELAR"}},
+        {"ENGINE", {"ДВИГАТЕЛЬ", "MOTOR"}},
+        {"FUSELAGE", {"ФЮЗЕЛЯЖ", "FUSELAJE"}},
+        {"L WING", {"Л. КРЫЛО", "ALA IZQ"}},
+        {"R WING", {"П. КРЫЛО", "ALA DER"}},
+        {"TAIL", {"ХВОСТ", "COLA"}},
 
         // ---- Update/system ----
         {"checking latest version…", {"проверка версии…", "comprobando versión…"}},
@@ -248,11 +310,40 @@ const char* Lookup(const char* english)
 
 } // namespace
 
+// Formatted strings (TextFormat results) can never match the exact table,
+// so the most visible ones carry prefix rules: the leading label swaps and
+// the formatted tail passes through untouched.
+struct PrefixRule { const char* english; const char* translation[2]; };
+constexpr PrefixRule kPrefixRules[] = {
+    {"THUNDER METAL: ", {"ГРОЗОВОЙ МЕТАЛЛ: ", "METAL TRUENO: "}},
+    {"BANDITS DOWN ", {"СБИТО БАНДИТОВ ", "BANDIDOS CAÍDOS "}},
+    {"SCORE ", {"СЧЁТ ", "PUNTOS "}},
+    {"RESEARCH COST: ", {"СТОИМОСТЬ: ", "COSTE: "}},
+    {"VARIANT - INCLUDED WITH ", {"ВАРИАНТ - ВКЛЮЧЁН С ", "VARIANTE - INCLUIDO CON "}},
+    {"TIER ", {"УРОВЕНЬ ", "NIVEL "}},
+    {"FUEL ", {"ТОПЛИВО ", "COMBUSTIBLE "}},
+    {"WAVE ", {"ВОЛНА ", "OLEADA "}},
+};
+
 const char* WcTranslate(const char* english)
 {
     if (english == nullptr) return english;
     if (g_language == WC_LANG_ENGLISH) return english;
-    return Lookup(english);
+    const char* exact = Lookup(english);
+    if (exact != english) return exact;
+    size_t len = strlen(english);
+    for (const PrefixRule& rule : kPrefixRules)
+    {
+        size_t plen = strlen(rule.english);
+        if (len > plen && strncmp(english, rule.english, plen) == 0)
+        {
+            static thread_local char composed[512];
+            const char* tr = rule.translation[g_language - 1];
+            snprintf(composed, sizeof(composed), "%s%s", tr, english + plen);
+            return composed;
+        }
+    }
+    return english;
 }
 
 void WcDrawTextImpl(const char* text, int posX, int posY, int fontSize, Color color)
