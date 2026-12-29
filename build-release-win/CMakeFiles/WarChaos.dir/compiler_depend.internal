@@ -3,6 +3,7 @@
 
 CMakeFiles/WarChaos.dir/src/client/audio.cpp.obj
  /Applications/ww2-dogfight/src/client/audio.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -452,6 +453,7 @@ CMakeFiles/WarChaos.dir/src/client/audio.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/client/main.cpp.obj
  /Applications/ww2-dogfight/src/client/main.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -901,6 +903,7 @@ CMakeFiles/WarChaos.dir/src/client/main.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/client/menus.cpp.obj
  /Applications/ww2-dogfight/src/client/menus.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -1350,6 +1353,7 @@ CMakeFiles/WarChaos.dir/src/client/menus.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/client/render.cpp.obj
  /Applications/ww2-dogfight/src/client/render.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -1799,6 +1803,7 @@ CMakeFiles/WarChaos.dir/src/client/render.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/game/net.cpp.obj
  /Applications/ww2-dogfight/src/game/net.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -2248,6 +2253,7 @@ CMakeFiles/WarChaos.dir/src/game/net.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.obj
  /Applications/ww2-dogfight/src/game/sim_aircraft.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -2697,6 +2703,7 @@ CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.obj
  /Applications/ww2-dogfight/src/game/sim_tank.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
  /Applications/ww2-dogfight/vendor/win64/include/raymath.h
@@ -3146,6 +3153,7 @@ CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.obj
 
 CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.obj
  /Applications/ww2-dogfight/src/shared/gamedata.cpp
+ /Applications/ww2-dogfight/build-release-win/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/include/nlohmann/json.hpp
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h
