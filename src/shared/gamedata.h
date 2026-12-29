@@ -1,5 +1,6 @@
 #pragma once
 
+#include <version.h>  // CMake-generated single version source — see version.h.in
 #include "raylib.h"
 #define RAYMATH_STATIC_INLINE
 #include "raymath.h"
@@ -1990,7 +1991,7 @@ enum class GameScreen
 
 
 // Game version displayed on menus.
-constexpr const char* kGameVersion = "v0.4.0";
+constexpr const char* kGameVersion = WC_VERSION_TAG;
 
 // Tutorial screen drawing.
 void DrawTutorialScreen(int screenWidth, int screenHeight, const std::string& callsign);

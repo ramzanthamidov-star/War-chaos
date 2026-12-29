@@ -3089,10 +3089,17 @@ int main(int argc, char** argv)
                 Vector3 velocity = boreDirection*aimVelocity;
                 Vector3 sample = muzzle;
                 float stepTime = 0.011f;
+                // The marcher now always lands somewhere: a tank, cover, the
+                // dirt, or max travel — the crosshair projects wherever the
+                // shell genuinely ends up instead of trusting screen centre.
+                aimedPoint = muzzle + boreDirection*800.0f;
+                aimedTravel = 800.0f;
                 for (int step = 0; step < 160 && aimedTank == nullptr; ++step)
                 {
                     velocity.y -= 9.8f*stepTime;
                     sample += velocity*stepTime;
+                    aimedPoint = sample;
+                    aimedTravel = Vector3Distance(sample, muzzle);
                     if (sample.y <= 0.0f) break;
                     bool blockedByCover = false;
                     for (const TankObstacle& obstacle : tankObstacles)
@@ -3112,8 +3119,6 @@ int main(int argc, char** argv)
                         if (fabsf(hitX) > candidateSpec.width*0.68f || fabsf(hitZ) > candidateSpec.length*0.6f) continue;
                         if (relative.y < -0.1f || relative.y > 2.9f) continue;
                         aimedTank = &candidate;
-                        aimedPoint = sample;
-                        aimedTravel = Vector3Distance(sample, muzzle);
                         break;
                     }
                 }
@@ -3147,19 +3152,44 @@ int main(int argc, char** argv)
             Color crossColor = hitMarkerTimer > 0.0f ? Color{255, 240, 150, 255} : Color{235, 240, 235, 215};
             if (penVerdictKnown && hitMarkerTimer <= 0.0f)
                 crossColor = penVerdictYes ? Color{90, 235, 110, 235} : Color{235, 70, 60, 235};
-            DrawCircleLines(cx, cy, 12, crossColor);
-            DrawLine(cx - 22, cy, cx - 7, cy, crossColor);
-            DrawLine(cx + 7, cy, cx + 22, cy, crossColor);
-            DrawLine(cx, cy - 22, cx, cy - 7, crossColor);
-            DrawLine(cx, cy + 7, cx, cy + 22, crossColor);
-            DrawCircle(cx, cy, 1.8f, crossColor);
-            // Drop reference: each tick below centre is roughly 200m more range for
-            // a typical 800m/s gun.
-            DrawText(". . .", cx - 6, cy + 30, 14, Color{230, 235, 230, 120});
+
+            // TRUE-AIM crosshair: projected where the shell actually lands —
+            // bore direction, gravity drop, third-person parallax and the
+            // turret's slew lag all accounted for. What you see is what you hit.
+            int ax = cx;
+            int ay = cy;
+            {
+                // GetWorldToScreen mirrors points behind the camera — gate on
+                // the view-direction dot product before trusting the projection.
+                Vector3 camForward = SafeNormalize(camera.target - camera.position, {0.0f, 0.0f, -1.0f});
+                float ahead = Vector3DotProduct(aimedPoint - camera.position, camForward);
+                if (ahead > 2.0f)
+                {
+                    Vector2 impactScreen = GetWorldToScreen(aimedPoint, camera);
+                    if (impactScreen.x > -400.0f && impactScreen.x < screenWidth + 400.0f
+                        && impactScreen.y > -400.0f && impactScreen.y < screenHeight + 400.0f)
+                    {
+                        ax = static_cast<int>(impactScreen.x);
+                        ay = static_cast<int>(impactScreen.y);
+                    }
+                }
+            }
+            // Small camera-centre reference pip — where the turret is being
+            // asked to go. The crosshair is where the gun currently IS.
+            DrawCircle(cx, cy, 2.2f, Color{235, 240, 235, 110});
+            DrawCircleLines(ax, ay, 12, crossColor);
+            DrawLine(ax - 22, ay, ax - 7, ay, crossColor);
+            DrawLine(ax + 7, ay, ax + 22, ay, crossColor);
+            DrawLine(ax, ay - 22, ax, ay - 7, crossColor);
+            DrawLine(ax, ay + 7, ax, ay + 22, crossColor);
+            DrawCircle(ax, ay, 1.8f, crossColor);
+            // Range readout to the real impact point — replaces the old fixed
+            // drop ticks with the number that actually matters.
+            DrawText(TextFormat("%dm", static_cast<int>(aimedTravel)), ax + 18, ay + 12, 13, Color{230, 235, 230, 140});
             if (penVerdictKnown && hitMarkerTimer <= 0.0f && ricochetTimer <= 0.0f)
             {
                 int w = MeasureText(damageReadout, 15);
-                DrawText(damageReadout, cx - w/2, cy + 46, 15, crossColor);
+                DrawText(damageReadout, ax - w/2, ay + 46, 15, crossColor);
             }
 
             // --- Kill banner: big red TARGET DESTROYED plus the post-mortem of

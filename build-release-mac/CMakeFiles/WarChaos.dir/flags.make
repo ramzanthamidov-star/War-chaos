@@ -4,7 +4,7 @@
 # compile CXX with /usr/bin/c++
 CXX_DEFINES = -DGRAPHICS_API_OPENGL_33 -DPLATFORM_DESKTOP
 
-CXX_INCLUDES = -I/Applications/ww2-dogfight/vendor/include -I/opt/homebrew/opt/raylib/include
+CXX_INCLUDES = -I/Applications/ww2-dogfight/vendor/include -I/Applications/ww2-dogfight/build-release-mac/generated -I/opt/homebrew/opt/raylib/include
 
 CXX_FLAGSarm64 = -O2 -DNDEBUG -std=gnu++17 -arch arm64 -Wall -Wextra -Wpedantic -Wno-missing-field-initializers
 

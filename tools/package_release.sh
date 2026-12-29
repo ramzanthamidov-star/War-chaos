@@ -1,8 +1,19 @@
 #!/bin/bash
-# Package the four v0.4.0 release archives from the clean release builds.
+# Package the four release archives from the clean release builds.
 # Layout matches the auto-updater contract in version.json.
 set -e
 cd "$(dirname "$0")/.."
+
+# Version consistency gate: the package must never ship with version.json
+# disagreeing with the CMake project version — that drift is what made a
+# 0.5.0 build introduce itself as v0.4.0.
+CMAKE_VER=$(grep -oE 'project\(WarChaos LANGUAGES CXX VERSION [0-9.]+' CMakeLists.txt | grep -oE '[0-9.]+$')
+JSON_VER=$(python3 -c "import json; print(json.load(open('version.json'))['version'])")
+if [ "$CMAKE_VER" != "$JSON_VER" ]; then
+    echo "VERSION MISMATCH: CMakeLists=$CMAKE_VER version.json=$JSON_VER — bump them together" >&2
+    exit 1
+fi
+echo "packaging v$CMAKE_VER (version.json agrees)"
 rm -f WarChaos-mac.zip WarChaos-windows.zip Launcher_Mac.zip Launcher_Win.zip
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT

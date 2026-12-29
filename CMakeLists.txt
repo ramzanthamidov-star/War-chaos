@@ -3,6 +3,11 @@ project(WarChaos LANGUAGES CXX VERSION 0.5.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Single source of truth for version strings: client, launcher and bundle
+# metadata all derive from the project() version above — drift between them
+# is what made a 0.5.0 client introduce itself as v0.4.0.
+configure_file(${CMAKE_SOURCE_DIR}/src/shared/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
 set(CMAKE_CXX_EXTENSIONS ON)
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
 set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
@@ -15,7 +20,7 @@ find_package(raylib CONFIG REQUIRED)
 
 function(link_raylib_library target_name)
     # nlohmann/json.hpp is a header-only JSON parser vendored under vendor/include.
-    target_include_directories(${target_name} PRIVATE "${CMAKE_SOURCE_DIR}/vendor/include")
+    target_include_directories(${target_name} PRIVATE "${CMAKE_SOURCE_DIR}/vendor/include" "${CMAKE_BINARY_DIR}/generated")
     if(APPLE AND EXISTS "/opt/homebrew/opt/raylib/lib/libraylib.a")
         target_include_directories(${target_name} PRIVATE "/opt/homebrew/opt/raylib/include")
         target_compile_definitions(${target_name} PRIVATE PLATFORM_DESKTOP GRAPHICS_API_OPENGL_33)
@@ -94,7 +99,7 @@ if(APPLE)
     <key>CFBundleName</key><string>War Chaos Launcher</string>
     <key>CFBundleDisplayName</key><string>War Chaos Launcher</string>
     <key>CFBundleIdentifier</key><string>com.warchaos.launcher</string>
-    <key>CFBundleVersion</key><string>0.5.0</string>
+    <key>CFBundleVersion</key><string>WC_VERSION_PLACEHOLDER</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
@@ -102,6 +107,11 @@ if(APPLE)
 </dict>
 </plist>
 ]=])
+    # The bracket literal above cannot expand variables — splice the project
+    # version in at configure time so the bundle metadata tracks releases.
+    file(READ "${CMAKE_BINARY_DIR}/Info.plist.in" PLIST_TEMPLATE)
+    string(REPLACE "WC_VERSION_PLACEHOLDER" "${WarChaos_VERSION}" PLIST_TEMPLATE "${PLIST_TEMPLATE}")
+    file(WRITE "${CMAKE_BINARY_DIR}/Info.plist.in" "${PLIST_TEMPLATE}")
     add_custom_command(TARGET WarChaosLauncher POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${APP_DIR}/Contents/MacOS/audio"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/Info.plist.in" "${APP_DIR}/Contents/Info.plist"

@@ -1,6 +1,7 @@
 CMakeFiles/WarChaosLauncher.dir/src/launcher/main.cpp.o: \
   /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json \
   /Applications/ww2-dogfight/src/launcher/main.cpp \
+  /Applications/ww2-dogfight/build-release-mac/generated/version.h \
   /opt/homebrew/opt/raylib/include/raylib.h \
   /Library/Developer/CommandLineTools/usr/lib/clang/21/include/stdarg.h \
   /Library/Developer/CommandLineTools/usr/lib/clang/21/include/__stdarg_header_macro.h \

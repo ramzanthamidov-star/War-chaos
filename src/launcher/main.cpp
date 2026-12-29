@@ -4,6 +4,7 @@
 // The launcher is deliberately free of any game simulation / rendering /
 // physics code — it only downloads, extracts and launches the client.
 // Music and updater are portable; process launch is guarded per platform.
+#include <version.h>  // CMake-generated — see src/shared/version.h.in
 #include <raylib.h>
 #include <raymath.h>
 #include <cmath>
@@ -412,9 +413,10 @@ static std::string JsonString(const std::string& json, const std::string& key)
     return json.substr(pos + 1, end - pos - 1);
 }
 
-// Version embedded in this launcher binary. version.json carries the latest
-// available launcher version independently of the game client version.
-constexpr const char* kLauncherVersion = "0.5.0";
+// Version embedded in this launcher binary, generated from the CMake project
+// version so client and launcher can never drift apart again. version.json
+// carries the latest available launcher version independently.
+constexpr const char* kLauncherVersion = WC_VERSION_STRING;
 
 static bool WriteTextFile(const std::string& path, const std::string& content)
 {
@@ -699,6 +701,7 @@ int main(int argc, char** argv)
     std::string clientUrl;
     std::string launcherUrl;
     std::string versionStr = "0.5.0";
+    std::string installed;
     std::string remoteLauncherVersion;
     bool gameUpdateAvailable = false;
     bool launcherUpdateAvailable = false;
@@ -789,7 +792,6 @@ int main(int argc, char** argv)
         clientUrl = JsonString(versionJson, clientKey);
         launcherUrl = JsonString(versionJson, launcherUrlKey);
 
-        std::string installed;
         {
             std::ifstream vf(binDir + "/.launcher-version");
             if (vf) std::getline(vf, installed);
@@ -1298,8 +1300,11 @@ int main(int argc, char** argv)
                  {150, 120, 88, 220});
         DrawRectangle(w / 2 - 260, static_cast<int>(h * 0.16f) + 146, 520, 2, {140, 90, 40, 170});
 
-        // Version / update status.
-        DrawText(TextFormat("v%s  %s", versionStr.c_str(), updateStatus.c_str()),
+        // Version / update status: what is installed locally next to what the
+        // release channel offers — the pair is the only honest answer to
+        // "did my update actually take?".
+        const std::string installedDisplay = installed.empty() ? std::string("none") : installed;
+        DrawText(TextFormat("installed v%s    latest v%s    %s", installedDisplay.c_str(), versionStr.c_str(), updateStatus.c_str()),
                  20, h - 30, 13, {110, 100, 88, 200});
 
         // Update choice, live download progress, extraction and restart states.

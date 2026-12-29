@@ -3,6 +3,7 @@
 
 CMakeFiles/WarChaos.dir/src/client/audio.cpp.o
  /Applications/ww2-dogfight/src/client/audio.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -884,6 +885,7 @@ CMakeFiles/WarChaos.dir/src/client/audio.cpp.o
 
 CMakeFiles/WarChaos.dir/src/client/main.cpp.o
  /Applications/ww2-dogfight/src/client/main.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -1765,6 +1767,7 @@ CMakeFiles/WarChaos.dir/src/client/main.cpp.o
 
 CMakeFiles/WarChaos.dir/src/client/menus.cpp.o
  /Applications/ww2-dogfight/src/client/menus.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -2646,6 +2649,7 @@ CMakeFiles/WarChaos.dir/src/client/menus.cpp.o
 
 CMakeFiles/WarChaos.dir/src/client/render.cpp.o
  /Applications/ww2-dogfight/src/client/render.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -3527,6 +3531,7 @@ CMakeFiles/WarChaos.dir/src/client/render.cpp.o
 
 CMakeFiles/WarChaos.dir/src/game/net.cpp.o
  /Applications/ww2-dogfight/src/game/net.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -4415,6 +4420,7 @@ CMakeFiles/WarChaos.dir/src/game/net.cpp.o
 
 CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.o
  /Applications/ww2-dogfight/src/game/sim_aircraft.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -5296,6 +5302,7 @@ CMakeFiles/WarChaos.dir/src/game/sim_aircraft.cpp.o
 
 CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.o
  /Applications/ww2-dogfight/src/game/sim_tank.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
@@ -6177,6 +6184,7 @@ CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.o
 
 CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.o
  /Applications/ww2-dogfight/src/shared/gamedata.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Applications/ww2-dogfight/src/shared/gamedata.h
  /Applications/ww2-dogfight/vendor/include/nlohmann/json.hpp
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json

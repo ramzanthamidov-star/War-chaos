@@ -3,6 +3,7 @@
 
 CMakeFiles/WarChaosLauncher.dir/src/launcher/main.cpp.o
  /Applications/ww2-dogfight/src/launcher/main.cpp
+ /Applications/ww2-dogfight/build-release-mac/generated/version.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/Availability.h
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/AvailabilityInternal.h

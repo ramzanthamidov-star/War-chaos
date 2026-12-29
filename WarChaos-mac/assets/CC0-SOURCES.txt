@@ -1,0 +1,50 @@
+Ground texture assets
+
+Downloaded from Poly Haven (https://polyhaven.com/). Poly Haven distributes these
+texture assets under Creative Commons Zero (CC0 1.0 Universal):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+- grass_ground_diff_1k.png (converted locally from the downloaded CC0 JPEG)
+  Asset: Grass Ground
+  Author: Charlotte Baglioni
+  Source: https://polyhaven.com/a/grass_ground
+
+- farm_soil_diff_1k.png (converted locally from the downloaded CC0 JPEG)
+  Asset: Farm Soil
+  Source: https://polyhaven.com/a/farm_soil
+
+- asphalt_02_diff_1k.png (converted locally from the downloaded CC0 JPEG)
+  Asset: Asphalt 02
+  Source: https://polyhaven.com/a/asphalt_02
+
+CC0 does not require attribution, but source information is retained here for
+provenance and future maintenance.
+
+Procedural low-poly building models
+
+The GLB files in assets/models/buildings/ (hangar, radar tower, bunker,
+city block and factory) are original procedural meshes generated specifically
+for War Chaos by tools/generate_buildings.py. No third-party mesh data is
+included. Cognition / the War Chaos project dedicates these generated building
+models to the public domain under Creative Commons Zero (CC0 1.0 Universal):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Music assets
+
+Downloaded from OpenGameArt.org, both released under Creative Commons Zero
+(CC0 1.0 Universal): https://creativecommons.org/publicdomain/zero/1.0/
+
+- music/march2.ogg
+  Track: "Some Militaristic Tune" (orchestral brass/drums march, menu music)
+  Author: Spring Spring
+  Source: https://opengameart.org/content/some-militaristic-tune
+
+- music/the_final_battle.ogg
+  Track: "The Final Battle" (orchestral battle score, combat music)
+  Author: skrjablin
+  Source: https://opengameart.org/content/the-final-battle
+
+Logo artwork
+
+- logo.png / icon.icns — generated procedurally in-repository by
+  tools/generate_logo.py (no external art assets); repository original work.

@@ -106,60 +106,71 @@ airR = airL.rotate(-8, resample=Image.BICUBIC, expand=False)
 axc, ayc = int(S*0.80), int(S*0.17)
 scene.alpha_composite(airR, (int(axc - AS), int(ayc - AS)))
 
-# Missile geometry: flash at muzzle tip, missile climbing toward aircraft
+# Shell geometry: flash at the muzzle, a small tracer-hot shell already
+# partway along its arc toward the aircraft — a dart, not a lance.
 dxs, dys = axc - mx, ayc - my
-miss_angle = math.degrees(math.atan2(dys, dxs))
-mlen = math.hypot(dxs, dys)*0.58
-W = int(mlen*1.7); H = int(mlen*0.62)
-miss = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-md = ImageDraw.Draw(miss)
-my0 = H/2
-bw2 = 15*sc
-bx0, bx1 = H*0.58, H*0.58 + mlen
-# smoke trail
-for i in range(12):
-    t = i/11
-    sxv = bx0 - 8 - t*mlen*0.32
-    rad = (8 + t*36)*sc
-    alpha = int(150*(1-t)**1.5) + 14
-    md.ellipse([sxv-rad, my0-rad*0.7, sxv+rad, my0+rad*0.7], fill=(232, 226, 220, alpha))
-# body
-md.rounded_rectangle([bx0, my0-bw2/2, bx1, my0+bw2/2], radius=bw2/2, fill=(34, 30, 38, 255))
-# nose ogive
-md.polygon([(bx1-2, my0-bw2/2), (bx1 + 62*sc, my0), (bx1-2, my0+bw2/2)], fill=(28, 24, 32, 255))
-# rear + mid fins
-fin = 24*sc
-md.polygon([(bx0+4, my0-bw2/2), (bx0+2, my0-bw2/2-fin), (bx0+32*sc, my0-bw2/2)], fill=(24, 20, 28, 255))
-md.polygon([(bx0+4, my0+bw2/2), (bx0+2, my0+bw2/2+fin), (bx0+32*sc, my0+bw2/2)], fill=(24, 20, 28, 255))
-md.polygon([(bx1-104*sc, my0-bw2/2), (bx1-78*sc, my0-bw2/2-fin*0.6), (bx1-52*sc, my0-bw2/2)], fill=(24, 20, 28, 255))
-md.polygon([(bx1-104*sc, my0+bw2/2), (bx1-78*sc, my0+bw2/2+fin*0.6), (bx1-52*sc, my0+bw2/2)], fill=(24, 20, 28, 255))
-# exhaust flame
-for ln, col in [(110, (255, 90, 20, 160)), (72, (255, 160, 50, 200)), (40, (255, 230, 150, 255))]:
-    l = ln*sc
-    md.polygon([(bx0+2, my0-bw2*0.32), (bx0 - l, my0), (bx0+2, my0+bw2*0.32)], fill=col)
-md.line([(bx0+6, my0-bw2/2+1.5), (bx1, my0-bw2/2+1.5)], fill=(255, 160, 80, 210), width=int(2.5*sc))
-# WAR CHAOS stencil
-try:
-    font = ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Black.ttf', 100)
-except Exception:
-    font = ImageFont.load_default()
-tl = Image.new('RGBA', (1600, 160), (0, 0, 0, 0))
-td = ImageDraw.Draw(tl)
-td.text((8, 20), 'WAR CHAOS', font=font, fill=(255, 208, 110, 255))
-bbox = tl.getbbox()
-tl = tl.crop(bbox)
-target_w = int((bx1 - bx0) * 0.80)
-th = int(bw2*1.35)
-tl = tl.resize((target_w, th), Image.LANCZOS)
-miss.alpha_composite(tl, (int(bx0 + (bx1-bx0)*0.10), int(my0 - th/2)))
+pathlen = math.hypot(dxs, dys)
+ux, uy = dxs/pathlen, dys/pathlen          # along the trajectory
+pxv, pyv = -uy, ux                          # perpendicular
 
-miss_rot = miss.rotate(-miss_angle, resample=Image.BICUBIC, expand=True)
-ang_rad = math.radians(miss_angle)
-tail_x, tail_y = mx + dxs*0.05, my + dys*0.05
-lcx, lcy = W/2, H/2
-ox = tail_x + math.cos(ang_rad)*(lcx - bx0) - math.sin(ang_rad)*(lcy - my0) - miss_rot.width/2
-oy = tail_y + math.sin(ang_rad)*(lcx - bx0) + math.cos(ang_rad)*(lcy - my0) - miss_rot.height/2
-scene.alpha_composite(miss_rot, (int(ox), int(oy)))
+shell_layer = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+sd2 = ImageDraw.Draw(shell_layer)
+
+# smoke trail: puffs from the muzzle chasing the shell up the first half
+for i in range(14):
+    t = i/13
+    frac = 0.06 + t*0.44
+    sxv, syv = mx + dxs*frac, my + dys*frac
+    rad = (7 + t*30)*sc
+    alpha = int(140*t**1.2) + 16
+    sd2.ellipse([sxv-rad, syv-rad*0.72, sxv+rad, syv+rad*0.72], fill=(232, 226, 220, alpha))
+
+# tracer streak: a hot fading line immediately behind the shell
+tail_frac, head_frac = 0.30, 0.56
+for seg in range(10):
+    t0 = tail_frac + (head_frac - tail_frac)*seg/10
+    t1 = tail_frac + (head_frac - tail_frac)*(seg+1)/10
+    x0, y0 = mx + dxs*t0, my + dys*t0
+    x1, y1 = mx + dxs*t1, my + dys*t1
+    heat = seg/9
+    col = (255, int(120 + 100*heat), int(40 + 60*heat), int(60 + 150*heat))
+    sd2.line([(x0, y0), (x1, y1)], fill=col, width=int((3 + 7*heat)*sc))
+
+# the shell itself at 56–68% along the path: slender, hot, copper-banded
+s0, s1 = 0.56, 0.68
+bx0, by0 = mx + dxs*s0, my + dys*s0
+bx1, by1 = mx + dxs*s1, my + dys*s1
+bw2 = 10*sc
+nx, ny = mx + dxs*(s1 + 0.045), my + dys*(s1 + 0.045)   # nose ogive tip
+# body
+sd2.polygon([
+    (bx0 + pxv*bw2, by0 + pyv*bw2),
+    (bx1 + pxv*bw2, by1 + pyv*bw2),
+    (bx1 - pxv*bw2, by1 - pyv*bw2),
+    (bx0 - pxv*bw2, by0 - pyv*bw2)], fill=(52, 36, 30, 255))
+# nose ogive
+sd2.polygon([
+    (bx1 + pxv*bw2, by1 + pyv*bw2),
+    (nx, ny),
+    (bx1 - pxv*bw2, by1 - pyv*bw2)], fill=(64, 42, 32, 255))
+# copper driving bands across the body
+for bt in (0.18, 0.38):
+    cxv, cyv = bx0 + (bx1-bx0)*bt, by0 + (by1-by0)*bt
+    sd2.line([(cxv + pxv*bw2, cyv + pyv*bw2), (cxv - pxv*bw2, cyv - pyv*bw2)],
+             fill=(232, 160, 90, 255), width=int(4.5*sc))
+# white-hot core line down the body — the tracer burn
+sd2.line([(bx0, by0), (bx1, by1)], fill=(255, 210, 130, 230), width=int(3*sc))
+
+# heat halo blooming around the shell
+halo = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+hd = ImageDraw.Draw(halo)
+hcx, hcy = (bx0+bx1)/2, (by0+by1)/2
+for rad, col in [(46, (255, 120, 30, 60)), (28, (255, 170, 60, 110)), (14, (255, 220, 140, 170))]:
+    rr = rad*sc
+    hd.ellipse([hcx-rr*1.8, hcy-rr, hcx+rr*1.8, hcy+rr], fill=col)
+halo = halo.filter(ImageFilter.GaussianBlur(6))
+scene.alpha_composite(halo)
+scene.alpha_composite(shell_layer)
 
 # Muzzle flash at barrel tip
 flash = Image.new('RGBA', (S, S), (0, 0, 0, 0))
