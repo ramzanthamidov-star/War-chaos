@@ -1224,6 +1224,14 @@ int main(int argc, char** argv)
 
             if (launching)
             {
+                // Launch handshake: a fresh single-purpose token proves this
+                // start came through the launcher. The game refuses cold
+                // double-click starts without it — one door into the game.
+                {
+                    std::string tokenPath = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-launch-token";
+                    std::ofstream tokenFile(tokenPath, std::ios::trunc);
+                    if (tokenFile) tokenFile << static_cast<long long>(std::time(nullptr)) << "\n";
+                }
                 // Silence launcher audio while the game runs; the launcher
                 // window stays open and the user can relaunch later.
                 if (musicLoaded) PauseMusicStream(music);

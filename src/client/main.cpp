@@ -1,4 +1,6 @@
 #include "../shared/gamedata.h"
+#include <fstream>
+#include <cstdio>
 
 float g_rescueFade = 0.0f;
 
@@ -242,6 +244,46 @@ int main(int argc, char** argv)
     unsigned int windowFlags = FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE;
     if (screenshotMode) windowFlags |= FLAG_WINDOW_HIDDEN;
     SetConfigFlags(windowFlags);
+    // Launcher handshake: a cold double-click start shows the door instead of
+    // the game. Test harnesses bypass — they are developer instruments, and
+    // the token file simply not existing yet (pre-launcher installs) is a
+    // grace case during the transition.
+    if (!menuTestMode && !stationTestMode && !ordnanceTestMode && !shieldTestMode
+        && !tankTestMode && !takeoffTestMode && !flightTestMode && !screenshotMode)
+    {
+        bool tokenOk = false;
+        std::string tokenPath = std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.war-chaos-launch-token";
+        std::ifstream tokenFile(tokenPath);
+        if (tokenFile)
+        {
+            long long stamp = 0;
+            tokenFile >> stamp;
+            long long now = static_cast<long long>(time(nullptr));
+            if (stamp > 0 && now - stamp < 30) tokenOk = true;
+        }
+        if (!tokenOk)
+        {
+            // One notice frame loop, then out — the player learns the door
+            // is the launcher, not a mystery crash.
+            InitWindow(980, 560, "War Chaos");
+            while (!WindowShouldClose())
+            {
+                BeginDrawing();
+                ClearBackground({10, 10, 12, 255});
+                const char* line1 = "WAR CHAOS IS STARTED THROUGH ITS LAUNCHER";
+                const char* line2 = "open War Chaos Launcher and press PLAY";
+                DrawText(line1, 980/2 - MeasureText(line1, 26)/2, 220, 26, GOLD);
+                DrawText(line2, 980/2 - MeasureText(line2, 18)/2, 270, 18, RAYWHITE);
+                EndDrawing();
+                if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER)) break;
+            }
+            CloseWindow();
+            return 0;
+        }
+        // Consume the token so it cannot be replayed forever.
+        std::remove(tokenPath.c_str());
+    }
+
     InitWindow(initialWidth, initialHeight, "War Chaos");
     rlSetClipPlanes(0.5f, 45000.0f);   // the 36 km battlefield needs a real horizon
     SetTargetFPS(60);
