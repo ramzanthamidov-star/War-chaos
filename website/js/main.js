@@ -23,6 +23,25 @@
   btnMac.href = RELEASES_BASE + "/Launcher_Mac.zip";
   btnWin.href = RELEASES_BASE + "/Launcher_Win.zip";
 
+  // Direct game downloads for players who skip the launcher.
+  var btnMacGame = document.getElementById("btn-mac-game");
+  var btnWinGame = document.getElementById("btn-win-game");
+  if (btnMacGame) btnMacGame.href = RELEASES_BASE + "/WarChaos-mac.zip";
+  if (btnWinGame) btnWinGame.href = RELEASES_BASE + "/WarChaos-windows.zip";
+
+  // Live version readout: proves the site is serving the current release.
+  // The timestamp query defeats CDN caching of version.json.
+  fetch("version.json?t=" + Date.now())
+    .then(function (r) { return r.json(); })
+    .then(function (v) {
+      var line = document.getElementById("version-line");
+      if (line && v.version) line.textContent = "latest release: v" + v.version;
+    })
+    .catch(function () {
+      var line = document.getElementById("version-line");
+      if (line) line.textContent = "";
+    });
+
   // Volume slider.
   slider.addEventListener("input", function () {
     var v = parseFloat(slider.value);

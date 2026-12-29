@@ -875,13 +875,13 @@ void ResetAircraft(Aircraft& aircraft, Vector3 position, float yaw, bool player,
     aircraft.flaresRemaining = GetAircraftSpec(specIndex).propulsion == PropulsionType::Jet ? 24 : 0;
     // Countermeasures/Avionics upgrade (fighter_upgrades line 3) adds flares.
     if (player)
-        aircraft.flaresRemaining += 8*g_fighterUpgrades[specIndex][3];
+        aircraft.flaresRemaining += 8*g_fighterUpgrades[AircraftUnlockBit(specIndex)][3];
     if (HasEnergyShield(GetAircraftSpec(specIndex)))
     {
         // Countermeasures/avionics investment hardens the emitter grid:
         // +25% capacity per line-3 level (60 base -> 105 fully upgraded).
         float cap = kEnergyShieldMax;
-        if (player) cap *= 1.0f + 0.25f*static_cast<float>(g_fighterUpgrades[specIndex][3]);
+        if (player) cap *= 1.0f + 0.25f*static_cast<float>(g_fighterUpgrades[AircraftUnlockBit(specIndex)][3]);
         aircraft.shieldMax = cap;
         aircraft.shield = cap;
     }
@@ -1085,8 +1085,8 @@ void GetTankCamo(Nation nation, Color& base, Color& disruptive)
 // climbing sharply across the eras.
 int GetAircraftUnlockCost(const AircraftSpec& spec)
 {
-    constexpr int tierCosts[] = {0, 15000, 35000, 65000, 100000, 145000, 200000, 270000, 360000, 480000, 630000, 820000, 1050000, 1320000, 1600000, 1950000};
-    int tier = std::clamp(spec.tier, 1, 16);
+    constexpr int tierCosts[] = {0, 15000, 35000, 65000, 100000, 145000, 200000, 270000, 360000, 480000, 630000, 820000, 1050000, 1320000, 1600000, 1950000, 2300000, 2700000, 3150000, 3650000};
+    int tier = std::clamp(spec.tier, 1, 20);
     return tierCosts[tier - 1];
 }
 
@@ -1096,7 +1096,7 @@ bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask)
 {
     if (DeveloperUnlockAll()) return true;
     if (GetAircraftSpec(specIndex).tier == 1) return true;
-    return (unlockedMask & (1ULL << specIndex)) != 0;
+    return (unlockedMask & (1ULL << AircraftUnlockBit(specIndex))) != 0;
 }
 
 
@@ -1128,7 +1128,7 @@ int GetTankUpgradeCost(int specIndex, int line)
 // Fighter upgrade costs mirror the tank system but scale with aircraft tier.
 int GetFighterUpgradeCost(int specIndex, int line)
 {
-    int level = g_fighterUpgrades[specIndex][line];
+    int level = g_fighterUpgrades[AircraftUnlockBit(specIndex)][line];
     if (level >= 3) return 0;   // maxed
     int tier = GetAircraftSpec(specIndex).tier;
     static const int base[4] = {1000, 1400, 900, 800};
@@ -1167,6 +1167,7 @@ void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned 
             for (int i = 0; i < 64*4 && p[i] != 0 && p[i] != '\n'; ++i)
                 g_fighterUpgrades[i/4][i%4] = static_cast<unsigned char>(std::min(3, p[i] - '0'));
         }
+        if (line.rfind("language=", 0) == 0) WcSetLanguage(std::clamp(std::atoi(line.c_str() + 9), 0, WC_LANG_COUNT - 1));
         if (line.rfind("ordnance=", 0) == 0)
         {
             int bombs = 0, rockets = 0;
@@ -1201,6 +1202,7 @@ void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned lo
     file << "\n";
     file << "ordnance=" << std::clamp(g_ordnanceBombs, 0, 999) << "," << std::clamp(g_ordnanceRockets, 0, 999) << "\n";
     file << "tutorial_done=" << (g_tutorialDone ? 1 : 0) << "\n";
+    file << "language=" << WcGetLanguage() << "\n";
 
     // Also push to Supabase when logged into a cloud account (detached, non-blocking).
     if (gCloudLoggedIn && !gCloudUserId.empty())
@@ -1265,4 +1267,116 @@ void UpdateCombatTexts(float dt)
 const std::vector<CombatTextEvent>& GetCombatTexts()
 {
     return g_combatTexts;
+}
+
+// ---------------------------------------------------------------------------
+// In-game update check: the launcher cannot reach players who run the game
+// binary directly, so the game itself asks the release mirror once at startup
+// and surfaces a banner when the mirror carries a newer build. The fetch runs
+// on a worker thread — the login screen never blocks on the network.
+// ---------------------------------------------------------------------------
+#include <thread>
+#include <atomic>
+#include <mutex>
+
+namespace
+{
+
+enum class UpdateProbeState { Idle, Fetching, Current, Outdated, Unreachable };
+
+struct UpdateProbe
+{
+    std::atomic<UpdateProbeState> state{UpdateProbeState::Idle};
+    std::string remoteVersion;
+    std::thread worker;
+};
+
+UpdateProbe& GetUpdateProbe()
+{
+    static UpdateProbe probe;
+    return probe;
+}
+
+int CompareVersionStrings(const std::string& a, const std::string& b)
+{
+    auto numbers = [](const std::string& version)
+    {
+        std::vector<unsigned long long> parts;
+        unsigned long long value = 0;
+        bool inNumber = false;
+        for (char c : version)
+        {
+            if (c >= '0' && c <= '9') { value = value*10 + static_cast<unsigned long long>(c - '0'); inNumber = true; }
+            else if (inNumber) { parts.push_back(value); value = 0; inNumber = false; }
+        }
+        if (inNumber) parts.push_back(value);
+        return parts;
+    };
+    std::vector<unsigned long long> av = numbers(a);
+    std::vector<unsigned long long> bv = numbers(b);
+    size_t count = std::max(av.size(), bv.size());
+    for (size_t i = 0; i < count; ++i)
+    {
+        unsigned long long x = i < av.size() ? av[i] : 0;
+        unsigned long long y = i < bv.size() ? bv[i] : 0;
+        if (x < y) return -1;
+        if (x > y) return 1;
+    }
+    return 0;
+}
+
+} // namespace
+
+void StartUpdateCheck()
+{
+    UpdateProbe& probe = GetUpdateProbe();
+    UpdateProbeState expected = UpdateProbeState::Idle;
+    if (!probe.state.compare_exchange_strong(expected, UpdateProbeState::Fetching)) return;
+
+    probe.worker = std::thread([]()
+    {
+        UpdateProbe& inner = GetUpdateProbe();
+        // Cache-busting query: the Pages CDN keys on the full URL, so a fresh
+        // timestamp parameter always reaches the real file rather than a
+        // minutes-old edge copy.
+        std::string url = std::string("https://ramzanthamidov-star.github.io/War-chaos/version.json?t=")
+            + std::to_string(static_cast<long long>(time(nullptr)));
+        std::string cmd = "curl -sL --connect-timeout 6 --max-time 15 " + ShellQuote(url.c_str()) + " 2>/dev/null";
+        std::string body = CurlCapture(cmd);
+        if (body.empty())
+        {
+            inner.state = UpdateProbeState::Unreachable;
+            return;
+        }
+        std::string remote;
+        try
+        {
+            auto parsed = json::parse(body);
+            remote = parsed.value("version", std::string{});
+        }
+        catch (...) { remote.clear(); }
+        if (remote.empty())
+        {
+            inner.state = UpdateProbeState::Unreachable;
+            return;
+        }
+        inner.remoteVersion = remote;
+        std::string local = kGameVersion;
+        if (!local.empty() && local[0] == 'v') local = local.substr(1);
+        inner.state = CompareVersionStrings(remote, local) > 0 ? UpdateProbeState::Outdated : UpdateProbeState::Current;
+    });
+    probe.worker.detach();
+}
+
+// 0 = still checking or unreachable, 1 = up to date, 2 = update available.
+int UpdateCheckStatus(std::string& remoteVersionOut)
+{
+    UpdateProbe& probe = GetUpdateProbe();
+    remoteVersionOut = probe.remoteVersion;
+    switch (probe.state.load())
+    {
+        case UpdateProbeState::Current: return 1;
+        case UpdateProbeState::Outdated: return 2;
+        default: return 0;
+    }
 }

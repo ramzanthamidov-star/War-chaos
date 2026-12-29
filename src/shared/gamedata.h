@@ -628,13 +628,20 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 30.0f, 2100.0f, 1030.0f, true, "1x 25mm cannon + internal AAMs", 8, 520.0f, 2.7f, 6800.0f, 100.0f}, {0,0,0,0,0,0}},
     {"Tempest F.1", Nation::Britain, 13, "2020s sixth-generation concept", 2026, false, 2.85f, 1.12f, 1.15f, 2.1f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 32.0f, 2200.0f, 1040.0f, true, "1x cannon + hypersonic AAMs", 10, 540.0f, 2.9f, 7600.0f, 105.0f}, {0,0,0,1,0,0}},
-    {"Estriple-1", Nation::Britain, 14, "2040s air dominance concept", 2040, true, 3.05f, 1.16f, 1.18f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Tempest F.2", Nation::Britain, 14, "2030s sixth-generation fighter", 2031, false, 2.92f, 1.13f, 1.16f, 2.15f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 32.0f, 2250.0f, 1042.0f, true, "1x cannon + hypersonic AAMs", 11, 545.0f, 2.95f, 7900.0f, 108.0f}, {0,0,0,1,0,0}},
+    {"Tempest F.2A", Nation::Britain, 15, "2030s strike fighter variant", 2033, true, 2.95f, 1.11f, 1.19f, 2.20f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2280.0f, 1044.0f, true, "1x cannon + hypersonic AAMs", 11, 550.0f, 3.00f, 8100.0f, 110.0f}, {0,0,0,1,0,0}},
+    {"Tempest F.3", Nation::Britain, 16, "2030s interceptor variant", 2036, true, 3.00f, 1.16f, 1.15f, 2.22f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2320.0f, 1046.0f, true, "1x cannon + hypersonic AAMs", 12, 555.0f, 3.05f, 8400.0f, 112.0f}, {0,0,0,1,0,0}},
+    {"GCAP-X Tempest", Nation::Britain, 17, "2030s air dominance prototype", 2038, true, 3.03f, 1.17f, 1.17f, 2.28f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2360.0f, 1048.0f, true, "1x cannon + hypersonic AAMs", 12, 558.0f, 3.08f, 8600.0f, 114.0f}, {0,0,0,1,0,0}},
+    {"Estriple-1", Nation::Britain, 18, "2040s air dominance concept", 2040, true, 3.05f, 1.16f, 1.18f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2400.0f, 1050.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 560.0f, 3.1f, 8800.0f, 115.0f}, {0,0,0,1,0,0}},
-    {"Estriple-1A", Nation::Britain, 15, "2040s stealth interceptor variant", 2042, true, 3.12f, 1.18f, 1.2f, 2.32f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Estriple-1A", Nation::Britain, 19, "2040s stealth interceptor variant", 2042, true, 3.12f, 1.18f, 1.2f, 2.32f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2500.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 575.0f, 3.2f, 9200.0f, 120.0f}, {0,0,0,1,0,0}},
-    {"Estriple-2 Sovereign", Nation::Britain, 16, "2040s air dominance variant", 2045, true, 3.22f, 1.22f, 1.24f, 2.42f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Estriple-2 Sovereign", Nation::Britain, 20, "2040s air dominance variant", 2045, true, 3.22f, 1.22f, 1.24f, 2.42f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 35.0f, 2600.0f, 1060.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 590.0f, 3.35f, 9800.0f, 125.0f}, {0,0,0,1,0,0}},
-
     // United States.
     {"P-40C Warhawk", Nation::UnitedStates, 1, "Tough fighter", 1941, false, 0.96f, 0.92f, 1.12f, 0.9f, WingPlanform::Angular, PropulsionType::Piston,
         {4, 5.4f, 850.0f, 820.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "2x .50 nose + 2x .30 wing"}},
@@ -662,13 +669,20 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2100.0f, 1040.0f, true, "1x 20mm M61A2 + internal AAMs", 8, 525.0f, 2.8f, 7000.0f, 100.0f}, {0,0,0,1,0,0}},
     {"F-35A Lightning", Nation::UnitedStates, 13, "2020s multirole stealth", 2024, false, 2.5f, 1.05f, 1.12f, 2.05f, WingPlanform::Swept, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 30.0f, 2200.0f, 1035.0f, true, "1x 25mm cannon + internal AAMs", 10, 535.0f, 2.85f, 7500.0f, 105.0f}, {0,0,0,1,0,0}},
-    {"F-46", Nation::UnitedStates, 14, "2040s air dominance fighter", 2040, true, 3.1f, 1.2f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
+    {"F-40A", Nation::UnitedStates, 14, "2030s NGAD air dominance fighter", 2031, false, 2.75f, 1.10f, 1.13f, 2.15f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 32.0f, 2250.0f, 1040.0f, true, "1x cannon + hypersonic AAMs", 11, 545.0f, 2.95f, 7900.0f, 108.0f}, {0,0,0,1,0,0}},
+    {"F-40C", Nation::UnitedStates, 15, "2030s multirole stealth variant", 2034, true, 2.85f, 1.12f, 1.14f, 2.20f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2300.0f, 1044.0f, true, "1x cannon + hypersonic AAMs", 11, 550.0f, 3.00f, 8200.0f, 110.0f}, {0,0,0,1,0,0}},
+    {"F-42E", Nation::UnitedStates, 16, "2030s long-range interceptor variant", 2036, true, 2.95f, 1.15f, 1.13f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 33.0f, 2340.0f, 1047.0f, true, "1x cannon + hypersonic AAMs", 12, 555.0f, 3.05f, 8500.0f, 112.0f}, {0,0,0,1,0,0}},
+    {"XF-44 Ghost", Nation::UnitedStates, 17, "2030s stealth prototype", 2038, true, 3.05f, 1.18f, 1.12f, 2.28f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2380.0f, 1049.0f, true, "1x cannon + hypersonic AAMs", 12, 560.0f, 3.10f, 8800.0f, 114.0f}, {0,0,0,1,0,0}},
+    {"F-46", Nation::UnitedStates, 18, "2040s air dominance fighter", 2040, true, 3.1f, 1.2f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2400.0f, 1050.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 565.0f, 3.15f, 9000.0f, 115.0f}, {0,0,0,1,0,0}},
-    {"XF-47 Spectre", Nation::UnitedStates, 15, "2040s stealth fighter variant", 2042, true, 3.18f, 1.2f, 1.22f, 2.35f, WingPlanform::Delta, PropulsionType::Jet,
+    {"XF-47 Spectre", Nation::UnitedStates, 19, "2040s stealth fighter variant", 2042, true, 3.18f, 1.2f, 1.22f, 2.35f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2500.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 580.0f, 3.25f, 9400.0f, 120.0f}, {0,0,0,1,0,0}},
-    {"F-50A Phoenix", Nation::UnitedStates, 16, "2040s air dominance variant", 2045, true, 3.28f, 1.24f, 1.25f, 2.48f, WingPlanform::Delta, PropulsionType::Jet,
+    {"F-50A Phoenix", Nation::UnitedStates, 20, "2040s air dominance variant", 2045, true, 3.28f, 1.24f, 1.25f, 2.48f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 35.0f, 2650.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 600.0f, 3.4f, 10000.0f, 128.0f}, {0,0,0,1,0,0}},
-
     // Soviet Union.
     {"I-16 Type 24", Nation::SovietUnion, 1, "Light turnfighter", 1939, false, 0.86f, 1.18f, 0.84f, 0.72f, WingPlanform::Short, PropulsionType::Piston,
         {4, 3.8f, 1800.0f, 780.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x 7.62mm ShKAS"}},
@@ -696,14 +710,21 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2100.0f, 1045.0f, true, "1x 30mm GSh-30-1 + advanced AAMs", 10, 525.0f, 2.75f, 7000.0f, 100.0f}, {0,0,0,1,0,0}},
     {"Su-57A Felon", Nation::SovietUnion, 13, "2020s stealth fighter", 2025, false, 2.8f, 1.12f, 1.1f, 2.1f, WingPlanform::Swept, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2200.0f, 1050.0f, true, "1x 30mm cannon + internal AAMs", 10, 535.0f, 2.85f, 7500.0f, 105.0f}, {0,0,0,1,0,0}},
-    {"Su-109", Nation::SovietUnion, 14, "2040s super-interceptor", 2040, true, 3.2f, 1.1f, 1.2f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Su-67", Nation::SovietUnion, 14, "2030s stealth superfighter", 2031, false, 2.90f, 1.12f, 1.13f, 2.15f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 34.0f, 2250.0f, 1052.0f, true, "1x 30mm cannon + hypersonic AAMs", 11, 545.0f, 2.90f, 7900.0f, 108.0f}, {0,0,0,1,0,0}},
+    {"Su-67M", Nation::SovietUnion, 15, "2030s strike fighter variant", 2034, true, 2.98f, 1.11f, 1.16f, 2.20f, WingPlanform::Swept, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 35.0f, 2300.0f, 1054.0f, true, "1x 30mm cannon + hypersonic AAMs", 11, 550.0f, 2.95f, 8200.0f, 110.0f}, {0,0,0,1,0,0}},
+    {"Su-71", Nation::SovietUnion, 16, "2030s super-interceptor variant", 2036, true, 3.08f, 1.13f, 1.15f, 2.24f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 35.0f, 2340.0f, 1056.0f, true, "1x 30mm cannon + hypersonic AAMs", 12, 555.0f, 3.00f, 8600.0f, 112.0f}, {0,0,0,1,0,0}},
+    {"Su-109E", Nation::SovietUnion, 17, "2030s interceptor prototype", 2038, true, 3.15f, 1.10f, 1.18f, 2.28f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2380.0f, 1058.0f, true, "1x 30mm cannon + hypersonic AAMs", 12, 560.0f, 3.05f, 8900.0f, 114.0f}, {0,0,0,1,0,0}},
+    {"Su-109", Nation::SovietUnion, 18, "2040s super-interceptor", 2040, true, 3.2f, 1.1f, 1.2f, 2.25f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2400.0f, 1055.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 560.0f, 3.0f, 9200.0f, 115.0f}, {0,0,0,1,0,0}},
-    {"Su-75 Checkmate-X", Nation::SovietUnion, 15, "2040s stealth fighter variant", 2042, true, 3.12f, 1.19f, 1.21f, 2.32f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Su-75 Checkmate-X", Nation::SovietUnion, 19, "2040s stealth fighter variant", 2042, true, 3.12f, 1.19f, 1.21f, 2.32f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 36.0f, 2500.0f, 1060.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 575.0f, 3.15f, 9400.0f, 120.0f}, {0,0,0,1,0,0}},
-    {"Su-109M2", Nation::SovietUnion, 16, "2040s super-interceptor variant", 2045, true, 3.24f, 1.23f, 1.25f, 2.45f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Su-109M2", Nation::SovietUnion, 20, "2040s super-interceptor variant", 2045, true, 3.24f, 1.23f, 1.25f, 2.45f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 37.0f, 2600.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 595.0f, 3.3f, 9900.0f, 126.0f}, {0,0,0,1,0,0}},
-
-    // Axis: real aircraft first, then clearly-marked alternate-history designs.
+    // Axis.
     {"Bf 109 E-4", Nation::Axis, 1, "Energy fighter", 1939, false, 1.0f, 1.02f, 0.92f, 0.92f, WingPlanform::Angular, PropulsionType::Piston,
         {2, 4.8f, 1200.0f, 760.0f, true, 2, 24.0f, 540.0f, 600.0f, false, "2x 20mm MG FF + 2x MG 17"}},
     {"A6M3 Zero", Nation::Axis, 2, "Light turnfighter", 1942, false, 0.96f, 1.23f, 0.76f, 0.9f, WingPlanform::Elliptical, PropulsionType::Piston,
@@ -730,19 +751,50 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2150.0f, 1045.0f, true, "[ALT] 1x 30mm cannon + internal AAMs", 8, 525.0f, 2.75f, 7100.0f, 100.0f}, {0,0,0,1,1,0}},
     {"Fw 1000 Wotan", Nation::Axis, 13, "[ALT] 2020s air dominance fighter", 2026, true, 2.9f, 1.14f, 1.12f, 2.15f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 40.0f, 2300.0f, 1050.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 10, 540.0f, 2.9f, 7800.0f, 110.0f}, {0,0,0,1,1,0}},
-    {"FT1 Flying Tiger", Nation::Axis, 14, "[ALT] 2040s air dominance fighter", 2040, true, 3.15f, 1.22f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
+    {"Fw 1100 Adler", Nation::Axis, 14, "[ALT] 2030s air dominance fighter", 2031, true, 2.95f, 1.15f, 1.13f, 2.18f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 40.0f, 2320.0f, 1052.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 11, 548.0f, 2.95f, 8000.0f, 110.0f}, {0,0,0,1,1,0}},
+    {"Fw 1100A Adler", Nation::Axis, 15, "[ALT] 2030s strike fighter variant", 2034, true, 3.00f, 1.16f, 1.14f, 2.22f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 41.0f, 2360.0f, 1054.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 11, 552.0f, 3.00f, 8300.0f, 112.0f}, {0,0,0,1,1,0}},
+    {"Ta 900 Kranich", Nation::Axis, 16, "[ALT] 2030s high-speed interceptor variant", 2036, true, 3.05f, 1.18f, 1.13f, 2.26f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 41.0f, 2400.0f, 1056.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 556.0f, 3.05f, 8600.0f, 113.0f}, {0,0,0,1,1,0}},
+    {"FT-0 Versuchstiger", Nation::Axis, 17, "[ALT] 2030s air dominance prototype", 2038, true, 3.10f, 1.20f, 1.14f, 2.29f, WingPlanform::Delta, PropulsionType::Jet,
+        {0, 0.0f, 0.0f, 0.0f, false, 1, 42.0f, 2430.0f, 1058.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 560.0f, 3.10f, 8800.0f, 115.0f}, {0,0,0,1,1,0}},
+    {"FT1 Flying Tiger", Nation::Axis, 18, "[ALT] 2040s air dominance fighter", 2040, true, 3.15f, 1.22f, 1.15f, 2.3f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2450.0f, 1050.0f, true, "[ALT] 1x 30mm cannon + hypersonic AAMs", 12, 565.0f, 3.2f, 9000.0f, 118.0f}, {0,0,0,1,1,0}},
-    {"FT1A Flying Tiger", Nation::Axis, 15, "[ALT] 2040s stealth fighter variant", 2042, true, 3.15f, 1.21f, 1.2f, 2.36f, WingPlanform::Delta, PropulsionType::Jet,
+    {"FT1A Flying Tiger", Nation::Axis, 19, "[ALT] 2040s stealth fighter variant", 2042, true, 3.15f, 1.21f, 1.2f, 2.36f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2550.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 580.0f, 3.3f, 9300.0f, 122.0f}, {0,0,0,1,1,0}},
-    {"FT2 Tigerclaw", Nation::Axis, 16, "[ALT] 2040s air dominance variant", 2045, true, 3.3f, 1.25f, 1.24f, 2.5f, WingPlanform::Delta, PropulsionType::Jet,
+    {"FT2 Tigerclaw", Nation::Axis, 20, "[ALT] 2040s air dominance variant", 2045, true, 3.3f, 1.25f, 1.24f, 2.5f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 39.0f, 2700.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 610.0f, 3.45f, 10000.0f, 130.0f}, {0,0,0,1,1,0}},
 };
 
 
-constexpr int kAircraftsPerNation = 16;
+constexpr int kAircraftsPerNation = 20;
 
 constexpr int kAircraftSpecCount = static_cast<int>(sizeof(kAircraftSpecs)/sizeof(kAircraftSpecs[0]));
-static_assert(kAircraftSpecCount == 64, "aircraft progression masks reserve exactly one bit per aircraft");
+static_assert(kAircraftSpecCount == 80, "aircraft roster is 20 per nation across 4 nations");
+
+// Unlock-bit mapping: bits are a save-file resource and stay stable across
+// roster edits. The original 64 aircraft keep bit == their original table
+// index. The 2030s insertion reuses the four spare bits of the tier-1
+// starters (always unlocked, never consulted) for the four 2030s primaries;
+// the 2030s variants share their primary's bit so a single research unlocks
+// the whole family, and upgrade levels are keyed by bit as well.
+constexpr unsigned char kAircraftUnlockBits[kAircraftSpecCount] = {
+    0,1,2,3,4,5,6,7,8,9,10,11,12,0,0,0,0,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,16,16,16,16,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,32,32,32,32,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,48,48,48,48,61,62,63
+};
+constexpr int kAircraftVariantOwners[kAircraftSpecCount] = {
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,13,13,13,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,33,33,33,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,53,53,53,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,73,73,73,-1,-1,-1
+};
+
+inline int AircraftUnlockBit(int specIndex)
+{
+    return kAircraftUnlockBits[std::clamp(specIndex, 0, kAircraftSpecCount - 1)];
+}
+
+inline int AircraftVariantOwner(int specIndex)
+{
+    return kAircraftVariantOwners[std::clamp(specIndex, 0, kAircraftSpecCount - 1)];
+}
 
 
 struct Basis
@@ -2021,6 +2073,25 @@ enum class GameScreen
 // Game version displayed on menus.
 constexpr const char* kGameVersion = WC_VERSION_TAG;
 
+// In-game update check: fire-and-forget probe of the release mirror, then
+// poll UpdateCheckStatus — 0 checking/unreachable, 1 current, 2 outdated.
+void StartUpdateCheck();
+int UpdateCheckStatus(std::string& remoteVersionOut);
+
 // Tutorial screen drawing.
 void DrawTutorialScreen(int screenWidth, int screenHeight, const std::string& callsign);
 
+
+// ---------------------------------------------------------------------------
+// Internationalisation interception: every DrawText/MeasureText in game code
+// routes through the translation layer. The parentheses-trick (DrawText)(...)
+// still reaches raylib directly where needed (inside i18n.cpp itself).
+// raylib.h is included above, so the macros never touch the library header.
+// ---------------------------------------------------------------------------
+#include "i18n.h"
+// The variadic tail forwards the colour argument verbatim: brace-initialised
+// colours like Color{205, 210, 195, 220} contain commas that naive fixed-arity
+// macros would misread as argument separators. After substitution the tokens
+// form a plain C++ call, where braces need no protection.
+#define DrawText(text, posX, posY, fontSize, ...) WcDrawTextImpl((text), (posX), (posY), (fontSize), __VA_ARGS__)
+#define MeasureText(text, fontSize) WcMeasureTextImpl((text), (fontSize))

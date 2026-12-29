@@ -132,8 +132,8 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
     float agilityMult = 1.0f;     // turn rate multiplier
     if (aircraft.player && !DeveloperUnlockAll())
     {
-        int lvl0 = g_fighterUpgrades[aircraft.specIndex][0];
-        int lvl1 = g_fighterUpgrades[aircraft.specIndex][1];
+        int lvl0 = g_fighterUpgrades[AircraftUnlockBit(aircraft.specIndex)][0];
+        int lvl1 = g_fighterUpgrades[AircraftUnlockBit(aircraft.specIndex)][1];
         engineMult = 1.0f + 0.10f*static_cast<float>(lvl0);
         agilityMult = 1.0f + 0.08f*static_cast<float>(lvl1);
         // Fire-rate multiplier is computed inside FireWeapon.
@@ -410,7 +410,7 @@ void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& 
         float& cooldown = cannon ? aircraft.cannonCooldown : aircraft.machineGunCooldown;
         if (cooldown > 0.0f) return;
         // Weapons & Cannon Cooling upgrade (fighter_upgrades line 2) increases fire rate.
-        float lvl2 = aircraft.player ? static_cast<float>(g_fighterUpgrades[aircraft.specIndex][2]) : 0.0f;
+        float lvl2 = aircraft.player ? static_cast<float>(g_fighterUpgrades[AircraftUnlockBit(aircraft.specIndex)][2]) : 0.0f;
         cooldown = 60.0f/(rpm*(1.0f + 0.12f*lvl2));
         fired = true;
         firedCannon = firedCannon || cannon;
@@ -597,7 +597,7 @@ void UpdateDamageAndFire(Aircraft& aircraft, float dt)
             float shieldCap = aircraft.shieldMax > 0.0f ? aircraft.shieldMax : kEnergyShieldMax;
             // Upgraded emitters also recharge faster: +20% per countermeasures level.
             float regenRate = kEnergyShieldRegenRate;
-            if (aircraft.player) regenRate *= 1.0f + 0.20f*static_cast<float>(g_fighterUpgrades[aircraft.specIndex][3]);
+            if (aircraft.player) regenRate *= 1.0f + 0.20f*static_cast<float>(g_fighterUpgrades[AircraftUnlockBit(aircraft.specIndex)][3]);
             aircraft.shield = std::min(shieldCap, aircraft.shield + regenRate*dt);
         }
     }

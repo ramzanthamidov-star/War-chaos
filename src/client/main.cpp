@@ -188,6 +188,7 @@ int main(int argc, char** argv)
             screenshotPath = argument.substr(13);
         }
         if (argument == "--station-test") stationTestMode = true;
+        if (argument.rfind("--lang=", 0) == 0) WcSetLanguage(std::clamp(atoi(argument.substr(7).c_str()), 0, WC_LANG_COUNT - 1));
         if (argument.rfind("--screenshot-frame=", 0) == 0)
         {
             screenshotCaptureFrame = std::max(1, atoi(argument.substr(19).c_str()));
@@ -402,6 +403,7 @@ int main(int argc, char** argv)
     bool combatMusicActive = false;
 
     SetRandomSeed(static_cast<unsigned int>(GetTime()*1000.0));
+    StartUpdateCheck();
 
     bool anyTestMode = flightTestMode || maneuverTestMode || gunneryTestMode || rollTestMode || combatTestMode
         || stallTestMode || dogfightTestMode || collisionTestMode || debriefTestMode || missileTestMode || chaseViewTestMode || wingTestMode || tankTestMode || stationTestMode;
@@ -709,6 +711,11 @@ int main(int argc, char** argv)
     float playerHitTimer = 0.0f;
     float lossTimer = 0.0f;
     float treeScroll = 0.0f;
+    for (int i = 1; i < argc; ++i)
+    {
+        std::string argument = argv[i];
+        if (argument.rfind("--tree-scroll=", 0) == 0) treeScroll = static_cast<float>(atof(argument.substr(14).c_str()));
+    }
     float tankTreeScroll = 0.0f;
     int score = 0;
 
@@ -1402,6 +1409,32 @@ int main(int argc, char** argv)
             // Version display
             DrawText(kGameVersion, w/2 - MeasureText(kGameVersion, 20)/2, static_cast<int>(h*0.18f) + titleSize + 8, 20, Color{150, 160, 162, 200});
 
+            // Update banner: the release mirror carries a newer build — say so
+            // where nobody can miss it, because old binaries are how v0.4.0
+            // installs survive into a v0.6 world.
+            {
+                std::string remoteVersion;
+                if (UpdateCheckStatus(remoteVersion) == 2)
+                {
+                    float pulse = 0.72f + 0.28f*sinf(static_cast<float>(GetTime())*3.4f);
+                    Color banner = {255, 190, 80, static_cast<unsigned char>(255*pulse)};
+                    const char* line1 = TextFormat("UPDATE AVAILABLE — v%s is out (you have %s)", remoteVersion.c_str(), kGameVersion);
+                    const char* line2 = "run the War Chaos Launcher to update, or press U for the download page";
+                    int lw = MeasureText(line1, 22);
+                    DrawText(line1, w/2 - lw/2, static_cast<int>(h*0.18f) + titleSize + 38, 22, banner);
+                    int lw2 = MeasureText(line2, 15);
+                    DrawText(line2, w/2 - lw2/2, static_cast<int>(h*0.18f) + titleSize + 66, 15, Color{220, 200, 170, 230});
+                    if (IsKeyPressed(KEY_U))
+                    {
+#if defined(_WIN32)
+                        system("start https://ramzanthamidov-star.github.io/War-chaos/");
+#else
+                        system("open https://ramzanthamidov-star.github.io/War-chaos/ &");
+#endif
+                    }
+                }
+            }
+
             // Callsign field
             Rectangle cf = callsignField;
             Color cfColor = callsignFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
@@ -1449,6 +1482,23 @@ int main(int argc, char** argv)
             }
 
             // Hint
+            // Language cycler: bottom-right, native names, clickable. The
+            // choice persists in the save file from the next progress write.
+            {
+                const char* langLabel = WcLanguageName(WcGetLanguage());
+                int lw = MeasureText(langLabel, 16) + 26;
+                Rectangle langRect = {(float)(w - lw - 18), (float)(h - 52), (float)lw, 30.0f};
+                bool hover = CheckCollisionPointRec(GetMousePosition(), langRect);
+                DrawRectangleRounded(langRect, 0.22f, 6, hover ? Color{44, 58, 72, 230} : Color{24, 32, 42, 210});
+                DrawRectangleRoundedLines(langRect, 0.22f, 6, Color{120, 140, 160, 200});
+                DrawText(langLabel, static_cast<int>(langRect.x) + 13, static_cast<int>(langRect.y) + 7, 16, RAYWHITE);
+                if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                {
+                    WcSetLanguage((WcGetLanguage() + 1)%WC_LANG_COUNT);
+                    progressDirty = true;
+                }
+            }
+
             DrawText("Tab: switch fields   |   Enter: log in   |   Esc: quit",
                      w/2 - MeasureText("Tab: switch fields   |   Enter: log in   |   Esc: quit", 13)/2,
                      h - 30, 13, Color{150, 160, 162, 200});
@@ -1688,12 +1738,12 @@ int main(int argc, char** argv)
                     for (int line = 0; line < 4; ++line)
                     {
                         if (!CheckCollisionPointRec(menuMouse, GetFighterUpgradeButtonRect(screenWidth, screenHeight, line))) continue;
-                        int level = g_fighterUpgrades[selectedSpecIndex][line];
+                        int level = g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
                         int cost = GetFighterUpgradeCost(selectedSpecIndex, line);
                         if (level < 3 && thunderMetal >= cost)
                         {
                             thunderMetal -= cost;
-                            ++g_fighterUpgrades[selectedSpecIndex][line];
+                            ++g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
                             SaveProgress(thunderMetal, unlockedMask, tankMask);
                         }
                     }
@@ -1725,13 +1775,14 @@ int main(int argc, char** argv)
 
             // Researching spends Thunder Metal once and unlocks the aircraft permanently.
             if (IsKeyPressed(KEY_R)) researchRequested = true;
-            if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+            if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                && AircraftVariantOwner(selectedSpecIndex) < 0)
             {
                 int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
                 if (thunderMetal >= cost)
                 {
                     thunderMetal -= cost;
-                    unlockedMask |= (1ULL << selectedSpecIndex);
+                    unlockedMask |= (1ULL << AircraftUnlockBit(selectedSpecIndex));
                     SaveProgress(thunderMetal, unlockedMask, tankMask);
                 }
             }

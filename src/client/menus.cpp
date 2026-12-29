@@ -296,6 +296,16 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
     DrawRectangleRoundedLines({static_cast<float>(screenWidth) - 300.0f, 20.0f, 270.0f, 40.0f}, 0.5f, 2.0f, GOLD);
     DrawText(TextFormat("THUNDER METAL  %05d", thunderMetal), screenWidth - 280, 30, 22, GOLD);
     DrawText(kGameVersion, screenWidth - 280, 54, 16, Color{150, 160, 162, 180});
+    {
+        std::string remoteVersion;
+        if (UpdateCheckStatus(remoteVersion) == 2)
+        {
+            float pulse = 0.72f + 0.28f*sinf(static_cast<float>(GetTime())*3.4f);
+            Color banner = {255, 190, 80, static_cast<unsigned char>(255*pulse)};
+            const char* text = TextFormat("UPDATE v%s AVAILABLE — run the launcher", remoteVersion.c_str());
+            DrawText(text, screenWidth - 280 - MeasureText(text, 16) + MeasureText(kGameVersion, 16), 78, 16, banner);
+        }
+    }
 
     // Logged-in callsign in the top-left corner, with the golden #OWNER badge
     // when the account is the owner (is_dev, role=owner, or the owner user id).
@@ -567,6 +577,10 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
         {
             DrawText("READY", static_cast<int>(rect.x + rect.width) - 55, static_cast<int>(rect.y + rect.height) - 24, 11, Color{95, 215, 120, 255});
         }
+        else if (AircraftVariantOwner(index) >= 0)
+        {
+            DrawText("FAMILY", static_cast<int>(rect.x + rect.width) - 58, static_cast<int>(rect.y + rect.height) - 24, 11, Color{150, 170, 200, 255});
+        }
         else
         {
             DrawText(TextFormat("%d TM", GetAircraftUnlockCost(spec)), static_cast<int>(rect.x + rect.width) - 62, static_cast<int>(rect.y + rect.height) - 24, 11, Color{198, 170, 82, 255});
@@ -704,7 +718,7 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
             int rx = static_cast<int>(cell.x);
             int ry = static_cast<int>(cell.y);
             int rw = static_cast<int>(cell.width);
-            int fLevel = g_fighterUpgrades[selectedSpecIndex][line];
+            int fLevel = g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
             int fCost = GetFighterUpgradeCost(selectedSpecIndex, line);
             bool fMaxed = fLevel >= 3;
             bool fAffordable = !fMaxed && thunderMetal >= fCost;
@@ -753,7 +767,16 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
 
     // Status line just above the start button.
     Rectangle startButton = GetStartButtonRect(screenWidth, screenHeight);
-    if (!selectedUnlocked)
+    int variantOwner = AircraftVariantOwner(selectedSpecIndex);
+    if (!selectedUnlocked && variantOwner >= 0)
+    {
+        // Family variants are never purchased directly: they unlock together
+        // with their primary. Point the player at the primary instead.
+        const char* ownerName = GetAircraftSpec(variantOwner).name;
+        DrawText(TextFormat("VARIANT - INCLUDED WITH %s", ownerName),
+                 sideX, static_cast<int>(startButton.y) - 74, 14, Color{150, 170, 200, 255});
+    }
+    else if (!selectedUnlocked)
     {
         int cost = GetAircraftUnlockCost(selected);
         bool affordable = thunderMetal >= cost;

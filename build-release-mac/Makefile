@@ -366,6 +366,30 @@ src/shared/gamedata.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.s
 .PHONY : src/shared/gamedata.cpp.s
 
+src/shared/i18n.o: src/shared/i18n.cpp.o
+.PHONY : src/shared/i18n.o
+
+# target to build an object file
+src/shared/i18n.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.o
+.PHONY : src/shared/i18n.cpp.o
+
+src/shared/i18n.i: src/shared/i18n.cpp.i
+.PHONY : src/shared/i18n.i
+
+# target to preprocess a source file
+src/shared/i18n.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.i
+.PHONY : src/shared/i18n.cpp.i
+
+src/shared/i18n.s: src/shared/i18n.cpp.s
+.PHONY : src/shared/i18n.s
+
+# target to generate assembly for a file
+src/shared/i18n.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/WarChaos.dir/build.make CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.s
+.PHONY : src/shared/i18n.cpp.s
+
 # Help Target
 help:
 	@echo "The following are some of the valid targets for this Makefile:"
@@ -403,6 +427,9 @@ help:
 	@echo "... src/shared/gamedata.o"
 	@echo "... src/shared/gamedata.i"
 	@echo "... src/shared/gamedata.s"
+	@echo "... src/shared/i18n.o"
+	@echo "... src/shared/i18n.i"
+	@echo "... src/shared/i18n.s"
 .PHONY : help
 
 

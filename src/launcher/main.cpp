@@ -771,7 +771,10 @@ int main(int argc, char** argv)
         state = AppState::Checking;
         updateStatus = "contacting update server…";
         // Read version.json from the GitHub Pages (github.io) release mirror.
-        std::string versionUrl = "https://ramzanthamidov-star.github.io/War-chaos/version.json";
+        // Cache-busting query defeats stale Pages CDN copies — the mirror is
+        // the launcher's only source of truth, so it must never be minutes old.
+        std::string versionUrl = "https://ramzanthamidov-star.github.io/War-chaos/version.json?t="
+            + std::to_string(static_cast<long long>(time(nullptr)));
         std::string versionCmd = "curl -sL " + ShellQuote(versionUrl);
 #if defined(_WIN32)
         versionCmd += " 2>NUL";

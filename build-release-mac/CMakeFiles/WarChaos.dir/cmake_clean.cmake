@@ -15,6 +15,8 @@ file(REMOVE_RECURSE
   "CMakeFiles/WarChaos.dir/src/game/sim_tank.cpp.o.d"
   "CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.o"
   "CMakeFiles/WarChaos.dir/src/shared/gamedata.cpp.o.d"
+  "CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.o"
+  "CMakeFiles/WarChaos.dir/src/shared/i18n.cpp.o.d"
   "WarChaos"
   "WarChaos.pdb"
 )

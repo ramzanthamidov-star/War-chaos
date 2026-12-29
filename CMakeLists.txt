@@ -46,6 +46,7 @@ endfunction()
 
 add_executable(WarChaos
     src/shared/gamedata.cpp
+    src/shared/i18n.cpp
     src/game/sim_aircraft.cpp
     src/game/sim_tank.cpp
     src/game/net.cpp
