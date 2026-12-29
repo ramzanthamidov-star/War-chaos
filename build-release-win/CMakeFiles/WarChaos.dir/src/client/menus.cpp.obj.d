@@ -1,6 +1,7 @@
 CMakeFiles/WarChaos.dir/src/client/menus.cpp.obj: \
  /Applications/ww2-dogfight/src/client/menus.cpp \
  /Applications/ww2-dogfight/src/client/../shared/gamedata.h \
+ /Applications/ww2-dogfight/build-release-win/generated/version.h \
  /Applications/ww2-dogfight/vendor/win64/include/raylib.h \
  /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/lib/gcc/x86_64-w64-mingw32/16.2.0/include/stdarg.h \
  /opt/homebrew/Cellar/mingw-w64/14.0.0_3/toolchain-x86_64/x86_64-w64-mingw32/include/stdarg.h \

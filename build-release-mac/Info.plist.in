@@ -6,7 +6,7 @@
     <key>CFBundleName</key><string>War Chaos Launcher</string>
     <key>CFBundleDisplayName</key><string>War Chaos Launcher</string>
     <key>CFBundleIdentifier</key><string>com.warchaos.launcher</string>
-    <key>CFBundleVersion</key><string>0.5.0</string>
+    <key>CFBundleVersion</key><string>0.6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>

@@ -12,6 +12,7 @@ set(CMAKE_MAKEFILE_DEPENDS
   "CMakeFiles/4.5.2/CMakeRCCompiler.cmake"
   "CMakeFiles/4.5.2/CMakeSystem.cmake"
   "/Applications/ww2-dogfight/cmake/mingw-w64.cmake"
+  "/Applications/ww2-dogfight/src/shared/version.h.in"
   "/Applications/ww2-dogfight/vendor/win64/lib/cmake/raylib/raylib-config.cmake"
   "/opt/homebrew/share/cmake/Modules/CMakeCXXInformation.cmake"
   "/opt/homebrew/share/cmake/Modules/CMakeCommonLanguageInclude.cmake"
@@ -47,6 +48,7 @@ set(CMAKE_MAKEFILE_OUTPUTS
 
 # Byproducts of CMake generate step:
 set(CMAKE_MAKEFILE_PRODUCTS
+  "generated/version.h"
   "CMakeFiles/CMakeDirectoryInformation.cmake"
   )
 
