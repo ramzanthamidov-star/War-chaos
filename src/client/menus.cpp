@@ -428,7 +428,7 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
 
     DrawText("Left/Right: choose division   |   Enter/click: open tree   |   Esc: quit",
              24, screenHeight - 30, 13, Color{150, 160, 162, 200});
-    const char* supportText = "Support & Bug Reports: warchaossupport@duck.com";
+    const char* supportText = "Support & Bug Reports: warchaossupport@duckduckgo.com";
     DrawText(supportText, screenWidth - MeasureText(supportText, 13) - 24, screenHeight - 30, 13, Color{150, 160, 162, 170});
 }
 

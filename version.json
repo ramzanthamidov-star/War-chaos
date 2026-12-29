@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "0.8.1",
-  "launcher_version": "0.8.1",
+  "version": "0.8.2",
+  "launcher_version": "0.8.2",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "Hotfix: login keyboard input on macOS, session restore deadlock, email field input. Animated landing gear deployment, national insignia on all aircraft, website description matching the game."
+  "notes": "Hotfix: Windows home-directory resolution for launch token and session cookie; correct support email on the nation select screen."
 }

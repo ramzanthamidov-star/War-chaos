@@ -4,6 +4,6 @@
 // copy; bump project(WarChaos ... VERSION x.y.z) in CMakeLists.txt instead.
 #define WC_VERSION_MAJOR 0
 #define WC_VERSION_MINOR 8
-#define WC_VERSION_PATCH 1
-#define WC_VERSION_STRING "0.8.1"
-#define WC_VERSION_TAG "v0.8.1"
+#define WC_VERSION_PATCH 2
+#define WC_VERSION_STRING "0.8.2"
+#define WC_VERSION_TAG "v0.8.2"
