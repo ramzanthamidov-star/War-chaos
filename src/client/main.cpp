@@ -1,6 +1,11 @@
 #include "../shared/gamedata.h"
 #include <fstream>
 #include <cstdio>
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <sys/stat.h>
+#endif
 
 float g_rescueFade = 0.0f;
 
@@ -23,6 +28,39 @@ std::string FitFieldText(const std::string& text, int fontSize, float width)
         if (MeasureText(tail.c_str(), fontSize) <= width - 24.0f) return tail;
     }
     return text;
+}
+
+// Start the launcher/updater beside the game (or the standard installed copy)
+// and leave update installation to it. The game executable cannot replace its
+// own image safely on either desktop platform, so handoff is the reliable path.
+static bool TryLaunchWarChaosUpdater()
+{
+    namespace fs = std::filesystem;
+    fs::path appDir = fs::path(GetApplicationDirectory());
+    std::vector<fs::path> candidates;
+#if defined(_WIN32)
+    candidates.push_back(appDir / "WarChaosLauncher.exe");
+    const char* localAppData = std::getenv("LOCALAPPDATA");
+    if (localAppData && localAppData[0])
+        candidates.push_back(fs::path(localAppData) / "Programs" / "War Chaos" / "WarChaosLauncher.exe");
+#else
+    candidates.push_back(appDir / "WarChaosLauncher");
+    candidates.push_back(fs::path("/Applications/War Chaos Launcher.app/Contents/MacOS/WarChaosLauncher"));
+#endif
+    for (const fs::path& launcher : candidates)
+    {
+        std::string path = launcher.string();
+        if (!FileExists(path.c_str())) continue;
+#if defined(_WIN32)
+        char* argv[] = {const_cast<char*>(path.c_str()), nullptr};
+        return _spawnvp(_P_NOWAIT, path.c_str(), argv) != -1;
+#else
+        chmod(path.c_str(), 0755);
+        std::string cmd = ShellQuote(path.c_str()) + " >/dev/null 2>&1 &";
+        return std::system(cmd.c_str()) == 0;
+#endif
+    }
+    return false;
 }
 
 int main(int argc, char** argv)
@@ -1266,6 +1304,8 @@ int main(int argc, char** argv)
 
     bool cursorLocked = (screen == GameScreen::Combat);
     int activationFrames = 0;
+    float updateAutoTimer = -1.0f;
+    bool updateLauncherMissing = false;
     while (!WindowShouldClose())
     {
         float dt = std::min(GetFrameTime(), 0.033f);
@@ -1278,6 +1318,26 @@ int main(int argc, char** argv)
         {
             ++activationFrames;
             MacForceActivationSafe();
+        }
+
+        // Automatic update handoff: the login screen already probes the release
+        // channel asynchronously. When a newer build is confirmed, give the
+        // player a short visible countdown, then open the launcher and exit so
+        // it can replace the client without fighting a running executable.
+        if (!harnessMode)
+        {
+            std::string remoteVersion;
+            if (UpdateCheckStatus(remoteVersion) == 2)
+            {
+                if (updateAutoTimer < 0.0f) updateAutoTimer = 3.0f;
+                updateAutoTimer -= dt;
+                if (updateAutoTimer <= 0.0f)
+                {
+                    if (TryLaunchWarChaosUpdater()) break;
+                    updateLauncherMissing = true;
+                }
+            }
+            else updateAutoTimer = -1.0f;
         }
 
         // Cursor authority: exactly one place in the program decides cursor
@@ -1614,11 +1674,15 @@ int main(int argc, char** argv)
                     float pulse = 0.72f + 0.28f*sinf(static_cast<float>(GetTime())*3.4f);
                     Color banner = {255, 190, 80, static_cast<unsigned char>(255*pulse)};
                     const char* line1 = TextFormat("UPDATE AVAILABLE — v%s is out (you have %s)", remoteVersion.c_str(), kGameVersion);
-                    const char* line2 = "run the War Chaos Launcher to update, or press U for the download page";
+                    std::string line2 = updateLauncherMissing
+                        ? std::string("launcher not found — press U for the download page")
+                        : (updateAutoTimer >= 0.0f
+                            ? std::string(TextFormat("auto-updating through the launcher in %.0f…", std::max(1.0f, ceilf(updateAutoTimer))))
+                            : std::string("run the War Chaos Launcher to update, or press U for the download page"));
                     int lw = MeasureText(line1, 22);
                     DrawText(line1, w/2 - lw/2, static_cast<int>(h*0.18f) + titleSize + 38, 22, banner);
-                    int lw2 = MeasureText(line2, 15);
-                    DrawText(line2, w/2 - lw2/2, static_cast<int>(h*0.18f) + titleSize + 66, 15, Color{220, 200, 170, 230});
+                    int lw2 = MeasureText(line2.c_str(), 15);
+                    DrawText(line2.c_str(), w/2 - lw2/2, static_cast<int>(h*0.18f) + titleSize + 66, 15, Color{220, 200, 170, 230});
                     if (IsKeyPressed(KEY_U))
                     {
 #if defined(_WIN32)

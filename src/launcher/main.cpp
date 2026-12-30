@@ -942,18 +942,29 @@ int main(int argc, char** argv)
     {
         state = AppState::Checking;
         updateStatus = "contacting update server…";
-        // Read version.json from the GitHub Pages (github.io) release mirror.
-        // Cache-busting query defeats stale Pages CDN copies — the mirror is
-        // the launcher's only source of truth, so it must never be minutes old.
-        std::string versionUrl = "https://ramzanthamidov-star.github.io/War-chaos/version.json?t="
-            + std::to_string(static_cast<long long>(time(nullptr)));
-        std::string versionCmd = "curl -sL " + ShellQuote(versionUrl);
+        // Read version.json from the GitHub Pages release mirror, with the
+        // raw main-branch copy as a second source. Pages can lag a push by
+        // several minutes; when both answer, the newer version wins.
+        const long long stamp = static_cast<long long>(time(nullptr));
+        auto fetchVersionJson = [&](const char* base)
+        {
+            std::string versionUrl = std::string(base) + "?t=" + std::to_string(stamp);
+            std::string versionCmd = "curl -fsL --connect-timeout 4 --max-time 10 " + ShellQuote(versionUrl);
 #if defined(_WIN32)
-        versionCmd += " 2>NUL";
+            versionCmd += " 2>NUL";
 #else
-        versionCmd += " 2>/dev/null";
+            versionCmd += " 2>/dev/null";
 #endif
-        versionJson = CurlCapture(versionCmd);
+            return CurlCapture(versionCmd);
+        };
+        std::string pagesJson = fetchVersionJson("https://ramzanthamidov-star.github.io/War-chaos/version.json");
+        std::string rawJson = fetchVersionJson("https://raw.githubusercontent.com/ramzanthamidov-star/War-chaos/main/version.json");
+        std::string pagesVersion = JsonString(pagesJson, "version");
+        std::string rawVersion = JsonString(rawJson, "version");
+        if (!pagesJson.empty() && !rawJson.empty() && !pagesVersion.empty() && !rawVersion.empty())
+            versionJson = IsNewerVersion(rawVersion, pagesVersion) ? rawJson : pagesJson;
+        else
+            versionJson = !rawJson.empty() ? rawJson : pagesJson;
         if (versionJson.empty())
         {
             updateFailed = true;
@@ -995,6 +1006,9 @@ int main(int argc, char** argv)
             if (launcherUpdateAvailable && gameUpdateAvailable) updateStatus = "launcher and game updates available";
             else if (launcherUpdateAvailable) updateStatus = "New Launcher v" + remoteLauncherVersion + " available";
             else updateStatus = "Update v" + versionStr + " ready";
+            // Updates are mandatory and automatic: the button remains as a
+            // retry path, but the normal path starts without waiting for input.
+            beginUpdate();
         }
         else
         {

@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "0.8.1",
-  "launcher_version": "0.8.1",
+  "version": "1.0.0",
+  "launcher_version": "1.0.0",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v0.8.1 unified release: aircraft render procedurally with the raw Draw functions, while the v0.7/v0.8 gameplay, translations, login, launcher and updater polish remain intact."
+  "notes": "v1.0.0: automatic updates, unified procedural aircraft rendering, login/session fixes, launcher repair, and the polished v0.7/v0.8 gameplay and translations."
 }

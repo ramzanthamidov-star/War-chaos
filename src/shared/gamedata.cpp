@@ -1576,23 +1576,31 @@ void StartUpdateCheck()
         UpdateProbe& inner = GetUpdateProbe();
         // Cache-busting query: the Pages CDN keys on the full URL, so a fresh
         // timestamp parameter always reaches the real file rather than a
-        // minutes-old edge copy.
-        std::string url = std::string("https://ramzanthamidov-star.github.io/War-chaos/version.json?t=")
-            + std::to_string(static_cast<long long>(time(nullptr)));
-        std::string cmd = "curl -sL --connect-timeout 6 --max-time 15 " + ShellQuote(url.c_str()) + " 2>/dev/null";
-        std::string body = CurlCapture(cmd);
-        if (body.empty())
+        // minutes-old edge copy. Pages can lag a push by several minutes, so
+        // also read the raw main-branch copy and use whichever is newer.
+        const long long stamp = static_cast<long long>(time(nullptr));
+        auto fetchBody = [&](const char* base)
         {
-            inner.state = UpdateProbeState::Unreachable;
-            return;
-        }
+            std::string url = std::string(base) + "?t=" + std::to_string(stamp);
+            std::string cmd = "curl -fsL --connect-timeout 4 --max-time 10 " + ShellQuote(url.c_str()) + " 2>/dev/null";
+            return CurlCapture(cmd);
+        };
+        auto readVersion = [](const std::string& body)
+        {
+            try
+            {
+                auto parsed = json::parse(body);
+                return parsed.value("version", std::string{});
+            }
+            catch (...) { return std::string{}; }
+        };
+        std::string pagesVersion = readVersion(fetchBody("https://ramzanthamidov-star.github.io/War-chaos/version.json"));
+        std::string rawVersion = readVersion(fetchBody("https://raw.githubusercontent.com/ramzanthamidov-star/War-chaos/main/version.json"));
         std::string remote;
-        try
-        {
-            auto parsed = json::parse(body);
-            remote = parsed.value("version", std::string{});
-        }
-        catch (...) { remote.clear(); }
+        if (!pagesVersion.empty() && !rawVersion.empty())
+            remote = CompareVersionStrings(rawVersion, pagesVersion) > 0 ? rawVersion : pagesVersion;
+        else
+            remote = !rawVersion.empty() ? rawVersion : pagesVersion;
         if (remote.empty())
         {
             inner.state = UpdateProbeState::Unreachable;
