@@ -139,8 +139,27 @@ static bool CopyInstallTree(const std::string& sourceDir, const std::string& des
     {
         std::error_code copyEc;
         fs::create_directories(target.parent_path(), copyEc);
-        if (!copyEc) fs::copy_file(source, target, fs::copy_options::overwrite_existing, copyEc);
-        return !copyEc;
+        if (copyEc) return false;
+        // Copy through a temporary sibling and rename over the target. A direct
+        // overwrite_existing truncates the file in place — the inode survives,
+        // and on macOS the kernel then refuses to exec the updated binary
+        // (instant SIGKILL) because the vnode still carries the old content's
+        // validation state. The rename gives the target path a fresh inode.
+        fs::path temp = target;
+        temp += ".tmp-copy";
+        fs::remove(temp, copyEc);
+        copyEc.clear();
+        if (!fs::copy_file(source, temp, fs::copy_options::overwrite_existing, copyEc) || copyEc)
+            return false;
+        fs::remove(target, copyEc);
+        copyEc.clear();
+        fs::rename(temp, target, copyEc);
+        if (copyEc)
+        {
+            fs::remove(temp);
+            return false;
+        }
+        return true;
     };
 
     const char* payloadFiles[] = {
