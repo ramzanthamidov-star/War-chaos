@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "0.8.4",
-  "launcher_version": "0.8.4",
+  "version": "0.8.1",
+  "launcher_version": "0.8.1",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "Hotfix: the launcher updater now replaces binaries atomically \u2014 macOS was killing updated game binaries at launch because in-place overwrites keep the inode. Updates now reliably reach you."
+  "notes": "v0.8.1 unified release: procedural aircraft rendering with the v0.7/v0.8 feature and bug-fix polish preserved."
 }

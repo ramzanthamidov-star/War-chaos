@@ -31,7 +31,6 @@ copy_assets() {
     mkdir -p "$1/assets/models"
     cp assets/models/*.glb assets/models/*.json assets/models/CREDITS.txt "$1/assets/models/"
     cp -R assets/models/buildings "$1/assets/models/buildings"
-    cp -R assets/models/aircraft "$1/assets/models/aircraft"
     cp -R assets/fonts "$1/assets/fonts"
 }
 

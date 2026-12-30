@@ -444,8 +444,10 @@ void FireWeapon(Aircraft& aircraft, std::vector<Bullet>& bullets, EffectSystem& 
             bullet.life = cannon ? 2.0f : 1.45f;
             bullet.damage = baseDamage*(shell == ShellType::AP ? 1.18f : 1.0f);
             bullet.tracer = cannon || GetRandomValue(0, 2) == 0;
-            bullet.explosive = (shell == ShellType::HE);
-            bullet.explosionRadius = cannon ? kHEExplosionRadius : 0.65f;
+            // Rifle-calibre bullets carry no meaningful explosive filler even
+            // in an HE belt — the blast is the cannon shell's privilege.
+            bullet.explosive = (shell == ShellType::HE) && cannon;
+            bullet.explosionRadius = cannon ? kHEExplosionRadius : 0.0f;
             bullet.pierceRemaining = (shell == ShellType::AP) ? (cannon ? 2 : 1) : 0;
             bullets.push_back(bullet);
 

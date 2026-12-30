@@ -18,6 +18,7 @@
     #include <sys/types.h>
     #include <sys/wait.h>
     #include <sys/stat.h>
+    #include <spawn.h>
     #if defined(__APPLE__)
         #include <mach-o/dyld.h>
     #endif
@@ -796,12 +797,16 @@ static bool SpawnLauncherSelfUpdate(const std::string&, const std::string&, cons
 int main(int argc, char** argv)
 {
     bool continueGameUpdate = false;
+    bool selfTest = false;
     for (int i = 1; i < argc; ++i)
     {
         if (std::string(argv[i]) == "--update-game") continueGameUpdate = true;
+        if (std::string(argv[i]) == "--self-test") selfTest = true;
     }
 
-    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
+    unsigned int launcherWindowFlags = FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE;
+    if (selfTest) launcherWindowFlags |= FLAG_WINDOW_HIDDEN;
+    SetConfigFlags(launcherWindowFlags);
     InitWindow(1024, 640, "War Chaos Launcher");
     SetTargetFPS(60);
     InitAudioDevice();
@@ -998,13 +1003,20 @@ int main(int argc, char** argv)
         }
     };
 
-    beginCheck();
+    if (!selfTest) beginCheck();
+    else
+    {
+        state = AppState::Ready;
+        updateStatus = "ready";
+    }
     if (continueGameUpdate && state == AppState::UpdateAvailable && gameUpdateAvailable && !launcherUpdateAvailable)
         startDownload(DownloadKind::Game);
 
     float time = 0.0f;
+    int launcherFrame = 0;
     while (!WindowShouldClose())
     {
+        ++launcherFrame;
         // Reap any exited child processes (e.g. the game client) so the
         // launcher never accumulates zombie entries.
 #if !defined(_WIN32)
@@ -1148,6 +1160,9 @@ int main(int argc, char** argv)
                 }
                 else
                 {
+#if !defined(_WIN32)
+                    chmod(gameExe.c_str(), 0755);
+#endif
                     std::ofstream vf(binDir + "/.launcher-version");
                     if (vf) vf << versionStr << "\n";
                     RemoveFile(dlOut);
@@ -1394,6 +1409,7 @@ int main(int argc, char** argv)
                 // Launch handshake: a fresh single-purpose token proves this
                 // start came through the launcher. The game refuses cold
                 // double-click starts without it — one door into the game.
+                bool tokenReady = false;
                 {
                     std::string tokenPath;
                     {
@@ -1407,41 +1423,62 @@ int main(int argc, char** argv)
                         tokenPath += "/.war-chaos-launch-token";
                     }
                     std::ofstream tokenFile(tokenPath, std::ios::trunc);
-                    if (tokenFile) tokenFile << static_cast<long long>(std::time(nullptr)) << "\n";
+                    if (tokenFile)
+                    {
+                        tokenFile << static_cast<long long>(std::time(nullptr)) << "\n";
+                        tokenReady = static_cast<bool>(tokenFile);
+                    }
                 }
-                // Silence launcher audio while the game runs; the launcher
-                // window stays open and the user can relaunch later.
-                if (musicLoaded) PauseMusicStream(music);
+
+                if (!FileExists(gameExe))
+                {
+                    updateStatus = "game client missing — run UPDATE first";
+                }
+                else if (!tokenReady)
+                {
+                    updateStatus = "launch failed: could not write launch token";
+                }
+                else
+                {
+                    // Silence launcher audio while the game runs; the launcher
+                    // window stays open and the user can relaunch later.
+                    if (musicLoaded) PauseMusicStream(music);
 
 #if defined(_WIN32)
-                // Windows: spawn the game detached and non-blocking.
-                char* argv[] = {(char*)gameExe.c_str(), nullptr};
-                _spawnvp(_P_NOWAIT, gameExe.c_str(), argv);
+                    // Windows: spawn the game detached and non-blocking.
+                    char* argv[] = {(char*)gameExe.c_str(), nullptr};
+                    intptr_t spawnResult = _spawnvp(_P_NOWAIT, gameExe.c_str(), argv);
+                    updateStatus = spawnResult == -1 ? "launch failed: client would not start" : "game launched";
 #else
-                pid_t pid = fork();
-                if (pid == 0)
-                {
-                    // Detach from the controlling terminal so the game keeps
-                    // running even if the launcher window is closed.
-                    setsid();
-                    // Redirect stdio to /dev/null: the game has no tty and
-                    // must not inherit the launcher's stdout/stderr.
-                    int devnull = open("/dev/null", O_RDWR);
-                    if (devnull >= 0)
-                    {
-                        dup2(devnull, STDIN_FILENO);
-                        dup2(devnull, STDOUT_FILENO);
-                        dup2(devnull, STDERR_FILENO);
-                        if (devnull > STDERR_FILENO) close(devnull);
-                    }
-                    chdir(binDir.c_str());
-                    execl(gameExe.c_str(), gameExe.c_str(), static_cast<char*>(nullptr));
-                    _exit(1);
-                }
-                // Reap any previously-exited children (e.g. a game that quit)
-                // so we never accumulate zombie processes.
-                while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+                    chmod(gameExe.c_str(), 0755);
+                    posix_spawn_file_actions_t actions;
+                    posix_spawn_file_actions_init(&actions);
+                    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+                    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+                    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+                    posix_spawnattr_t attr;
+                    posix_spawnattr_init(&attr);
+#ifdef POSIX_SPAWN_SETPGROUP
+                    posix_spawnattr_setpgroup(&attr, 0);
+                    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
 #endif
+                    pid_t pid = -1;
+                    char* argv[] = {const_cast<char*>(gameExe.c_str()), nullptr};
+                    extern char** environ;
+                    int spawnRc = posix_spawn(&pid, gameExe.c_str(), &actions, &attr, argv, environ);
+                    posix_spawnattr_destroy(&attr);
+                    posix_spawn_file_actions_destroy(&actions);
+                    if (spawnRc == 0)
+                    {
+                        updateStatus = "game launched";
+                        while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+                    }
+                    else
+                    {
+                        updateStatus = std::string("launch failed: ") + std::strerror(spawnRc);
+                    }
+#endif
+                }
                 // Allow re-launch on the next Play click; do not close the
                 // window or exit the launcher loop.
                 launching = false;
@@ -1744,6 +1781,7 @@ int main(int argc, char** argv)
         else if (state == AppState::UpdateAvailable) foot = "War Chaos Launcher  —  click UPDATE  or press ENTER";
         DrawText(foot, w / 2 - MeasureText(foot, 15) / 2, h - 56, 15, {110, 100, 88, 200});
         EndDrawing();
+        if (selfTest && launcherFrame >= 4) break;
     }
 
     if (dlThread.joinable()) dlThread.join();

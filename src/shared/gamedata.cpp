@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <system_error>
+#include <mutex>
 
 // Header-only JSON parser (vendored at vendor/include/nlohmann/json.hpp).
 #include "nlohmann/json.hpp"
@@ -71,15 +72,31 @@ std::string CurlCapture(const std::string& cmd)
 }
 
 // ---- Cloud save / auth state (Supabase) ----
-bool gCloudLoggedIn = false;
+std::atomic<bool> gCloudLoggedIn{false};
 std::string gCloudCallsign;
 std::string gCloudUserId;
 std::string gCloudAccessToken;
 std::string gCloudRefreshToken;
-std::string gCloudStatus;
 std::string gCloudRole;
 std::atomic<bool> gCloudBusy{false};
-bool gCloudLoadDone = false;
+namespace
+{
+std::mutex gCloudStatusMutex;
+std::string gCloudStatus;
+}
+
+void CloudSetStatus(const std::string& status)
+{
+    std::lock_guard<std::mutex> lock(gCloudStatusMutex);
+    gCloudStatus = status;
+}
+
+std::string CloudGetStatus()
+{
+    std::lock_guard<std::mutex> lock(gCloudStatusMutex);
+    return gCloudStatus;
+}
+std::atomic<bool> gCloudLoadDone{false};
 bool gCloudIsDeveloper = false;
 int g_ordnanceBombs = 0;
 int g_ordnanceRockets = 0;
@@ -221,7 +238,7 @@ static std::string CurlJsonRequest(const char* method, const std::string& url, c
     }
 
     std::string tempString = tempPath.string();
-    std::string cmd = "curl -s --connect-timeout 8 --max-time 25 -X ";
+    std::string cmd = "curl -s --connect-timeout 6 --max-time 15 -X ";
     cmd += method;
     cmd += " " + ShellQuote(url.c_str());
     cmd += " -H \"apikey: " + std::string(kSupabaseKey) + "\" ";
@@ -252,9 +269,18 @@ static bool CallsignValid(const std::string& callsign)
 // ---- Cloud login (background thread friendly; caller must run on std::thread) ----
 static bool CloudDoLogin(const std::string& callsign, const std::string& password, std::string& errorMessage)
 {
-    if (!CallsignValid(callsign))
+    // Legacy accounts derive their mailbox from the callsign; current
+    // accounts use the real email they registered with. Accept both forms,
+    // applying callsign validation only when this is not an email address.
+    bool emailInput = callsign.find('@') != std::string::npos;
+    if (!emailInput && !CallsignValid(callsign))
     {
-        errorMessage = "Invalid callsign (use letters, numbers, _ or -, max 24 chars)";
+        errorMessage = "Invalid callsign (use letters, numbers, _ or -, max 24 chars) or enter your account email";
+        return false;
+    }
+    if (emailInput && (callsign.size() > 64 || callsign.find(' ') != std::string::npos))
+    {
+        errorMessage = "Invalid email address";
         return false;
     }
     if (password.empty())
@@ -285,7 +311,15 @@ static bool CloudDoLogin(const std::string& callsign, const std::string& passwor
         gCloudRefreshToken = value.value("refresh_token", std::string{});
         // Supabase nests the auth user id under "user.id".
         if (value.contains("user") && value["user"].contains("id"))
+        {
             gCloudUserId = value["user"]["id"].get<std::string>();
+            if (value["user"].contains("user_metadata") && value["user"]["user_metadata"].is_object()
+                && value["user"]["user_metadata"].contains("callsign")
+                && value["user"]["user_metadata"]["callsign"].is_string())
+            {
+                gCloudCallsign = value["user"]["user_metadata"]["callsign"].get<std::string>();
+            }
+        }
         else
             gCloudUserId = value.value("id", std::string{});
     }
@@ -316,6 +350,11 @@ static bool CloudDoRegisterEmail(const std::string& callsign, const std::string&
     if (email.find('@') == std::string::npos)
     {
         errorMessage = "A real email address is required for verification";
+        return false;
+    }
+    if (password.empty())
+    {
+        errorMessage = "Password is required";
         return false;
     }
     std::string url = std::string(kSupabaseUrl) + "/auth/v1/signup";
@@ -429,19 +468,20 @@ static bool CloudDoRegister(const std::string& callsign, const std::string& pass
 
 void CloudLogin(const std::string& callsign, const std::string& password)
 {
-    gCloudStatus = "Authenticating...";
+    CloudSetStatus("Authenticating...");
+    gCloudCallsign.clear();
     std::string errorMessage;
     if (CloudDoLogin(callsign, password, errorMessage))
     {
         gCloudLoggedIn = true;
         CloudWriteSessionCookie();
-        gCloudCallsign = callsign;
-        gCloudStatus = "Logged in as " + callsign;
+        if (gCloudCallsign.empty()) gCloudCallsign = callsign;
+        CloudSetStatus("Logged in as " + gCloudCallsign);
     }
     else
     {
         gCloudLoggedIn = false;
-        gCloudStatus = errorMessage.empty() ? "Invalid login" : errorMessage;
+        CloudSetStatus(errorMessage.empty() ? "Invalid login" : errorMessage);
     }
     gCloudBusy = false;
 }
@@ -450,7 +490,7 @@ void CloudRegisterWithEmail(const std::string& callsign, const std::string& emai
 {
     std::string errorMessage;
     bool ok = CloudDoRegisterEmail(callsign, email, password, errorMessage);
-    gCloudStatus = errorMessage;
+    CloudSetStatus(errorMessage);
     gCloudBusy = false;
     gCloudLoggedIn = false;
     (void)ok;
@@ -460,25 +500,25 @@ void CloudSendRecovery(const std::string& emailOrCallsign)
 {
     std::string errorMessage;
     CloudDoSendRecovery(emailOrCallsign, errorMessage);
-    gCloudStatus = errorMessage;
+    CloudSetStatus(errorMessage);
     gCloudBusy = false;
 }
 
 void CloudRegister(const std::string& callsign, const std::string& password)
 {
-    gCloudStatus = "Creating account...";
+    CloudSetStatus("Creating account...");
     std::string errorMessage;
     if (CloudDoRegister(callsign, password, errorMessage))
     {
         gCloudLoggedIn = true;
         CloudWriteSessionCookie();
         gCloudCallsign = callsign;
-        gCloudStatus = "Account created";
+        CloudSetStatus("Account created");
     }
     else
     {
         gCloudLoggedIn = false;
-        gCloudStatus = errorMessage.empty() ? "Registration failed" : errorMessage;
+        CloudSetStatus(errorMessage.empty() ? "Registration failed" : errorMessage);
     }
     gCloudBusy = false;
 }
@@ -489,14 +529,14 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
     gCloudIsDeveloper = false;
     gCloudRole.clear();
     std::string url = SupabaseUrl("/rest/v1/profiles?id=eq." + gCloudUserId + "&select=*");
-    std::string cmd = "curl -s --connect-timeout 8 --max-time 25 " + ShellQuote(url.c_str()) +
+    std::string cmd = "curl -s --connect-timeout 6 --max-time 15 " + ShellQuote(url.c_str()) +
                       " -H \"apikey: " + kSupabaseKey + "\" " +
                       "-H \"Authorization: Bearer " + gCloudAccessToken + "\"";
 
     std::string resp = CurlCapture(cmd);
     if (resp.empty())
     {
-        gCloudStatus = "Cloud load failed: no response";
+        CloudSetStatus("Cloud load failed: no response");
         return;
     }
 
@@ -511,11 +551,11 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
         {
             auto err = json::parse(resp);
             if (err.is_object() && err.contains("message") && err["message"].is_string())
-                gCloudStatus = "Cloud load failed: " + err["message"].get<std::string>();
+                CloudSetStatus("Cloud load failed: " + err["message"].get<std::string>());
             else
-                gCloudStatus = "Cloud save not found";
+                CloudSetStatus("Cloud save not found");
         }
-        catch (...) { gCloudStatus = "Cloud load failed"; }
+        catch (...) { CloudSetStatus("Cloud load failed"); }
         return;
     }
     gCloudIsDeveloper = isDeveloper;
@@ -530,7 +570,7 @@ void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsi
             g_fighterUpgrades[i/width][i%width] = static_cast<unsigned char>(std::min(3, fighterUpgrades[i] - '0'));
     }
 
-    gCloudStatus = "Cloud save loaded";
+    CloudSetStatus("Cloud save loaded");
 }
 
 // Home directory that is correct on every platform: Windows has no HOME
@@ -571,6 +611,12 @@ std::string CloudReadSessionCookie()
     return token;
 }
 
+void CloudClearSessionCookie()
+{
+    std::error_code ec;
+    std::filesystem::remove(UserHomeDir() + "/.war-chaos-session", ec);
+}
+
 // Refresh-token login: exchanges the cookie for a fresh access token.
 bool CloudLoginWithRefreshToken(const std::string& refreshToken)
 {
@@ -586,12 +632,21 @@ bool CloudLoginWithRefreshToken(const std::string& refreshToken)
         std::string newRefresh = value.value("refresh_token", std::string{});
         if (!newRefresh.empty()) gCloudRefreshToken = newRefresh;
         if (value.contains("user") && value["user"].contains("id"))
+        {
             gCloudUserId = value["user"]["id"].get<std::string>();
+            if (value["user"].contains("user_metadata") && value["user"]["user_metadata"].is_object()
+                && value["user"]["user_metadata"].contains("callsign")
+                && value["user"]["user_metadata"]["callsign"].is_string())
+            {
+                gCloudCallsign = value["user"]["user_metadata"]["callsign"].get<std::string>();
+            }
+        }
     }
     catch (...) { return false; }
     if (!gCloudAccessToken.empty() && !gCloudUserId.empty())
     {
         gCloudLoggedIn = true;
+        CloudWriteSessionCookie();
         return true;
     }
     return false;

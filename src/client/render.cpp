@@ -858,160 +858,6 @@ void DrawConceptDetailing(Color mainColor, Color darkColor, const Aircraft& airc
     }
 }
 
-// ---------------------------------------------------------------------------
-// Blender archetype models (tools/blender_aircraft.py). Each glb is authored
-// with pure key colours per paint role; at load we classify every material by
-// its dominant channel and at draw time repaint per nation, exactly like the
-// procedural path. Aircraft with any damage fall back to the procedural
-// renderer, which knows how to draw partial airframes.
-// ---------------------------------------------------------------------------
-
-enum AircraftPaintRole { PaintRoleOther = 0, PaintRoleMain, PaintRoleWing, PaintRoleUnderside, PaintRoleCanopy, PaintRoleDark, PaintRoleSpinner };
-
-struct AircraftArchetypeModel
-{
-    Model model = {};
-    bool loaded = false;
-    AircraftPaintRole roles[64] = {};
-};
-
-static AircraftArchetypeModel g_archetypeModels[8];
-static const char* kArchetypeNames[8] = {
-    "biplane", "piston_monoplane", "piston_radial", "early_jet", "swept_jet", "delta", "stealth", "future"
-};
-static bool g_archetypesInitialized = false;
-
-static AircraftPaintRole ClassifyPaintRole(Color color)
-{
-    // Pure-key classification with tolerance for linear-space roundtrip.
-    if (color.r > 200 && color.g < 90 && color.b < 90) return PaintRoleMain;
-    if (color.g > 200 && color.r < 90 && color.b < 90) return PaintRoleWing;
-    if (color.b > 200 && color.r < 90 && color.g < 90) return PaintRoleUnderside;
-    if (color.r > 200 && color.g > 150 && color.b < 90) return PaintRoleSpinner;
-    if (color.r < 70 && color.g < 110 && color.b > 90 && color.b < 160) return PaintRoleCanopy;
-    if (color.r < 60 && color.g < 60 && color.b < 60) return PaintRoleDark;
-    return PaintRoleOther;
-}
-
-static void EnsureArchetypeModels()
-{
-    if (g_archetypesInitialized) return;
-    g_archetypesInitialized = true;
-    for (int i = 0; i < 8; ++i)
-    {
-        std::string path = AppRelativePath((std::string("assets/models/aircraft/") + kArchetypeNames[i] + ".glb").c_str());
-        if (!FileExists(path.c_str())) continue;
-        g_archetypeModels[i].model = LoadModel(path.c_str());
-        if (g_archetypeModels[i].model.meshCount <= 0) continue;
-        g_archetypeModels[i].loaded = true;
-        int count = std::min(64, g_archetypeModels[i].model.materialCount);
-        for (int m = 0; m < count; ++m)
-        {
-            Color c = g_archetypeModels[i].model.materials[m].maps[MATERIAL_MAP_DIFFUSE].color;
-            g_archetypeModels[i].roles[m] = ClassifyPaintRole(c);
-        }
-    }
-}
-
-static int GetAircraftArchetypeIndex(const AircraftSpec& spec)
-{
-    if (spec.airframe.biplane) return 0;
-    if (spec.propulsion != PropulsionType::Jet)
-    {
-        bool radial = (spec.planform == WingPlanform::Broad || spec.planform == WingPlanform::Short);
-        return radial ? 2 : 1;
-    }
-    if (spec.year >= 2040) return 7;
-    if (spec.year >= 2000) return 6;
-    if (spec.planform == WingPlanform::Delta) return 5;
-    if (spec.planform == WingPlanform::Swept) return 4;
-    return 3;
-}
-
-// Draws the archetype glb with per-nation paint applied over the key-colour
-// roles. Returns false when the archetype is unavailable so the caller falls
-// back to the procedural renderer.
-static bool DrawAircraftArchetypeModel(const Aircraft& aircraft, const AircraftSpec& spec,
-                                       Color mainColor, Color wingColor, Color undersideColor,
-                                       Color canopyColor, Color spinnerColor, bool sciFi)
-{
-    EnsureArchetypeModels();
-    int index = GetAircraftArchetypeIndex(spec);
-    AircraftArchetypeModel& entry = g_archetypeModels[index];
-    if (!entry.loaded) return false;
-
-    int count = std::min(64, entry.model.materialCount);
-    for (int m = 0; m < count; ++m)
-    {
-        Color target;
-        switch (entry.roles[m])
-        {
-            case PaintRoleMain:      target = mainColor; break;
-            case PaintRoleWing:      target = wingColor; break;
-            case PaintRoleUnderside: target = undersideColor; break;
-            case PaintRoleCanopy:    target = canopyColor; break;
-            case PaintRoleSpinner:   target = spinnerColor; break;
-            case PaintRoleDark:      target = {30, 33, 32, 255}; break;
-            default:                 target = mainColor; break;
-        }
-        entry.model.materials[m].maps[MATERIAL_MAP_DIFFUSE].color = target;
-    }
-
-    // glTF pipeline quirk: Blender's exporter bakes its axis conversion into
-    // node transforms, and raylib applies mesh transforms via model.transform
-    // only for the root — safest is the uniform correction below, tuned
-    // visually against the procedural reference: nose -Z, up +Y.
-    Matrix transform = MatrixIdentity();
-    DrawModel(entry.model, {0.0f, 0.0f, 0.0f}, 1.0f, WHITE);
-    (void)transform;
-
-    // National insignia: pristine airframes carry their nation's identity —
-    // roundels, stars and crosses on the wingtops, positioned per archetype
-    // so the marking sits on the wing surface rather than floating.
-    {
-        static constexpr float wingMarkLift[8] = {
-            1.02f,   // biplane: the top wing carries the roundel
-            0.16f,   // piston monoplane
-            0.15f,   // piston radial
-            0.10f,   // early jet
-            0.10f,   // swept jet
-            0.09f,   // delta
-            0.09f,   // stealth
-            0.10f,   // future
-        };
-        static constexpr float wingMarkSpread[8] = {
-            0.78f, 0.72f, 0.72f, 0.70f, 0.66f, 0.72f, 0.66f, 0.70f,
-        };
-        int archIndexForMarks = GetAircraftArchetypeIndex(spec);
-        rlPushMatrix();
-        rlTranslatef(0.0f, wingMarkLift[archIndexForMarks] - 0.07f, 0.0f);
-        for (float side : {-1.0f, 1.0f})
-        {
-            rlPushMatrix();
-            float spread = wingMarkSpread[archIndexForMarks];
-            rlTranslatef(side*2.9f*spread - side*2.9f, 0.0f, 0.0f);
-            DrawNationWingMarking(spec.nation, side);
-            rlPopMatrix();
-        }
-        rlPopMatrix();
-    }
-
-    // Piston archetypes carry no propeller in the glb — the spinning blades
-    // are a live game element, so the procedural assembly overlays the nose.
-    if (spec.propulsion != PropulsionType::Jet && !aircraft.damage.engine.detached)
-    {
-        // Nose depth per archetype in game space (Blender nose +Y -> glTF -Z).
-        static constexpr float noseDepth[3] = {3.6f, 4.6f, 4.3f};  // biplane, monoplane, radial
-        int archIndex = GetAircraftArchetypeIndex(spec);
-        float propZ = -(archIndex <= 2 ? noseDepth[archIndex] : 4.6f) - 0.15f;
-        float radius = archIndex == 0 ? 1.35f : 1.6f;
-        int bladeCount = spec.tier >= 5 ? 4 : 3;
-        bool spinning = aircraft.throttle > 0.2f && !aircraft.wreck;
-        DrawPropellerAssembly(propZ, radius, bladeCount, aircraft.propellerAngle, spinning, spinnerColor, {34, 32, 30, 255});
-    }
-    return true;
-}
-
 void DrawAircraft(const Aircraft& aircraft)
 {
     if (!aircraft.active) return;
@@ -1077,22 +923,6 @@ void DrawAircraft(const Aircraft& aircraft)
     rlPushMatrix();
     rlTranslatef(aircraft.position.x, aircraft.position.y, aircraft.position.z);
     rlRotatef(rotationAngle*RAD2DEG, rotationAxis.x, rotationAxis.y, rotationAxis.z);
-
-    // Blender archetype path: pristine aircraft only. The moment any part
-    // takes damage the procedural renderer takes over — it alone knows how
-    // to draw a partial, wounded airframe.
-    bool pristine = !aircraft.wreck
-        && !aircraft.damage.leftWing.detached && !aircraft.damage.rightWing.detached
-        && !aircraft.damage.tail.detached
-        && aircraft.damage.leftWing.integrity >= 99.9f && aircraft.damage.rightWing.integrity >= 99.9f
-        && aircraft.damage.tail.integrity >= 99.9f && aircraft.damage.fuselage.integrity >= 99.9f;
-    if (pristine
-        && DrawAircraftArchetypeModel(aircraft, spec, mainColor, wingColor, undersideColor,
-                                      canopyColor, spinnerColor, sciFi))
-    {
-        rlPopMatrix();
-        return;
-    }
 
     bool radialEngine = !jetPowered && (spec.planform == WingPlanform::Broad || spec.planform == WingPlanform::Short);
     float cowlingRadius = radialEngine ? 0.76f : (jetPowered ? 0.55f : 0.62f);
@@ -1196,6 +1026,45 @@ void DrawAircraft(const Aircraft& aircraft)
     // Pitot tube spearing ahead of the port wing.
     if (!aircraft.damage.leftWing.detached && !airframe.biplane)
         DrawCylinderEx({-2.6f, 0.02f, -1.85f}, {-2.6f, 0.02f, -2.45f}, 0.012f, 0.008f, 5, {90, 92, 88, 255});
+
+    if (!aircraft.damage.engine.detached)
+    {
+        const ArmamentSpec& noseGuns = spec.armament;
+        int noseBarrels = 0;
+        if (noseGuns.machineGunsNoseMounted) noseBarrels += std::min(2, noseGuns.machineGunCount);
+        if (noseGuns.cannonsNoseMounted) noseBarrels += std::min(2, noseGuns.cannonCount);
+        noseBarrels = std::min(4, noseBarrels);
+        for (int barrel = 0; barrel < noseBarrels; ++barrel)
+        {
+            float side = (barrel & 1) ? 1.0f : -1.0f;
+            int row = barrel/2;
+            bool cannonBarrel = barrel >= std::min(2, noseGuns.machineGunsNoseMounted ? noseGuns.machineGunCount : 0);
+            float bx = side*(0.17f + row*0.13f);
+            float by = jetPowered ? (-0.10f + row*0.11f) : (0.24f + row*0.08f);
+            float bz = noseZ + (jetPowered ? 0.88f : 0.98f);
+            float radius = cannonBarrel ? 0.030f : 0.019f;
+            float length = jetPowered ? 0.16f : 0.32f;
+            DrawCylinderEx({bx, by, bz}, {bx, by, bz - length}, radius, radius*0.82f, 7, {22, 23, 22, 255});
+        }
+    }
+
+    for (float side : {-1.0f, 1.0f})
+    {
+        bool wingAttached = side < 0.0f ? !aircraft.damage.leftWing.detached : !aircraft.damage.rightWing.detached;
+        if (!wingAttached) continue;
+        DrawCubeV({side*2.45f, 0.105f, 0.22f}, {2.65f, 0.018f, 0.028f}, {22, 25, 24, 210});
+        DrawCubeV({side*1.05f, 0.09f, -0.18f}, {0.028f, 0.018f, 1.15f}, {22, 25, 24, 150});
+        if (jetPowered && (spec.planform == WingPlanform::Swept || spec.planform == WingPlanform::Delta) && spec.year >= 1949)
+        {
+            DrawCubeV({side*2.35f, 0.22f, -0.18f}, {0.045f, 0.22f, 0.72f}, darkColor);
+            if (!sciFi) DrawCubeV({side*3.0f, 0.24f, -0.02f}, {0.04f, 0.16f, 0.48f}, darkColor);
+        }
+    }
+    if (jetPowered && !sciFi)
+    {
+        DrawCubeV({0.0f, 0.56f, 1.15f}, {0.045f, 0.34f, 0.16f}, darkColor);
+        DrawCylinderEx({0.0f, -0.35f, 0.85f}, {0.0f, -0.58f, 0.92f}, 0.012f, 0.006f, 5, {70, 72, 70, 255});
+    }
 
     // Wing root fairing.
     DrawCubeV({0.0f, -0.1f, -0.35f}, {1.0f, 0.18f, 0.9f}, darkColor);
@@ -2036,7 +1905,9 @@ void DrawStarfield(Vector3 cameraPosition, float spaceFade)
     rlDisableBackfaceCulling();
     rlBegin(RL_QUADS);
     unsigned starSeed = 1337u;
-    for (int i = 0; i < 700; ++i)
+    // Deep-space density: fifteen hundred stars across the whole sphere —
+    // below the horizon too, because up here there is no ground glow at all.
+    for (int i = 0; i < 1500; ++i)
     {
         starSeed = starSeed*1664525u + 1013904223u;
         float u = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
@@ -2044,19 +1915,29 @@ void DrawStarfield(Vector3 cameraPosition, float spaceFade)
         float v = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
         starSeed = starSeed*1664525u + 1013904223u;
         float w = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
+        starSeed = starSeed*1664525u + 1013904223u;
+        float tint = static_cast<float>((starSeed >> 8)&0xFFFF)/65535.0f;
         float theta = u*2.0f*PI;
-        float elev = asinf(v*2.0f - 0.6f);
-        if (elev < -0.35f) continue;
-        float cosE = cosf(elev);
-        Vector3 dir = {cosf(theta)*cosE, sinf(elev), sinf(theta)*cosE};
+        // uniform sphere distribution
+        float zc = v*2.0f - 1.0f;
+        float xy = sqrtf(std::max(0.0f, 1.0f - zc*zc));
+        Vector3 dir = {cosf(theta)*xy, zc, sinf(theta)*xy};
         Vector3 p = {cameraPosition.x + dir.x*radius, cameraPosition.y + dir.y*radius, cameraPosition.z + dir.z*radius};
-        float brightness = 0.35f + w*0.65f;
-        float size = (w > 0.92f ? 26.0f : (w > 0.75f ? 18.0f : 11.0f))*(1.0f + brightness*0.5f);
+        float brightness = 0.40f + w*0.60f;
+        float size = (w > 0.94f ? 30.0f : (w > 0.78f ? 19.0f : 11.0f))*(1.0f + brightness*0.5f);
         unsigned char alpha = static_cast<unsigned char>(starAlpha*brightness*255.0f);
-        unsigned char warm = static_cast<unsigned char>(200 + w*55);
-        Vector3 right = {size, 0.0f, 0.0f};
-        Vector3 up = {0.0f, size, 0.0f};
-        rlColor4ub(warm, warm, static_cast<unsigned char>(std::min(255, warm + 30)), alpha);
+        // colour variety: most stars warm-white, some blue, a few amber
+        unsigned char cr = 225, cg = 228, cb = 255;
+        if (tint < 0.22f) { cr = 180; cg = 205; cb = 255; }        // blue-white
+        else if (tint > 0.85f) { cr = 255; cg = 216; cb = 168; }   // amber
+        // camera-facing billboard: the star sits on a sphere around the
+        // camera, so the quad plane is perpendicular to its own radius
+        Vector3 facing = dir;
+        Vector3 rightU = SafeNormalize(Vector3CrossProduct(facing, {0.0f, 1.0f, 0.0f}), {1.0f, 0.0f, 0.0f});
+        Vector3 upU = Vector3CrossProduct(rightU, facing);
+        Vector3 right = {rightU.x*size, rightU.y*size, rightU.z*size};
+        Vector3 up = {upU.x*size, upU.y*size, upU.z*size};
+        rlColor4ub(cr, cg, cb, alpha);
         rlVertex3f(p.x - right.x - up.x, p.y - right.y - up.y, p.z - right.z - up.z);
         rlVertex3f(p.x + right.x - up.x, p.y + right.y - up.y, p.z + right.z - up.z);
         rlVertex3f(p.x + right.x + up.x, p.y + right.y + up.y, p.z + right.z + up.z);
@@ -2071,15 +1952,26 @@ void DrawEarthBackdrop(Vector3 cameraPosition, Vector3 sunDirection)
 {
     if (cameraPosition.y < 15000.0f) return;
     float visibility = std::clamp((cameraPosition.y - 15000.0f)/30000.0f, 0.0f, 1.0f);
-    Vector3 earthCenter = {cameraPosition.x, cameraPosition.y - 105000.0f, cameraPosition.z};
-    float earthRadius = 62000.0f;
-    rlDisableDepthTest();
-    rlDisableDepthMask();
+    // The blue marble: a distinct sphere hanging in the blackness, placed in
+    // a fixed sky direction like a celestial body rather than glued under the
+    // camera — down-north at thirty-five degrees below the horizon, so a
+    // pilot scanning the blackness finds it hanging there as a backdrop.
+    // Sized to sit wholly inside the 45km far plane.
+    Vector3 marbleDir = {0.0f, -0.05f, -0.999f};
+    Vector3 earthCenter = {cameraPosition.x + marbleDir.x*36000.0f,
+                           cameraPosition.y + marbleDir.y*36000.0f,
+                           cameraPosition.z + marbleDir.z*36000.0f};
+    float earthRadius = 4500.0f;
+    // Drawn as a true depth-tested world object: the marble sits 31-40km out,
+    // inside the 45km far plane, so the station, aircraft and terrain all
+    // occlude it or fall behind it exactly as geometry dictates.
+    rlEnableDepthTest();
+    rlEnableDepthMask();
     rlDisableBackfaceCulling();
     int slices = 48;
     int stacks = 24;
     rlBegin(RL_TRIANGLES);
-    for (int lat = 0; lat < stacks/2; ++lat)
+    for (int lat = 0; lat < stacks; ++lat)
     {
         float phi0 = (static_cast<float>(lat)/stacks)*PI;
         float phi1 = (static_cast<float>(lat + 1)/stacks)*PI;
@@ -2093,14 +1985,53 @@ void DrawEarthBackdrop(Vector3 cameraPosition, Vector3 sunDirection)
                 return std::pair<Vector3, Vector3>(point, normal);
             };
             auto earthShade = [&](Vector3 normal) {
-                float sunAmt = std::clamp(Vector3DotProduct(normal, sunDirection)*1.4f - 0.05f, 0.02f, 1.0f);
-                float noise = sinf(normal.x*14.0f)*sinf(normal.z*11.0f + 1.7f)*sinf(normal.y*9.0f + 0.4f);
-                Color day = noise > 0.10f ? Color{22, 68, 34, 255} : Color{8, 28, 84, 255};
-                if (noise < -0.30f) day = {150, 158, 162, 255};
+                // day-night terminator across the marble — blended with a
+                // viewer-side fill so the marble never presents a pure black
+                // night face to the only audience it has
+                Vector3 marblePoint = {earthCenter.x + normal.x*earthRadius,
+                                       earthCenter.y + normal.y*earthRadius,
+                                       earthCenter.z + normal.z*earthRadius};
+                Vector3 toCam = {cameraPosition.x - marblePoint.x,
+                                 cameraPosition.y - marblePoint.y,
+                                 cameraPosition.z - marblePoint.z};
+                toCam = Vector3Normalize(toCam);
+                float facing = Vector3DotProduct(normal, toCam);
+                float sunAmt = std::clamp(Vector3DotProduct(normal, sunDirection)*1.5f + 0.06f, 0.0f, 1.0f);
+                sunAmt = sunAmt*sunAmt*(3.0f - 2.0f*sunAmt);   // soft terminator
+                float camFill = std::clamp(facing, 0.0f, 1.0f)*0.72f;
+                sunAmt = std::max(sunAmt, camFill);
+                // continents: layered trig noise, big shapes plus detail
+                float n1 = sinf(normal.x*5.0f + 1.3f)*sinf(normal.z*4.2f + 0.6f)*sinf(normal.y*3.1f + 2.2f);
+                float n2 = sinf(normal.x*13.0f)*sinf(normal.z*11.0f + 1.7f)*sinf(normal.y*8.0f + 0.4f);
+                float land = n1*0.75f + n2*0.35f;
+                Color day;
+                if (land > 0.16f) day = {72, 132, 70, 255};         // continents: green-brown
+                else if (land > 0.02f) day = {96, 142, 76, 255};    // coastal shelf
+                else day = {38, 108, 196, 255};                     // open ocean — bright azure
+                // polar ice by latitude
+                if (fabsf(normal.y) > 0.86f) day = {228, 236, 242, 255};
+                // cloud wisps: independent noise banding, bright white
+                float cl = sinf(normal.x*7.5f + 4.0f)*sinf(normal.y*6.0f - normal.z*3.0f + 1.1f)*sinf(normal.z*9.5f + 2.8f);
+                if (cl > 0.34f)
+                {
+                    float wisp = std::min(1.0f, (cl - 0.34f)*3.2f);
+                    day.r = static_cast<unsigned char>(day.r + (235 - day.r)*wisp);
+                    day.g = static_cast<unsigned char>(day.g + (238 - day.g)*wisp);
+                    day.b = static_cast<unsigned char>(day.b + (245 - day.b)*wisp);
+                }
+                // night side falls to near-black with a whisper of earthshine
+                float night = 0.03f;
+                float lit = night + (1.0f - night)*sunAmt;
                 Color col = {
-                    static_cast<unsigned char>(day.r*sunAmt*visibility),
-                    static_cast<unsigned char>(day.g*sunAmt*visibility),
-                    static_cast<unsigned char>(day.b*sunAmt*visibility), 255};
+                    static_cast<unsigned char>(day.r*lit*visibility),
+                    static_cast<unsigned char>(day.g*lit*visibility),
+                    static_cast<unsigned char>(day.b*lit*visibility), 255};
+                // atmosphere limb: the thin blue rim that sells it as a planet
+                float limb = std::clamp(1.0f - facing, 0.0f, 1.0f);
+                limb = powf(limb, 3.5f)*sunAmt;
+                col.r = static_cast<unsigned char>(std::min(255.0f, col.r + 70*limb*visibility));
+                col.g = static_cast<unsigned char>(std::min(255.0f, col.g + 150*limb*visibility));
+                col.b = static_cast<unsigned char>(std::min(255.0f, col.b + 255*limb*visibility));
                 return col;
             };
             auto s00 = surf(phi0, theta0);
@@ -2128,7 +2059,7 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
     constexpr int segments = 48;
     // Elevation rings in degrees, horizon at index 2. Denser bands near the
     // horizon where the gradient turns fastest.
-    constexpr float bandDegrees[] = {-10.0f, -2.0f, 0.0f, 4.0f, 10.0f, 20.0f, 34.0f, 52.0f, 72.0f, 90.0f};
+    constexpr float bandDegrees[] = {-90.0f, -30.0f, -10.0f, -2.0f, 0.0f, 4.0f, 10.0f, 20.0f, 34.0f, 52.0f, 72.0f, 90.0f};
     constexpr int bandCount = sizeof(bandDegrees)/sizeof(bandDegrees[0]);
 
     auto lerpColor = [](Color a, Color b, float t) {
@@ -2181,9 +2112,9 @@ void DrawSkyDome(Vector3 cameraPosition, Vector3 sunDirection)
             float elevationFade = std::clamp(0.35f + elev/38.0f, 0.0f, 1.0f);
             float blacken = spaceFade*elevationFade;
             sky = lerpColor(sky, spaceBlack, std::min(1.0f, blacken));
-            float limbness = std::max(0.0f, 1.0f - std::fabs(elev - 1.0f)/5.0f);
-            limbness = limbness*limbness;
-            sky = lerpColor(sky, limbGlow, limbness*spaceFade*0.55f);
+            float limbness = std::max(0.0f, 1.0f - std::fabs(elev - 1.0f)/3.2f);
+            limbness = limbness*limbness*limbness;
+            sky = lerpColor(sky, limbGlow, limbness*spaceFade*0.45f);
             // True space: below the limb there is no airlight at all — the
             // ground-haze bands die completely and only the earth itself
             // (drawn separately) fills the lower hemisphere.
@@ -4656,17 +4587,155 @@ void DrawSpaceStations()
 
         Color hullDark = {52, 56, 66, 255};
         Color hullMid = {74, 80, 94, 255};
-        Color deckGrey = {96, 100, 110, 255};
         Color stripeWhite = {156, 160, 166, 255};
 
-        // Main deck slab: a shallow box, deck surface exactly at field.y.
-        DrawCubeV({c.x, c.y - 2.5f, c.z}, {kStationDeckWidth, 5.0f, kStationDeckLength}, deckGrey);
-        // Armoured hull tapering below the slab.
-        DrawCubeV({c.x, c.y - 9.0f, c.z}, {halfW*1.5f, 9.0f, halfL*1.55f}, hullMid);
-        DrawCubeV({c.x, c.y - 16.5f, c.z}, {halfW*1.05f, 7.5f, halfL*1.1f}, hullDark);
-        // Bow and stern caps so the silhouette is a ship, not a brick.
-        DrawCubeV({c.x, c.y - 6.0f, c.z - halfL - 8.0f}, {halfW*1.3f, 8.0f, 18.0f}, hullMid);
-        DrawCubeV({c.x, c.y - 6.0f, c.z + halfL + 8.0f}, {halfW*1.3f, 8.0f, 18.0f}, hullMid);
+        // Main deck slab: a shallow box, deck surface exactly at field.y —
+        // darkened so the paintwork and lighting carry the picture, with deck
+        // panel lines breaking the slab into plates.
+        DrawCubeV({c.x, c.y - 2.5f, c.z}, {kStationDeckWidth, 5.0f, kStationDeckLength}, {58, 62, 72, 255});
+        for (float pz = -halfL + 20.0f; pz < halfL - 10.0f; pz += 40.0f)
+        {
+            DrawCubeV({c.x, c.y + 0.02f, c.z + pz}, {kStationDeckWidth*0.94f, 0.06f, 0.8f}, {38, 42, 50, 255});
+        }
+        for (int side = -1; side <= 1; side += 2)
+        {
+            DrawCubeV({c.x + side*(halfW - 2.0f), c.y + 0.02f, c.z}, {0.7f, 0.06f, kStationDeckLength*0.92f}, {38, 42, 50, 255});
+        }
+
+        // ------------------------------------------------------------------
+        // The hull proper: a cylindrical pressure vessel running the length
+        // of the deck, with a bow dome and a stern engineering section — a
+        // ship built for vacuum, not a brick.
+        // ------------------------------------------------------------------
+        float hullY = c.y - 14.0f;
+        float hullR = 11.0f;
+        Vector3 hullBow = {c.x, hullY, c.z - halfL*0.92f};
+        Vector3 hullStern = {c.x, hullY, c.z + halfL*0.92f};
+        DrawCylinderEx(hullBow, hullStern, hullR, hullR, 14, hullMid);
+        // hull banding — structural ribs along the pressure vessel
+        for (float t = 0.08f; t < 1.0f; t += 0.14f)
+        {
+            float zBand = hullBow.z + (hullStern.z - hullBow.z)*t;
+            Vector3 bandA = {c.x, hullY, zBand - 0.9f};
+            Vector3 bandB = {c.x, hullY, zBand + 0.9f};
+            DrawCylinderEx(bandA, bandB, hullR*1.06f, hullR*1.06f, 14, hullDark);
+        }
+        // bow dome and sensor spike
+        DrawSphere({c.x, hullY, c.z - halfL*0.98f}, hullR*0.96f, hullMid);
+        DrawCylinderEx({c.x, hullY, c.z - halfL*0.99f}, {c.x, hullY, c.z - halfL*0.99f - 26.0f}, 0.5f, 0.12f, 6, hullDark);
+        DrawSphere({c.x, hullY, c.z - halfL*0.99f - 26.5f}, 0.9f, {120, 220, 255, 255});
+
+        // window strips: twin rows of warm lit ports along the hull flanks —
+        // the single strongest "someone lives here" cue a station can carry
+        for (int side = -1; side <= 1; side += 2)
+        {
+            for (float t = 0.06f; t < 0.95f; t += 0.022f)
+            {
+                float wz = hullBow.z + (hullStern.z - hullBow.z)*t;
+                bool lit = (static_cast<int>(t*500.0f)%7) != 0;
+                Color win = lit ? Color{255, 214, 140, 255} : Color{30, 34, 40, 255};
+                DrawCubeV({c.x + side*hullR*0.88f, hullY + 2.0f, wz}, {0.5f, 0.8f, 1.6f}, win);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Engineering section aft: thicker reactor drum, then the engine
+        // cluster — three big thrust bells with glowing throats.
+        // ------------------------------------------------------------------
+        Vector3 drumA = {c.x, hullY, c.z + halfL*0.80f};
+        Vector3 drumB = {c.x, hullY, c.z + halfL*0.97f};
+        DrawCylinderEx(drumA, drumB, hullR*1.35f, hullR*1.25f, 14, hullDark);
+        for (int ex = -1; ex <= 1; ++ex)
+        {
+            Vector3 bellA = {c.x + ex*7.0f, hullY, c.z + halfL*0.97f};
+            Vector3 bellB = {c.x + ex*7.0f, hullY, c.z + halfL*0.97f + 12.0f};
+            DrawCylinderEx(bellA, bellB, 3.0f, 5.2f, 10, {44, 48, 58, 255});
+            // exhaust glow — the station keeps station with slow ion burns
+            float flicker = 0.75f + 0.25f*sinf(static_cast<float>(GetTime())*7.0f + ex*2.1f);
+            DrawSphere({bellB.x, bellB.y, bellB.z + 1.5f}, 3.4f,
+                       {static_cast<unsigned char>(90*flicker + 30),
+                        static_cast<unsigned char>(160*flicker + 40),
+                        static_cast<unsigned char>(255*flicker), 255});
+        }
+
+        // ------------------------------------------------------------------
+        // Habitat ring: a big rotating torus around the waist, built from
+        // cylinder segments so it spins slowly — the classic sci-fi read.
+        // ------------------------------------------------------------------
+        {
+            float ringY = hullY;
+            float ringZ = c.z - halfL*0.18f;
+            float ringR = 34.0f;
+            float spin = static_cast<float>(GetTime())*0.22f;
+            int segs = 20;
+            for (int i = 0; i < segs; ++i)
+            {
+                float a0 = spin + i*2.0f*PI/segs;
+                float a1 = spin + (i + 1)*2.0f*PI/segs;
+                Vector3 p0 = {c.x + cosf(a0)*ringR, ringY + sinf(a0)*ringR, ringZ};
+                Vector3 p1 = {c.x + cosf(a1)*ringR, ringY + sinf(a1)*ringR, ringZ};
+                DrawCylinderEx(p0, p1, 2.6f, 2.6f, 8, hullMid);
+                // ring windows ride the rotation
+                if ((i%2) == 0)
+                {
+                    Vector3 pm = {(p0.x + p1.x)*0.5f, (p0.y + p1.y)*0.5f, ringZ};
+                    DrawSphere({pm.x, pm.y, pm.z - 2.8f}, 0.7f, {255, 214, 140, 255});
+                }
+            }
+            // spokes connecting ring to hull
+            for (int i = 0; i < 4; ++i)
+            {
+                float a = spin + i*PI*0.5f;
+                Vector3 outer = {c.x + cosf(a)*ringR, ringY + sinf(a)*ringR, ringZ};
+                Vector3 inner = {c.x + cosf(a)*hullR*0.8f, ringY + sinf(a)*hullR*0.8f, ringZ};
+                DrawCylinderEx(inner, outer, 1.1f, 1.4f, 6, hullDark);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Radiator wings: vast flat panels on truss arms either side of the
+        // engineering section, glowing dull ember-orange along the edges —
+        // waste heat is the invisible problem of every real spacecraft.
+        // ------------------------------------------------------------------
+        for (int side = -1; side <= 1; side += 2)
+        {
+            float armZ = c.z + halfL*0.62f;
+            DrawCylinderEx({c.x, hullY, armZ}, {c.x + side*44.0f, hullY, armZ}, 0.8f, 0.5f, 6, hullDark);
+            Color radPanel = {64, 42, 34, 255};
+            Color radEdge = {200, 90, 40, 255};
+            for (int seg = 0; seg < 3; ++seg)
+            {
+                float px = c.x + side*(18.0f + seg*11.0f);
+                DrawCubeV({px, hullY, armZ}, {9.5f, 0.4f, 26.0f}, radPanel);
+                DrawCubeV({px, hullY + 0.25f, armZ - 13.0f}, {9.5f, 0.15f, 0.5f}, radEdge);
+                DrawCubeV({px, hullY + 0.25f, armZ + 13.0f}, {9.5f, 0.15f, 0.5f}, radEdge);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Antenna farm: thin masts rising from the deck edge aft, with
+        // blinking beacon tips — the station breathes radio.
+        // ------------------------------------------------------------------
+        for (int i = 0; i < 4; ++i)
+        {
+            float az = c.z + halfL*0.30f + i*14.0f;
+            float ax = c.x - halfW*0.42f;
+            DrawCylinderEx({ax, c.y, az}, {ax, c.y + 14.0f + i*3.0f, az}, 0.3f, 0.1f, 5, hullDark);
+            float blink = fmodf(static_cast<float>(GetTime())*1.4f + i*0.7f, 2.0f);
+            if (blink < 1.0f)
+            {
+                DrawSphere({ax, c.y + 14.5f + i*3.0f, az}, 0.55f, {255, 80, 70, 255});
+            }
+        }
+
+        // hangar mouth: a dark opening under the forward deck edge with a
+        // warm interior glow spilling out — smallcraft live in there
+        DrawCubeV({c.x, c.y - 5.5f, c.z - halfL + 2.0f}, {halfW*0.7f, 5.0f, 2.0f}, {12, 13, 16, 255});
+        DrawCubeV({c.x, c.y - 5.5f, c.z - halfL + 3.2f}, {halfW*0.6f, 3.6f, 0.5f}, {255, 190, 110, 255});
+
+        // keep the legacy tapered keel far below as shadow mass — it reads
+        // as the shadowed understructure from above
+        DrawCubeV({c.x, c.y - 26.5f, c.z}, {halfW*0.9f, 5.5f, halfL*0.9f}, hullDark);
 
         // Centreline dashes and threshold bars — the landing picture.
         for (float dz = -halfL + 24.0f; dz < halfL - 20.0f; dz += 26.0f)
@@ -4711,10 +4780,21 @@ void DrawSpaceStations()
         {
             for (int ez = -1; ez <= 1; ez += 2)
             {
-                Vector3 ringPos = {c.x + ex*halfW*0.62f, c.y - 21.0f, c.z + ez*halfL*0.42f};
-                DrawCylinder(ringPos, 6.5f, 4.2f, 2.6f, 12, emitter);
-                DrawSphere({ringPos.x, ringPos.y - 1.8f, ringPos.z}, 3.2f, emitter);
+                Vector3 ringPos = {c.x + ex*halfW*0.55f, c.y - 31.5f, c.z + ez*halfL*0.38f};
+                DrawCylinder(ringPos, 5.5f, 3.6f, 2.2f, 12, emitter);
+                DrawSphere({ringPos.x, ringPos.y - 1.6f, ringPos.z}, 2.8f, emitter);
             }
+        }
+
+        // Island detail: radar arrays and a comms whip on the tower crown
+        DrawCylinderEx({c.x + halfW*0.55f, c.y + 16.0f, towerZ}, {c.x + halfW*0.55f, c.y + 24.0f, towerZ}, 0.25f, 0.08f, 5, hullDark);
+        float sweepBlink = fmodf(static_cast<float>(GetTime())*1.1f, 2.4f);
+        if (sweepBlink < 0.9f) DrawSphere({c.x + halfW*0.55f, c.y + 24.4f, towerZ}, 0.5f, {255, 90, 80, 255});
+        DrawCubeV({c.x + halfW*0.55f, c.y + 18.5f, towerZ}, {6.5f, 0.5f, 2.2f}, hullDark);
+        // bridge windows — a band of warm light across the tower face
+        for (int w = -2; w <= 2; ++w)
+        {
+            DrawCubeV({c.x + halfW*0.55f - 5.05f, c.y + 13.5f, towerZ + w*2.4f}, {0.3f, 0.7f, 1.5f}, {255, 214, 140, 255});
         }
     }
 }

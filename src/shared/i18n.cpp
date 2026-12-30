@@ -94,9 +94,19 @@ const Dictionary& GetDictionary()
     static const Dictionary dict = {
         // ---- Login screen ----
         {"CALLSIGN", {"ПОЗЫВНОЙ", "INDICATIVO"}},
+        {"CALLSIGN OR EMAIL", {"ПОЗЫВНОЙ ИЛИ EMAIL", "INDICATIVO O EMAIL"}},
         {"PASSWORD", {"ПАРОЛЬ", "CONTRASEÑA"}},
+        {"EMAIL (verification link goes here)", {"EMAIL (ссылка подтверждения придёт сюда)", "EMAIL (el enlace de verificación llega aquí)"}},
         {"LOG IN", {"ВОЙТИ", "INICIAR SESIÓN"}},
         {"REGISTER", {"РЕГИСТРАЦИЯ", "REGISTRARSE"}},
+        {"CREATE ACCOUNT", {"СОЗДАТЬ АККАУНТ", "CREAR CUENTA"}},
+        {"SEND RESET LINK", {"ОТПРАВИТЬ ССЫЛКУ", "ENVIAR ENLACE"}},
+        {"RESET PASSWORD", {"СБРОС ПАРОЛЯ", "RESTABLECER CONTRASEÑA"}},
+        {"BACK TO LOGIN", {"НАЗАД К ВХОДУ", "VOLVER A INICIAR SESIÓN"}},
+        {"WORKING...", {"РАБОТА...", "TRABAJANDO..."}},
+        {"restoring session...", {"восстановление сессии...", "restaurando sesión..."}},
+        {"session restored", {"сессия восстановлена", "sesión restaurada"}},
+        {"session expired - please log in", {"сессия истекла — войдите снова", "sesión expirada - inicia sesión"}},
         {"Tab: switch fields   |   Enter: log in   |   Esc: quit",
          {"Tab: смена поля   |   Enter: вход   |   Esc: выход",
           "Tab: cambiar campo   |   Enter: entrar   |   Esc: salir"}},
@@ -322,6 +332,7 @@ constexpr PrefixRule kPrefixRules[] = {
     {"VARIANT - INCLUDED WITH ", {"ВАРИАНТ - ВКЛЮЧЁН С ", "VARIANTE - INCLUIDO CON "}},
     {"TIER ", {"УР. ", "NIV. "}},
     {"FUEL ", {"ТОПЛИВО ", "COMBUSTIBLE "}},
+    {"Logged in as ", {"Вход выполнен: ", "Sesión iniciada como "}},
     {"WAVE ", {"ВОЛНА ", "OLEADA "}},
 };
 

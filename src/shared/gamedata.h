@@ -69,14 +69,13 @@ std::string ShellQuote(const char* s);
 std::string CurlCapture(const std::string& cmd);
 
 // ---- Cloud save / auth state (Supabase) ----
-extern bool gCloudLoggedIn;          // true after a successful login/register
+extern std::atomic<bool> gCloudLoggedIn; // true after a successful login/register
 extern std::string gCloudCallsign;   // player's callsign (display name)
 extern std::string gCloudUserId;     // Supabase auth user id (uuid)
 extern std::string gCloudAccessToken; // JWT access token for authenticated requests
-extern std::string gCloudStatus;     // status message shown on the login screen
 extern std::string gCloudRole;       // profile role ("owner", etc.)
 extern std::atomic<bool> gCloudBusy; // true while a cloud request is in flight
-extern bool gCloudLoadDone;          // true once cloud save has been loaded
+extern std::atomic<bool> gCloudLoadDone;  // true once cloud save has been loaded
 extern bool gCloudIsDeveloper;       // true when the loaded profiles row has is_dev=true
 
 // Interactive tutorial: a two-phase guided training mission (Tank Basics,
@@ -131,6 +130,9 @@ inline bool DeveloperUnlockAll()
     return IsOwnerAccount();
 }
 
+void CloudSetStatus(const std::string& status);
+std::string CloudGetStatus();
+
 // Convert a callsign to a Supabase Auth email: lowercase + @warchaos.com
 std::string CloudEmailForCallsign(const std::string& callsign);
 
@@ -142,6 +144,7 @@ void CloudSendRecovery(const std::string& emailOrCallsign);
 std::string UserHomeDir();
 bool CloudLoginWithRefreshToken(const std::string& refreshToken);
 std::string CloudReadSessionCookie();
+void CloudClearSessionCookie();
 void CloudLoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned long long& tankMask);
 void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned long long tankMask);
 

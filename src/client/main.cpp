@@ -1354,18 +1354,19 @@ int main(int argc, char** argv)
             if (!cookie.empty())
             {
                 gCloudBusy = true;
-                gCloudStatus = "restoring session...";
+                CloudSetStatus("restoring session...");
                 std::thread([cookie]() {
                     if (CloudLoginWithRefreshToken(cookie))
                     {
                         // Success path must release the gate too: the cloud
                         // load chain below only advances when busy is clear.
-                        gCloudStatus = "session restored";
+                        CloudSetStatus("session restored");
                         gCloudBusy = false;
                     }
                     else
                     {
-                        gCloudStatus = "session expired - please log in";
+                        CloudClearSessionCookie();
+                        CloudSetStatus("session expired - please log in");
                         gCloudBusy = false;
                     }
                 }).detach();
@@ -1389,7 +1390,10 @@ int main(int argc, char** argv)
                 {
                     if (callsignFocused)
                     {
-                        if (std::isalnum(static_cast<unsigned char>(key)) || key == '_')
+                        bool identifierAllowsEmail = loginMode != 1;
+                        bool validCallsignChar = std::isalnum(static_cast<unsigned char>(key)) || key == '_' || key == '-'
+                            || (identifierAllowsEmail && (key == '@' || key == '.'));
+                        if (validCallsignChar)
                         {
                             if (loginCallsign.size() < 24)
                             {
@@ -1479,6 +1483,28 @@ int main(int argc, char** argv)
                     else CloudLogin(callsign, password);
                 }).detach();
             };
+            auto submitLoginMode = [&]()
+            {
+                if (gCloudBusy) return;
+                if (loginMode == 0)
+                {
+                    beginAuth(false);
+                }
+                else if (loginMode == 1)
+                {
+                    if (loginCallsign.empty() || loginEmail.empty() || loginPassword.empty()) return;
+                    gCloudIsDeveloper = false;
+                    gCloudBusy = true;
+                    std::thread([callsign = loginCallsign, email = loginEmail, password = loginPassword]() {
+                        CloudRegisterWithEmail(callsign, email, password);
+                    }).detach();
+                }
+                else if (!loginCallsign.empty())
+                {
+                    gCloudBusy = true;
+                    std::thread([id = loginCallsign]() { CloudSendRecovery(id); }).detach();
+                }
+            };
 
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
@@ -1505,19 +1531,7 @@ int main(int argc, char** argv)
                 }
                 else if (CheckCollisionPointRec(menuMouse, loginBtn) && !gCloudBusy)
                 {
-                    if (loginMode == 0) beginAuth(false);
-                    else if (loginMode == 1 && !loginEmail.empty())
-                    {
-                        gCloudBusy = true;
-                        std::thread([callsign = loginCallsign, email = loginEmail, password = loginPassword]() {
-                            CloudRegisterWithEmail(callsign, email, password);
-                        }).detach();
-                    }
-                    else if (loginMode == 2)
-                    {
-                        gCloudBusy = true;
-                        std::thread([id = loginCallsign]() { CloudSendRecovery(id); }).detach();
-                    }
+                    submitLoginMode();
                 }
                 else if (CheckCollisionPointRec(menuMouse, registerBtn) && !gCloudBusy)
                 {
@@ -1532,8 +1546,7 @@ int main(int argc, char** argv)
                 }
             }
 
-            // Enter submits login
-            if (IsKeyPressed(KEY_ENTER) && !gCloudBusy) beginAuth(false);
+            if (IsKeyPressed(KEY_ENTER) && !gCloudBusy) submitLoginMode();
 
             // Auth thread completed: load the cloud save on a background thread.
             // The profiles row is authoritative for both progression and is_dev.
@@ -1622,7 +1635,7 @@ int main(int argc, char** argv)
             Color cfColor = callsignFocused ? Color{217, 119, 6, 255} : Color{90, 100, 104, 255};
             DrawRectangleRounded(cf, 0.15f, 8, Color{20, 24, 28, 255});
             DrawRectangleRoundedLines(cf, 0.15f, 2.0f, cfColor);
-            DrawText("CALLSIGN", static_cast<int>(cf.x), static_cast<int>(cf.y) - 24, 16, Color{180, 168, 170, 230});
+            DrawText(loginMode == 1 ? "CALLSIGN" : "CALLSIGN OR EMAIL", static_cast<int>(cf.x), static_cast<int>(cf.y) - 24, 16, Color{180, 168, 170, 230});
             std::string callsignDisplay = loginCallsign;
             if (callsignFocused && static_cast<int>(blinkTimer * 10.0f) % 2 == 0)
                 callsignDisplay.insert(callsignDisplay.begin() + callsignCursor, '_');
@@ -1684,11 +1697,11 @@ int main(int argc, char** argv)
                      w/2 - MeasureText("support: warchaossupport@duckduckgo.com", 13)/2,
                      static_cast<int>(h*0.90f), 13, Color{140, 150, 152, 170});
 
-            // Status message
-            if (!gCloudStatus.empty())
+            std::string cloudStatus = CloudGetStatus();
+            if (!cloudStatus.empty())
             {
                 Color statusColor = gCloudLoggedIn ? GOLD : Color{220, 100, 80, 255};
-                DrawText(gCloudStatus.c_str(), w/2 - MeasureText(gCloudStatus.c_str(), 16)/2,
+                DrawText(cloudStatus.c_str(), w/2 - MeasureText(cloudStatus.c_str(), 16)/2,
                          static_cast<int>(h*0.84f), 16, statusColor);
             }
 
