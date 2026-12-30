@@ -261,8 +261,14 @@ int main(int argc, char** argv)
     // the game. Test harnesses bypass — they are developer instruments, and
     // the token file simply not existing yet (pre-launcher installs) is a
     // grace case during the transition.
-    if (!menuTestMode && !stationTestMode && !ordnanceTestMode && !shieldTestMode
-        && !tankTestMode && !takeoffTestMode && !flightTestMode && !screenshotMode)
+    const bool harnessMode = menuTestMode || stationTestMode || ordnanceTestMode || shieldTestMode
+        || tankTestMode || takeoffTestMode || flightTestMode || screenshotMode
+        || mpTestMode || tankMenuTestMode || loginTestMode || nationTestMode || collisionTestMode
+        || debriefTestMode || missileTestMode || lrmTestMode || trackTestMode || combatTestMode
+        || dogfightTestMode || wingTestMode || chaseViewTestMode || maneuverTestMode || gunneryTestMode
+        || airfieldDamageTestMode || tutorialTestMode || tutorialFlightOnlyTestMode || rollTestMode
+        || stallTestMode || lanHostTestMode || lanJoinTestMode;
+    if (!harnessMode)
     {
         bool tokenOk = false;
         std::string tokenPath = UserHomeDir() + "/.war-chaos-launch-token";
