@@ -45,6 +45,11 @@
     #include <fcntl.h>
 #endif
 
+#if defined(_WIN32)
+static int RunHiddenWindows(const std::string& cmd, std::string* capture);
+#endif
+static int RunQuiet(const std::string& cmd);
+
 struct Ember
 {
     float x, y, speed, wobble, size, life, maxLife;
@@ -250,7 +255,7 @@ static void CreateWindowsStartMenuShortcut(const std::string& exePath, const std
         "$sc.IconLocation=" + psQuote(exePath + ",0") + ";"
         "$sc.Save()";
     std::string cmd = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"";
-    std::system(cmd.c_str());
+    RunQuiet(cmd);
 }
 #endif
 
@@ -259,19 +264,16 @@ static std::string CurlCapture(const std::string& cmd)
 {
     std::string out;
 #if defined(_WIN32)
-    FILE* f = _popen(cmd.c_str(), "r");
+    RunHiddenWindows(cmd, &out);
+    return out;
 #else
     FILE* f = popen(cmd.c_str(), "r");
-#endif
     if (!f) return out;
     char buf[1024];
     while (fgets(buf, sizeof(buf), f)) out += buf;
-#if defined(_WIN32)
-    _pclose(f);
-#else
     pclose(f);
-#endif
     return out;
+#endif
 }
 
 // Quote one shell argument. Windows filenames cannot contain double quotes;
@@ -289,6 +291,72 @@ static std::string ShellQuote(const std::string& value)
     }
     quoted += "'";
     return quoted;
+#endif
+}
+
+#if defined(_WIN32)
+// system()/_popen() route through cmd.exe, which pops a visible console
+// window now that the launcher is a GUI-subsystem process. These wrappers
+// use CreateProcess with CREATE_NO_WINDOW instead — curl/tar/powershell
+// stay invisible to the user. Returns the child exit code, -1 on failure.
+static int RunHiddenWindows(const std::string& cmd, std::string* capture)
+{
+    SECURITY_ATTRIBUTES sa = {};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = nullptr, hWrite = nullptr;
+    if (capture)
+    {
+        if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return -1;
+        SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+    }
+    STARTUPINFOA si = {};
+    si.cb = sizeof(si);
+    if (capture)
+    {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = hWrite;
+        si.hStdError = hWrite;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    }
+    PROCESS_INFORMATION pi = {};
+    std::string full = "cmd.exe /c " + cmd;
+    std::vector<char> mutableCmd(full.begin(), full.end());
+    mutableCmd.push_back('\0');
+    BOOL ok = CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, capture ? TRUE : FALSE,
+                             CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    if (!ok)
+    {
+        if (hRead) CloseHandle(hRead);
+        if (hWrite) CloseHandle(hWrite);
+        return -1;
+    }
+    if (hWrite) CloseHandle(hWrite);   // the pipe write end belongs to the child now
+    if (capture && hRead)
+    {
+        char buf[2048];
+        DWORD got = 0;
+        while (ReadFile(hRead, buf, sizeof(buf), &got, nullptr) && got > 0)
+            capture->append(buf, got);
+        CloseHandle(hRead);
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return static_cast<int>(exitCode);
+}
+#endif
+
+// Run a shell command with no visible window, waiting for completion.
+// Same contract as system(): return 0 means success.
+static int RunQuiet(const std::string& cmd)
+{
+#if defined(_WIN32)
+    return RunHiddenWindows(cmd, nullptr);
+#else
+    return std::system(cmd.c_str());
 #endif
 }
 
@@ -341,12 +409,88 @@ static long long ContentLength(const std::string& url)
     return length;
 }
 
+#if defined(_WIN32)
+// Windows keeps loaded modules locked: a running game (or this launcher
+// itself) holds WarChaos.exe and the shared DLLs open, and neither tar nor
+// Expand-Archive can overwrite them — the extraction then "succeeds" with
+// the payload silently stale. Renaming a locked file IS permitted though,
+// so the incumbents move aside first and the fresh copies land cleanly.
+// The .wcold leftovers sweep up on a later launcher start once unlocked.
+static const char* kLockableModules[] = {"WarChaos.exe", "raylib.dll", "libwinpthread-1.dll"};
+
+static void SweepStaleModuleCopies(const std::string& dest)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(fs::path(dest), ec))
+    {
+        std::string name = entry.path().filename().string();
+        if (name.find(".wcold") != std::string::npos) fs::remove(entry.path(), ec);
+    }
+}
+
+static bool MoveLockedModulesAside(const std::string& dest, std::vector<std::pair<std::string, std::string>>& moved)
+{
+    moved.clear();
+    namespace fs = std::filesystem;
+    std::string stamp = std::to_string(static_cast<long long>(std::time(nullptr)));
+    for (const char* module : kLockableModules)
+    {
+        fs::path live = fs::path(dest) / module;
+        std::error_code ec;
+        if (!fs::exists(live, ec)) continue;
+        fs::path aside = fs::path(dest) / (std::string(module) + ".wcold" + stamp);
+        fs::rename(live, aside, ec);
+        if (ec)
+        {
+            // Genuinely immovable — put back whatever already moved so the
+            // install directory is never left without its modules.
+            for (const auto& pair : moved)
+            {
+                std::error_code undoEc;
+                fs::rename(pair.second, fs::path(dest) / pair.first, undoEc);
+            }
+            moved.clear();
+            return false;
+        }
+        moved.emplace_back(module, aside.string());
+    }
+    return true;
+}
+
+static void RestoreLockedModules(const std::string& dest, const std::vector<std::pair<std::string, std::string>>& moved)
+{
+    namespace fs = std::filesystem;
+    for (const auto& pair : moved)
+    {
+        std::error_code ec;
+        fs::path live = fs::path(dest) / pair.first;
+        fs::remove(live, ec);   // drop any partial extraction product
+        fs::rename(pair.second, live, ec);
+    }
+}
+#endif
+
 // Extract a zip into dest using the system unzip.
 static bool ExtractZip(const std::string& zip, const std::string& dest)
 {
 #if defined(_WIN32)
+    std::vector<std::pair<std::string, std::string>> movedAside;
+    bool modulesAside = MoveLockedModulesAside(dest, movedAside);
+    auto extractionComplete = [&dest, &movedAside]() -> bool
+    {
+        // Success only counts when every module the zip was supposed to
+        // refresh actually exists — otherwise put the incumbents back.
+        namespace fs = std::filesystem;
+        for (const auto& pair : movedAside)
+        {
+            std::error_code ec;
+            if (!fs::exists(fs::path(dest) / pair.first, ec)) return false;
+        }
+        return true;
+    };
     std::string tarCmd = "tar -xf " + ShellQuote(zip) + " -C " + ShellQuote(dest);
-    if (system(tarCmd.c_str()) == 0) return true;
+    if (modulesAside && RunQuiet(tarCmd) == 0 && extractionComplete()) return true;
     auto psQuote = [](const std::string& value)
     {
         std::string quoted = "'";
@@ -360,7 +504,9 @@ static bool ExtractZip(const std::string& zip, const std::string& dest)
     };
     std::string cmd = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath "
         + psQuote(zip) + " -DestinationPath " + psQuote(dest) + " -Force\"";
-    return system(cmd.c_str()) == 0;
+    if (modulesAside && RunQuiet(cmd) == 0 && extractionComplete()) return true;
+    if (modulesAside) RestoreLockedModules(dest, movedAside);
+    return false;
 #else
     std::string cmd = "unzip -o -q " + ShellQuote(zip) + " -d " + ShellQuote(dest) + " 2>/dev/null";
     return system(cmd.c_str()) == 0;
@@ -631,7 +777,7 @@ static bool SpawnLauncherSelfUpdate(const std::string& binDir, const std::string
         return false;
     }
     std::string cmd = "start \"\" /min cmd /c " + ShellQuote(BatchPath(scriptPath.string()));
-    if (std::system(cmd.c_str()) != 0)
+    if (RunQuiet(cmd) != 0)
     {
         error = "could not start the launcher update helper";
         return false;
@@ -662,6 +808,8 @@ int main(int argc, char** argv)
 
     const std::string binDir = BinDir();
 #if defined(_WIN32)
+    // Last update's renamed-aside module copies are unlocked by now — sweep.
+    SweepStaleModuleCopies(binDir);
     const std::string clientKey = "windows";
     const std::string launcherUrlKey = "launcher_win_url";
     const std::string gameExe = binDir + "/WarChaos.exe";
@@ -882,7 +1030,7 @@ int main(int argc, char** argv)
             std::string curlCmd = "curl -sL -o " + ShellQuote(dlOut) + " " + ShellQuote(activeDownloadUrl);
             dlThread = std::thread([curlCmd, &dlComplete, &dlSuccess]()
             {
-                int rc = std::system(curlCmd.c_str());
+                int rc = RunQuiet(curlCmd);
                 dlSuccess = (rc == 0);
                 dlComplete = true;
             });

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WarChaos LANGUAGES CXX VERSION 0.8.3)
+project(WarChaos LANGUAGES CXX VERSION 0.8.4)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -92,6 +92,11 @@ endif()
 # ── War Chaos Launcher — the double-clickable front door ─────────────────
 add_executable(WarChaosLauncher src/launcher/main.cpp)
 link_raylib_library(WarChaosLauncher)
+if(WIN32)
+    # GUI subsystem for the launcher too: users should never see a console
+    # window (and its scary extraction diagnostics) behind the UI.
+    set_target_properties(WarChaosLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 
 if(APPLE)
     # Assemble "War Chaos Launcher.app": launcher + game binary + assets,
