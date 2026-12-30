@@ -285,6 +285,11 @@ int main(int argc, char** argv)
             // One notice frame loop, then out — the player learns the door
             // is the launcher, not a mystery crash.
             InitWindow(980, 560, "War Chaos");
+            if (!IsWindowReady())
+            {
+                fprintf(stderr, "War Chaos: no usable display — window creation failed\n");
+                return 1;
+            }
             MacForceActivationSafe();
             while (!WindowShouldClose())
             {
@@ -305,6 +310,13 @@ int main(int argc, char** argv)
     }
 
     InitWindow(initialWidth, initialHeight, "War Chaos");
+    if (!IsWindowReady())
+    {
+        // Headless or display-asleep environments leave GLFW without a usable
+        // monitor/context — bail cleanly instead of segfaulting in the GL setup.
+        fprintf(stderr, "War Chaos: no usable display — window creation failed\n");
+        return 1;
+    }
     MacForceActivationSafe();
     rlSetClipPlanes(0.5f, 45000.0f);   // the 36 km battlefield needs a real horizon
     SetTargetFPS(60);
