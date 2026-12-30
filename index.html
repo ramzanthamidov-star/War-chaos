@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>War Chaos — Air & Armour Combat, 1937–2042</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="rank-stripe"></div>
+      <h1 class="title">WAR<span class="accent">CHAOS</span></h1>
+      <div class="tagline">FROM BIPLANES TO ORBITAL STATIONS &mdash; Tactical Air &amp; Armour Combat, 1937&ndash;2042</div>
+    </header>
+
+    <section class="hero">
+      <p class="intro">Eighty fighters across a century of air warfare — Gladiator biplanes to 2040s stealth
+      concepts — and eighty tanks up to the railgun era. Dogfight through four nations' tech trees, duel over the
+      countryside, or climb to 100&nbsp;km and crack orbital stations among the stars. LAN multiplayer and free-for-all,
+      per-part structural damage, deployable gear, flares against inbound missiles, energy shields, a Thunder Metal
+      economy with five upgrade lines, and full Russian and Spanish crews. Built with raylib &mdash; no installers, no tracking.</p>
+    </section>
+
+    <section class="hero" style="margin-bottom:18px;">
+      <div class="xattr-label" style="margin-bottom:8px;">What you fly and fight</div>
+      <ol class="xattr-steps">
+        <li><strong>80 aircraft, 1937&ndash;2042</strong> — four nations, research families, variants, Blender-modelled airframes with national insignia</li>
+        <li><strong>80 tanks to the railgun era</strong> — weak-spot armour anatomy, true-aim ballistic sight, third-person gunnery</li>
+        <li><strong>Orbital combat at 100 km</strong> — levitating station airfields, black sky, the earth below</li>
+        <li><strong>Honest systems</strong> — missile lock warnings, flares that genuinely seduce seekers, realistic crash physics, field recovery when you survive</li>
+        <li><strong>LAN multiplayer &amp; FFA</strong> — every machine for itself, scattered spawns, no allies</li>
+        <li><strong>English, Русский, Español</strong> — full interface translation, native crews</li>
+      </ol>
+    </section>
+
+    <section class="downloads">
+      <h2 class="section-title">Deploy the Launcher</h2>
+      <div class="btn-row">
+        <a href="#" id="btn-mac" class="btn btn-mac">
+          <span class="btn-icon">&#127969;</span> Download Launcher for macOS
+        </a>
+        <a href="#" id="btn-win" class="btn btn-win">
+          <span class="btn-icon">&#127959;</span> Download Launcher for Windows
+        </a>
+      </div>
+      <div class="xattr-card">
+        <div class="xattr-label">First run on macOS — clear Gatekeeper quarantine</div>
+        <ol class="xattr-steps">
+          <li>Download <strong>Launcher_Mac.zip</strong> (Safari auto-extracts it)</li>
+          <li>Open <strong>Terminal</strong></li>
+          <li>Paste and run the command below</li>
+          <li>Double-click <strong>War Chaos Launcher.app</strong> to play</li>
+        </ol>
+        <pre class="xattr-cmd">xattr -cr "$HOME/Downloads/War Chaos Launcher.app"</pre>
+        <button id="btn-copy" class="btn-copy">Copy command</button>
+        <span id="copy-hint" class="copy-hint">Copied!</span>
+      </div>
+      <div style="margin-top:12px; font-size:12px; color:var(--muted);">
+        The launcher checks for updates on startup and downloads the matching
+        game client automatically &mdash; just run it and click PLAY.
+      </div>
+      <div class="btn-row" style="margin-top:14px;">
+        <a href="#" id="btn-mac-game" class="btn btn-mac" style="font-size:13px;">
+          <span class="btn-icon">&#9992;</span> Direct game download (macOS)
+        </a>
+        <a href="#" id="btn-win-game" class="btn btn-win" style="font-size:13px;">
+          <span class="btn-icon">&#9992;</span> Direct game download (Windows)
+        </a>
+      </div>
+      <div id="version-line" style="margin-top:10px; font-size:12px; color:var(--accent);">
+        checking latest version&hellip;
+      </div>
+    </section>
+
+    <section class="audio-bar">
+      <div class="audio-controls">
+        <button id="btn-mute" class="audio-btn" aria-pressed="false" title="Mute music">&#127929; Music</button>
+        <input type="range" id="slider-volume" min="0" max="1" step="0.05" value="0.6">
+        <span id="volume-label" class="volume-label">60%</span>
+      </div>
+      <div class="audio-note">Epic CC0 orchestral score &mdash; starts on your first click</div>
+    </section>
+  </div>
+
+  <audio id="bg-music" loop preload="auto">
+    <source src="audio/war-theme.ogg" type="audio/ogg">
+    <source src="audio/battle-theme-a.mp3" type="audio/mpeg">
+  </audio>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "name": "War Chaos",
+  "version": "1.0.0",
+  "launcher_version": "1.0.0",
+  "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
+  "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
+  "description": "WWII Tactical Air & Armour Combat",
+  "releasesBase": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download",
+  "client": {
+    "mac": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/WarChaos-mac.zip",
+    "windows": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/WarChaos-windows.zip",
+    "macFile": "WarChaos-mac.zip",
+    "windowsFile": "WarChaos-windows.zip"
+  },
+  "launcher": {
+    "mac": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
+    "windows": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
+    "macFile": "Launcher_Mac.zip",
+    "windowsFile": "Launcher_Win.zip"
+  },
+  "notes": "v1.0.0: automatic updates, unified procedural aircraft rendering, login/session fixes, launcher repair, and the polished v0.7/v0.8 gameplay and translations."
+}
