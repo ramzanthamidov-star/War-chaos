@@ -1587,7 +1587,14 @@ int main(int argc, char** argv)
             const char* targetDisplay = "Programs";
             const char* targetLabel = "APPS";
             const char* targetSubtitle = "Programs";
-            const char* targetDetail = "installs to %LOCALAPPDATA%\\Programs\\War Chaos";
+            std::string detailStorage;
+            {
+                std::string realTarget = WindowsInstallDir();
+                detailStorage = realTarget.empty()
+                    ? "installs to your user Programs folder"
+                    : "installs to " + realTarget;
+            }
+            const char* targetDetail = detailStorage.c_str();
 #else
             const char* targetDisplay = "Apps";
             const char* targetLabel = "APPS";
