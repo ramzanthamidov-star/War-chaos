@@ -1476,17 +1476,21 @@ int main(int argc, char** argv)
                        {255, static_cast<unsigned char>(e.heat / 2 + 60), 20, a});
         }
 
-        // Title.
-        const char* title = "WAR CHAOS";
-        int titleSize = 92;
-        int tw = MeasureText(title, titleSize);
-        float pulse = 1.0f + sinf(time * 1.3f) * 0.012f;
-        DrawText(title, w / 2 - tw / 2 + 4, static_cast<int>(h * 0.16f) + 5, titleSize, {0, 0, 0, 160});
-        DrawText(title, w / 2 - tw / 2, static_cast<int>(h * 0.16f), static_cast<int>(titleSize * pulse), {216, 198, 160, 255});
-        const char* sub = "STEEL  ACROSS  NORMANDY";
-        DrawText(sub, w / 2 - MeasureText(sub, 20) / 2, static_cast<int>(h * 0.16f) + 108, 20,
-                 {150, 120, 88, 220});
-        DrawRectangle(w / 2 - 260, static_cast<int>(h * 0.16f) + 146, 520, 2, {140, 90, 40, 170});
+        // Title. The install prompt carries its own branding, so the big
+        // title steps aside there instead of overlapping the instructions.
+        if (state != AppState::Installing)
+        {
+            const char* title = "WAR CHAOS";
+            int titleSize = 92;
+            int tw = MeasureText(title, titleSize);
+            float pulse = 1.0f + sinf(time * 1.3f) * 0.012f;
+            DrawText(title, w / 2 - tw / 2 + 4, static_cast<int>(h * 0.16f) + 5, titleSize, {0, 0, 0, 160});
+            DrawText(title, w / 2 - tw / 2, static_cast<int>(h * 0.16f), static_cast<int>(titleSize * pulse), {216, 198, 160, 255});
+            const char* sub = "STEEL  ACROSS  NORMANDY";
+            DrawText(sub, w / 2 - MeasureText(sub, 20) / 2, static_cast<int>(h * 0.16f) + 108, 20,
+                     {150, 120, 88, 220});
+            DrawRectangle(w / 2 - 260, static_cast<int>(h * 0.16f) + 146, 520, 2, {140, 90, 40, 170});
+        }
 
         // Version / update status: what is installed locally next to what the
         // release channel offers — the pair is the only honest answer to
