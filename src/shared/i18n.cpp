@@ -184,6 +184,7 @@ const Dictionary& GetDictionary()
           "oculta los flanqueos. Las casas paran obuses; las arboledas solo te esconden."}},
 
         // ---- Combat / HUD ----
+        {"FORCE FIELD - RETURN TO THE BATTLE", {"СИЛОВОЕ ПОЛЕ - ВЕРНИТЕСЬ В БОЙ", "CAMPO DE FUERZA - VUELVE AL COMBATE"}},
         {"AIRCRAFT CRITICAL - LOSS OF CONTROL", {"КРИТИЧЕСКИЕ ПОВРЕЖДЕНИЯ - ПОТЕРЯ УПРАВЛЕНИЯ", "AVIÓN CRÍTICO - PÉRDIDA DE CONTROL"}},
         {"AIRCRAFT DESTROYED", {"САМОЛЁТ УНИЧТОЖЕН", "AVIÓN DESTRUIDO"}},
         {"GUN DAMAGED", {"ОРУДИЕ ПОВРЕЖДЕНО", "CAÑÓN DAÑADO"}},
@@ -287,6 +288,7 @@ const Dictionary& GetDictionary()
          {"N нация  M сила  F FFA", "N nación  M fuerza  F FFA"}},
         {"STATION DESTROYED", {"СТАНЦИЯ УНИЧТОЖЕНА", "ESTACIÓN DESTRUIDA"}},
         {"ENEMY STATION DESTROYED", {"СТАНЦИЯ ПРОТИВНИКА УНИЧТОЖЕНА", "ESTACIÓN ENEMIGA DESTRUIDA"}},
+        {"HOME STATION DESTROYED", {"СВОЯ СТАНЦИЯ УНИЧТОЖЕНА", "ESTACIÓN PROPIA DESTRUIDA"}},
         {"READY", {"ГОТОВ", "LISTO"}},
         {"HANGAR PREVIEW", {"АНГАР", "HANGAR"}},
         {"CONNECT", {"ПОДКЛЮЧИТЬ", "CONECTAR"}},

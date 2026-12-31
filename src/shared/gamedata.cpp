@@ -804,7 +804,7 @@ float RandomFloat(float minimum, float maximum)
 
 
 // ---------------------------------------------------------------------------
-// Terrain height field. Rolling pasture hills across the 36 km map, flattened
+// Terrain height field. Rolling pasture hills across the 50 km map, flattened
 // analytically around every airfield strip, town and the central battlefield
 // so runways, buildings and the tank brawl keep the flat ground they were
 // authored for. The function is pure and deterministic — the render mesh,

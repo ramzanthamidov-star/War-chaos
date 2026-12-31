@@ -521,7 +521,8 @@ constexpr float kGravity = 9.81f;
 
 constexpr float kBulletSpeed = 650.0f;
 
-constexpr float kWorldSize = 36000.0f;
+constexpr float kWorldSize = 50000.0f;
+constexpr float kBattlefieldForceFieldMargin = 1800.0f;
 
 constexpr unsigned char kSmokeAlpha = 82;
 
@@ -907,6 +908,7 @@ void UpdateAirfieldGuns(float dt, std::vector<Aircraft>& aircraft, std::vector<B
 void ResetAirfieldGuns();
 void DrawAirfieldGuns();
 void DrawSpaceStations();
+void DrawBattlefieldForceField(Vector3 focus, float time);
 
 // Live airfields for the running sortie, indexed [0]=friendly [1]=hostile.
 // The sim touches them through this pointer, the same pattern as gLanSession,

@@ -130,7 +130,7 @@ void main()
     // as furrows while close-up detail survives untouched. Ground surfaces
     // only: vehicles sample tiny or white textures where this is a no-op.
     float upnessPre = clamp(fragNormal.y, 0.0, 1.0);
-    if (upnessPre > 0.55 && treadActive < 0.5 && groundAdjust > 0.5)
+    if (upnessPre > 0.55 && treadActive < 0.5 && groundAdjust > 0.5 && fragWorldPos.y < 1000.0)
     {
         float csT = 0.8192, snT = 0.5736;   // rotate UVs ~35 degrees
         vec2 ruv = vec2(fragTexCoord.x*csT - fragTexCoord.y*snT,
@@ -278,7 +278,7 @@ void main()
     // battlefield in smooth aperiodic blotches. Upward-facing surfaces only —
     // armour plates keep their proper paint.
     float upness = clamp(fragNormal.y, 0.0, 1.0);
-    if (upness > 0.55 && groundAdjust > 0.5)
+    if (upness > 0.55 && groundAdjust > 0.5 && fragWorldPos.y < 1000.0)
     {
         // Rotate the noise domain ~32 degrees and skew it — axis-aligned
         // value noise otherwise reads as square patches on the ground.

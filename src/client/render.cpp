@@ -1470,7 +1470,7 @@ Model CreateTerrainHeightfield(float originX, float originZ, float tileSize, int
             float h = TerrainHeight(wx, wz);
             // Vertices are authored in tile-local space so the model matrix
             // carries the tile's world position — keeps float precision tight
-            // at the far edges of the 36 km map.
+            // at the far edges of the 50 km map.
             mesh.vertices[vi*3] = gx*step;
             mesh.vertices[vi*3 + 1] = h;
             mesh.vertices[vi*3 + 2] = gz*step;
@@ -2224,15 +2224,31 @@ void DrawAirfieldDamage(const Airfield& field, float time)
         return static_cast<float>((h >> 8) & 0xFFFF)/65535.0f;
     };
     int seedBase = static_cast<int>(field.position.x*7 + field.position.z*13) & 0xFFFF;
+    bool station = field.position.y > 100.0f;
+    float surfaceY = station ? field.position.y : 0.0f;
+    auto damagePosition = [&](int seed)
+    {
+        if (station)
+        {
+            // Station scars belong on the flight deck, not on the ground one
+            // hundred kilometres below. Keep them inside the actual rectangle
+            // rather than using the circular ground-airfield radius.
+            float x = (hash01(seed) - 0.5f)*kStationDeckWidth*0.78f;
+            float z = (hash01(seed + 19) - 0.5f)*kStationDeckLength*0.78f;
+            return Vector3{field.position.x + x, surfaceY, field.position.z + z};
+        }
+        float angle = hash01(seed)*2.0f*PI;
+        float dist = hash01(seed + 5)*field.radius*0.55f;
+        return Vector3{field.position.x + cosf(angle)*dist, surfaceY, field.position.z + sinf(angle)*dist};
+    };
 
     // Scorch rings: flattened dark cylinders bleeding into the apron.
     int scorchCount = 2 + static_cast<int>(damage*4.0f);
     rlDisableDepthMask();
     for (int i = 0; i < scorchCount; ++i)
     {
-        float angle = hash01(seedBase + i*31)*2.0f*PI;
-        float dist = hash01(seedBase + i*47 + 5)*field.radius*0.55f;
-        Vector3 scorch = {field.position.x + cosf(angle)*dist, 0.10f + i*0.012f, field.position.z + sinf(angle)*dist};
+        Vector3 scorch = damagePosition(seedBase + i*31);
+        scorch.y += 0.10f + i*0.012f;
         float scorchRadius = 9.0f + hash01(seedBase + i*17)*16.0f + damage*12.0f;
         unsigned char alpha = static_cast<unsigned char>(std::min(170.0f, 60.0f + damage*130.0f));
         DrawCylinder(scorch, scorchRadius, scorchRadius*0.82f, 0.10f, 14, Color{22, 19, 16, alpha});
@@ -2243,9 +2259,7 @@ void DrawAirfieldDamage(const Airfield& field, float time)
     int fireCount = static_cast<int>(damage*scorchCount + 0.5f);
     for (int i = 0; i < fireCount; ++i)
     {
-        float angle = hash01(seedBase + i*31)*2.0f*PI;
-        float dist = hash01(seedBase + i*47 + 5)*field.radius*0.55f;
-        Vector3 base = {field.position.x + cosf(angle)*dist, 0.0f, field.position.z + sinf(angle)*dist};
+        Vector3 base = damagePosition(seedBase + i*31);
         float flicker = 0.72f + 0.28f*sinf(time*(9.0f + i*1.7f) + i*2.3f);
         float flame = (1.6f + damage*2.6f)*flicker;
         DrawSphere(base + Vector3{0.0f, flame*0.8f, 0.0f}, flame*1.35f, Color{255, 120, 30, 90});
@@ -2259,9 +2273,7 @@ void DrawAirfieldDamage(const Airfield& field, float time)
     int columnCount = 1 + static_cast<int>(damage*3.0f);
     for (int c = 0; c < columnCount; ++c)
     {
-        float angle = hash01(seedBase + c*31)*2.0f*PI;
-        float dist = hash01(seedBase + c*47 + 5)*field.radius*0.55f;
-        Vector3 base = {field.position.x + cosf(angle)*dist, 0.0f, field.position.z + sinf(angle)*dist};
+        Vector3 base = damagePosition(seedBase + c*31);
         float plumeHeight = (30.0f + damage*90.0f)*(field.destroyed ? 1.5f : 1.0f);
         int puffs = 9;
         for (int p = 0; p < puffs; ++p)
@@ -3158,9 +3170,11 @@ void DrawAirfieldMarkers(Camera3D camera, const std::vector<Airfield>& airfields
         DrawLine(mx + 12, my - 2, mx + 12, my + 6, markerColor);
         DrawLine(mx - 12, my + 6, mx + 12, my + 6, markerColor);
 
+        bool station = field.position.y > 100.0f;
+        const char* structureName = station ? "STATION" : "AIRFIELD";
         const char* label = field.destroyed
-            ? TextFormat("%s AIRFIELD DESTROYED", hostile ? "ENEMY" : "HOME")
-            : TextFormat("%s AIRFIELD  %.1fkm", hostile ? "ENEMY" : "HOME", distance/1000.0f);
+            ? TextFormat("%s %s DESTROYED", hostile ? "ENEMY" : "HOME", structureName)
+            : TextFormat("%s %s  %.1fkm", hostile ? "ENEMY" : "HOME", structureName, distance/1000.0f);
         DrawText(label, mx - MeasureText(label, 13)/2, my + 12, 13, markerColor);
 
         if (!field.destroyed)
@@ -4529,6 +4543,76 @@ void DrawMenuStatBar(const char* label, float value, int x, int y, int width, fl
 
 
 
+// Localised shimmer of the 50 km battlefield containment field. Drawing four
+// permanent walls across fifty kilometres would be needless overdraw, so the
+// membrane materialises as a gridded section only around the pilot when they
+// approach the boundary; the physics push exists whether it is visible or not.
+void DrawBattlefieldForceField(Vector3 focus, float time)
+{
+    constexpr float halfExtent = kWorldSize*0.5f;
+    constexpr float softStart = halfExtent - kBattlefieldForceFieldMargin;
+    constexpr float visibleRange = 4300.0f;
+    constexpr float panelLength = 5200.0f;
+
+    float height = focus.y > 1000.0f ? 3600.0f : 1150.0f;
+    float centreY = focus.y + height*0.05f;
+    float y0 = centreY - height*0.5f;
+    float y1 = centreY + height*0.5f;
+
+    for (int wall = 0; wall < 4; ++wall)
+    {
+        bool xWall = wall < 2;
+        float coordinate = xWall ? focus.x : focus.z;
+        float side = wall%2 == 0 ? 1.0f : -1.0f;
+        if (coordinate*side < softStart - visibleRange) continue;
+
+        float proximity = std::clamp((coordinate*side - (softStart - visibleRange))/visibleRange, 0.0f, 1.0f);
+        float contact = std::clamp((coordinate*side - softStart)/kBattlefieldForceFieldMargin, 0.0f, 1.0f);
+        float pulse = 0.72f + 0.28f*sinf(time*4.8f + static_cast<float>(wall)*1.7f);
+        float alphaFloat = (7.0f + 34.0f*proximity + 38.0f*contact)*pulse;
+        unsigned char membraneAlpha = static_cast<unsigned char>(std::clamp(alphaFloat, 0.0f, 76.0f));
+        unsigned char lineAlpha = static_cast<unsigned char>(std::clamp(alphaFloat*2.1f + 24.0f, 0.0f, 205.0f));
+        Color membrane = {48, 205, 255, membraneAlpha};
+        Color grid = contact > 0.0f ? Color{255, 180, 82, lineAlpha} : Color{100, 235, 255, lineAlpha};
+
+        float otherCoordinate = xWall ? focus.z : focus.x;
+        float maxCentre = halfExtent - panelLength*0.5f - 80.0f;
+        otherCoordinate = std::clamp(otherCoordinate, -maxCentre, maxCentre);
+        // Double-sided membrane quad. A cube depends on face winding and its
+        // thin edge-on cap can vanish exactly when the pilot looks straight at
+        // the wall; the containment field must instead be visible from either
+        // side, every time.
+        float along0 = otherCoordinate - panelLength*0.5f;
+        float along1 = otherCoordinate + panelLength*0.5f;
+        Vector3 q00 = xWall ? Vector3{side*halfExtent, y0, along0} : Vector3{along0, y0, side*halfExtent};
+        Vector3 q10 = xWall ? Vector3{side*halfExtent, y0, along1} : Vector3{along1, y0, side*halfExtent};
+        Vector3 q11 = xWall ? Vector3{side*halfExtent, y1, along1} : Vector3{along1, y1, side*halfExtent};
+        Vector3 q01 = xWall ? Vector3{side*halfExtent, y1, along0} : Vector3{along0, y1, side*halfExtent};
+        DrawQuad3D(q00, q10, q11, q01, membrane);
+
+        // Hex-ish containment lattice: vertical posts and horizontal charge
+        // lines. Lines are intentionally sparse enough to read at Mach speed.
+        int verticalLines = 13;
+        for (int i = 0; i < verticalLines; ++i)
+        {
+            float along = otherCoordinate - panelLength*0.5f + panelLength*static_cast<float>(i)/(verticalLines - 1);
+            Vector3 a = xWall ? Vector3{side*halfExtent, y0, along} : Vector3{along, y0, side*halfExtent};
+            Vector3 b = xWall ? Vector3{side*halfExtent, y1, along} : Vector3{along, y1, side*halfExtent};
+            DrawLine3D(a, b, grid);
+        }
+        int horizontalLines = 7;
+        for (int i = 0; i < horizontalLines; ++i)
+        {
+            float y = y0 + height*static_cast<float>(i)/(horizontalLines - 1);
+            Vector3 a = xWall ? Vector3{side*halfExtent, y, otherCoordinate - panelLength*0.5f}
+                              : Vector3{otherCoordinate - panelLength*0.5f, y, side*halfExtent};
+            Vector3 b = xWall ? Vector3{side*halfExtent, y, otherCoordinate + panelLength*0.5f}
+                              : Vector3{otherCoordinate + panelLength*0.5f, y, side*halfExtent};
+            DrawLine3D(a, b, grid);
+        }
+    }
+}
+
 // Airfield flak battery: squat carriage, blast shield, twin barrels that
 // track the gun's current aim point. Reads at distance as "something down
 // there is about to shoot at me" — which is exactly the warning it should be.
@@ -4577,6 +4661,13 @@ void DrawAirfieldGuns()
 void DrawSpaceStations()
 {
     if (gAirfields == nullptr) return;
+    bool anyStation = false;
+    for (const Airfield& field : *gAirfields)
+    {
+        if (field.position.y >= 100.0f) { anyStation = true; break; }
+    }
+    if (!anyStation) return;
+
     for (const Airfield& field : *gAirfields)
     {
         if (field.position.y < 100.0f) continue;   // ground strip — not ours
@@ -4585,21 +4676,28 @@ void DrawSpaceStations()
         float halfW = kStationDeckWidth*0.5f;
         float hpFrac = field.hp/std::max(1.0f, field.maxHp);
 
-        Color hullDark = {52, 56, 66, 255};
-        Color hullMid = {74, 80, 94, 255};
-        Color stripeWhite = {156, 160, 166, 255};
+        bool hostile = field.faction != 0;
+        // Hostile stations are blackened red-brown battlements; friendly ones
+        // are deep blue naval steel. Neither uses white paint: the bright
+        // information comes from small coloured lights and runway markings,
+        // so the structure reads as a dark machine against the black sky.
+        Color hullDark = hostile ? Color{38, 29, 30, 255} : Color{34, 42, 54, 255};
+        Color hullMid = hostile ? Color{72, 48, 42, 255} : Color{48, 64, 82, 255};
+        Color deckPlate = hostile ? Color{44, 38, 39, 255} : Color{39, 47, 58, 255};
+        Color panelLine = hostile ? Color{24, 20, 21, 255} : Color{22, 28, 35, 255};
+        Color deckMarking = hostile ? Color{255, 132, 64, 255} : Color{86, 210, 255, 255};
 
         // Main deck slab: a shallow box, deck surface exactly at field.y —
         // darkened so the paintwork and lighting carry the picture, with deck
         // panel lines breaking the slab into plates.
-        DrawCubeV({c.x, c.y - 2.5f, c.z}, {kStationDeckWidth, 5.0f, kStationDeckLength}, {58, 62, 72, 255});
+        DrawCubeV({c.x, c.y - 2.5f, c.z}, {kStationDeckWidth, 5.0f, kStationDeckLength}, deckPlate);
         for (float pz = -halfL + 20.0f; pz < halfL - 10.0f; pz += 40.0f)
         {
-            DrawCubeV({c.x, c.y + 0.02f, c.z + pz}, {kStationDeckWidth*0.94f, 0.06f, 0.8f}, {38, 42, 50, 255});
+            DrawCubeV({c.x, c.y + 0.02f, c.z + pz}, {kStationDeckWidth*0.94f, 0.06f, 0.8f}, panelLine);
         }
         for (int side = -1; side <= 1; side += 2)
         {
-            DrawCubeV({c.x + side*(halfW - 2.0f), c.y + 0.02f, c.z}, {0.7f, 0.06f, kStationDeckLength*0.92f}, {38, 42, 50, 255});
+            DrawCubeV({c.x + side*(halfW - 2.0f), c.y + 0.02f, c.z}, {0.7f, 0.06f, kStationDeckLength*0.92f}, panelLine);
         }
 
         // ------------------------------------------------------------------
@@ -4663,31 +4761,35 @@ void DrawSpaceStations()
         // cylinder segments so it spins slowly — the classic sci-fi read.
         // ------------------------------------------------------------------
         {
-            float ringY = hullY;
+            // Horizontal ring in the XZ plane: it reads as a spinning habitat
+            // wheel from above without slicing through the flight deck. The
+            // earlier vertical wheel looked dramatic in isolation but became
+            // a runway-spanning arch that aircraft had to taxi underneath.
+            float ringY = hullY - 4.0f;
             float ringZ = c.z - halfL*0.18f;
-            float ringR = 34.0f;
+            float ringR = 25.0f;
             float spin = static_cast<float>(GetTime())*0.22f;
             int segs = 20;
             for (int i = 0; i < segs; ++i)
             {
                 float a0 = spin + i*2.0f*PI/segs;
                 float a1 = spin + (i + 1)*2.0f*PI/segs;
-                Vector3 p0 = {c.x + cosf(a0)*ringR, ringY + sinf(a0)*ringR, ringZ};
-                Vector3 p1 = {c.x + cosf(a1)*ringR, ringY + sinf(a1)*ringR, ringZ};
+                Vector3 p0 = {c.x + cosf(a0)*ringR, ringY, ringZ + sinf(a0)*ringR};
+                Vector3 p1 = {c.x + cosf(a1)*ringR, ringY, ringZ + sinf(a1)*ringR};
                 DrawCylinderEx(p0, p1, 2.6f, 2.6f, 8, hullMid);
                 // ring windows ride the rotation
                 if ((i%2) == 0)
                 {
-                    Vector3 pm = {(p0.x + p1.x)*0.5f, (p0.y + p1.y)*0.5f, ringZ};
-                    DrawSphere({pm.x, pm.y, pm.z - 2.8f}, 0.7f, {255, 214, 140, 255});
+                    Vector3 pm = {(p0.x + p1.x)*0.5f, ringY, (p0.z + p1.z)*0.5f};
+                    DrawSphere({pm.x, pm.y + 2.8f, pm.z}, 0.7f, {255, 214, 140, 255});
                 }
             }
             // spokes connecting ring to hull
             for (int i = 0; i < 4; ++i)
             {
                 float a = spin + i*PI*0.5f;
-                Vector3 outer = {c.x + cosf(a)*ringR, ringY + sinf(a)*ringR, ringZ};
-                Vector3 inner = {c.x + cosf(a)*hullR*0.8f, ringY + sinf(a)*hullR*0.8f, ringZ};
+                Vector3 outer = {c.x + cosf(a)*ringR, ringY, ringZ + sinf(a)*ringR};
+                Vector3 inner = {c.x + cosf(a)*hullR*0.8f, ringY, ringZ + sinf(a)*hullR*0.8f};
                 DrawCylinderEx(inner, outer, 1.1f, 1.4f, 6, hullDark);
             }
         }
@@ -4740,14 +4842,14 @@ void DrawSpaceStations()
         // Centreline dashes and threshold bars — the landing picture.
         for (float dz = -halfL + 24.0f; dz < halfL - 20.0f; dz += 26.0f)
         {
-            DrawCubeV({c.x, c.y + 0.08f, c.z + dz}, {1.1f, 0.10f, 9.0f}, stripeWhite);
+            DrawCubeV({c.x, c.y + 0.08f, c.z + dz}, {1.1f, 0.10f, 9.0f}, deckMarking);
         }
         for (int side = -1; side <= 1; side += 2)
         {
             float threshZ = c.z + static_cast<float>(side)*(halfL - 12.0f);
             for (int bar = -2; bar <= 2; ++bar)
             {
-                DrawCubeV({c.x + bar*5.5f, c.y + 0.08f, threshZ}, {2.6f, 0.12f, 8.0f}, stripeWhite);
+                DrawCubeV({c.x + bar*5.5f, c.y + 0.08f, threshZ}, {2.6f, 0.12f, 8.0f}, deckMarking);
             }
         }
 
@@ -4797,4 +4899,10 @@ void DrawSpaceStations()
             DrawCubeV({c.x + halfW*0.55f - 5.05f, c.y + 13.5f, towerZ + w*2.4f}, {0.3f, 0.7f, 1.5f}, {255, 214, 140, 255});
         }
     }
+
+    // Immediate-mode geometry is batched: force the station to rasterise before
+    // the aircraft pass raises rimBoost for polished silhouettes. Without this
+    // flush the later uniform applies retroactively to the queued station and
+    // every dark plate becomes a white mirror.
+    rlDrawRenderBatchActive();
 }

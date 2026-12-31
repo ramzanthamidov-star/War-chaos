@@ -114,6 +114,95 @@ float StationDeckHeightAt(float x, float z, float y)
     return -1000.0f;
 }
 
+// Swept axis-aligned box intersection. Projectiles move several metres per
+// frame at combat speed, and the station deck is only five metres thick, so a
+// point sample can skip straight through it; the slab test cannot.
+static bool SegmentIntersectsAabb(Vector3 start, Vector3 end, Vector3 minBounds, Vector3 maxBounds, float& hitT)
+{
+    float s[3] = {start.x, start.y, start.z};
+    float e[3] = {end.x, end.y, end.z};
+    float mn[3] = {minBounds.x, minBounds.y, minBounds.z};
+    float mx[3] = {maxBounds.x, maxBounds.y, maxBounds.z};
+    float tNear = 0.0f;
+    float tFar = 1.0f;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        float delta = e[axis] - s[axis];
+        if (std::fabs(delta) < 1e-6f)
+        {
+            if (s[axis] < mn[axis] || s[axis] > mx[axis]) return false;
+            continue;
+        }
+        float t0 = (mn[axis] - s[axis])/delta;
+        float t1 = (mx[axis] - s[axis])/delta;
+        if (t0 > t1) std::swap(t0, t1);
+        tNear = std::max(tNear, t0);
+        tFar = std::min(tFar, t1);
+        if (tNear > tFar) return false;
+    }
+    hitT = tNear;
+    return true;
+}
+
+// First contact with the physical part of any levitating station: the thin
+// flight-deck slab or the pressure hull beneath it. Returns the nearest hit
+// along the segment so bullets, bombs, rockets and missiles all stop on the
+// station instead of falling for a hundred kilometres through it.
+static bool SegmentHitsStation(Vector3 start, Vector3 end, Vector3& hitPoint)
+{
+    if (gAirfields == nullptr) return false;
+    bool found = false;
+    float bestT = 2.0f;
+    for (const Airfield& field : *gAirfields)
+    {
+        if (field.position.y < 100.0f) continue;
+        float halfW = kStationDeckWidth*0.5f + 0.8f;
+        float halfL = kStationDeckLength*0.5f + 0.8f;
+        Vector3 deckMin = {field.position.x - halfW, field.position.y - 5.2f, field.position.z - halfL};
+        Vector3 deckMax = {field.position.x + halfW, field.position.y + 0.8f, field.position.z + halfL};
+
+        float hullY = field.position.y - 14.0f;
+        float hullR = 11.5f;
+        float hullHalfL = kStationDeckLength*0.47f;
+        Vector3 hullMin = {field.position.x - hullR, hullY - hullR, field.position.z - hullHalfL};
+        Vector3 hullMax = {field.position.x + hullR, hullY + hullR, field.position.z + hullHalfL};
+
+        for (int box = 0; box < 2; ++box)
+        {
+            float t = 0.0f;
+            Vector3 mn = box == 0 ? deckMin : hullMin;
+            Vector3 mx = box == 0 ? deckMax : hullMax;
+            if (SegmentIntersectsAabb(start, end, mn, mx, t) && t < bestT)
+            {
+                bestT = t;
+                hitPoint = start + (end - start)*t;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+// Outside distance to an axis-aligned box: zero inside, otherwise the true
+// gap to the nearest face, edge or corner. Used for missile proximity fuses;
+// measuring to the station centre instead would detonate warheads scores of
+// metres above the flight deck where their blast cannot reach it.
+static float DistancePointAabb(Vector3 point, Vector3 minBounds, Vector3 maxBounds)
+{
+    float p[3] = {point.x, point.y, point.z};
+    float mn[3] = {minBounds.x, minBounds.y, minBounds.z};
+    float mx[3] = {maxBounds.x, maxBounds.y, maxBounds.z};
+    float squared = 0.0f;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        float gap = 0.0f;
+        if (p[axis] < mn[axis]) gap = mn[axis] - p[axis];
+        else if (p[axis] > mx[axis]) gap = p[axis] - mx[axis];
+        squared += gap*gap;
+    }
+    return sqrtf(squared);
+}
+
 void UpdateAircraftFlight(Aircraft& aircraft, float dt)
 {
     // Gear transit: the legs swing over a second and a half — the state
@@ -363,20 +452,37 @@ void UpdateAircraftFlight(Aircraft& aircraft, float dt)
     aircraft.velocity = basis.forward*forwardComponent + basis.right*rightComponent + basis.up*upComponent;
     aircraft.position += aircraft.velocity*dt;
 
-    // The aerial battlefield is a 36 km square. Aircraft slide along its edge
-    // rather than falling off the terrain into empty space; the outward normal
-    // component is removed while lateral motion and turn control remain intact.
-    constexpr float worldHalfExtent = kWorldSize*0.5f - 220.0f;
-    if (aircraft.position.x < -worldHalfExtent || aircraft.position.x > worldHalfExtent)
+    // The aerial battlefield is a 50 km square ringed by a force field. The
+    // outer 1.8 km is a soft containment zone: outward velocity is met by an
+    // increasing inward shove, and the hard skin reflects whatever remains.
+    // This is deliberately a push rather than a teleporting wall, so pilots
+    // feel the field fighting them before it throws them back into the war.
+    constexpr float worldHalfExtent = kWorldSize*0.5f;
+    constexpr float fieldSoftStart = worldHalfExtent - kBattlefieldForceFieldMargin;
+    auto containAxis = [&](float& position, float& velocity)
     {
-        aircraft.position.x = std::clamp(aircraft.position.x, -worldHalfExtent, worldHalfExtent);
-        aircraft.velocity.x = 0.0f;
-    }
-    if (aircraft.position.z < -worldHalfExtent || aircraft.position.z > worldHalfExtent)
-    {
-        aircraft.position.z = std::clamp(aircraft.position.z, -worldHalfExtent, worldHalfExtent);
-        aircraft.velocity.z = 0.0f;
-    }
+        float sign = position < 0.0f ? -1.0f : 1.0f;
+        float distanceOut = std::fabs(position);
+        if (distanceOut <= fieldSoftStart) return;
+
+        float pressure = std::clamp((distanceOut - fieldSoftStart)/kBattlefieldForceFieldMargin, 0.0f, 1.0f);
+        // The field pushes inward even after the outward run stops; otherwise
+        // a pilot could park nose-out at the invisible pressure point instead
+        // of being returned to the fight. Strength ramps through the margin so
+        // ordinary aircraft are turned around before the hard skin, while very
+        // fast machines can still reach it and be reflected.
+        float push = (8.0f + 42.0f*pressure)*dt;
+        velocity -= sign*push;
+
+        if (distanceOut > worldHalfExtent)
+        {
+            position = sign*worldHalfExtent;
+            float outwardVelocity = velocity*sign;
+            if (outwardVelocity > 0.0f) velocity = -velocity*0.38f;
+        }
+    };
+    containAxis(aircraft.position.x, aircraft.velocity.x);
+    containAxis(aircraft.position.z, aircraft.velocity.z);
     float propellerDrive = aircraft.throttle*engineFactor;
     float windmilling = std::clamp(speed/240.0f, 0.0f, 0.28f);
     aircraft.propellerAngle += (5.0f + std::max(propellerDrive, windmilling)*78.0f)*dt;
@@ -762,21 +868,6 @@ void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft
         bullet.velocity.y -= kGravity*0.18f*dt;
         bullet.life -= dt;
 
-        if (bullet.life <= 0.0f || bullet.position.y < TerrainHeight(bullet.position.x, bullet.position.z))
-        {
-            bullet.active = false;
-            if (bullet.position.y < TerrainHeight(bullet.position.x, bullet.position.z))
-            {
-                Color dirtColor = {90, 68, 45, 70};
-                effects.SpawnSmoke(bullet.position, {0.0f, 4.0f, 0.0f}, 0.8f, 0.9f, dirtColor);
-                // Strafing an airfield chips the structures: rifle-calibre
-                // damage is real but faint next to any explosive payload.
-                if (!bullet.visualOnly && bullet.ownerId == 0)
-                    DamageAirfieldsAt(bullet.position, 2.0f, bullet.explosive ? 3.0f : 1.2f);
-            }
-            continue;
-        }
-
         for (Aircraft& target : aircraft)
         {
             if (bullet.visualOnly) break;
@@ -831,6 +922,41 @@ void UpdateBullets(std::vector<Bullet>& bullets, std::vector<Aircraft>& aircraft
                     bullet.active = false;
                 }
                 break;
+            }
+        }
+
+        // Environment collision runs after aircraft intersection so a bandit
+        // skimming just above the deck still eats the burst instead of the
+        // station swallowing every round first. Bullet segments are only about
+        // ten metres long, so the ordering difference inside one step is tiny;
+        // the important part is that the deck remains a physical backstop.
+        if (bullet.active)
+        {
+            Vector3 stationHit = {0.0f, 0.0f, 0.0f};
+            bool hitStation = SegmentHitsStation(bullet.previous, bullet.position, stationHit);
+            bool hitTerrain = bullet.position.y < TerrainHeight(bullet.position.x, bullet.position.z);
+            if (bullet.life <= 0.0f || hitStation || hitTerrain)
+            {
+                bullet.active = false;
+                if (hitStation)
+                {
+                    bullet.position = stationHit;
+                    for (int spark = 0; spark < 3; ++spark) effects.SpawnSpark(stationHit, bullet.velocity*0.08f);
+                    // Strafing a station chips the pressure hull and deck plating.
+                    // The bullet must physically strike the station now — firing
+                    // through the sky in its general direction no longer counts.
+                    if (!bullet.visualOnly && bullet.ownerId == 0)
+                        DamageAirfieldsAt(stationHit, 2.0f, bullet.explosive ? 3.0f : 1.2f);
+                }
+                else if (hitTerrain)
+                {
+                    Color dirtColor = {90, 68, 45, 70};
+                    effects.SpawnSmoke(bullet.position, {0.0f, 4.0f, 0.0f}, 0.8f, 0.9f, dirtColor);
+                    // Strafing an airfield chips the structures: rifle-calibre
+                    // damage is real but faint next to any explosive payload.
+                    if (!bullet.visualOnly && bullet.ownerId == 0)
+                        DamageAirfieldsAt(bullet.position, 2.0f, bullet.explosive ? 3.0f : 1.2f);
+                }
             }
         }
     }
@@ -1232,17 +1358,40 @@ void UpdateMissiles(std::vector<Missile>& missiles, std::vector<Aircraft>& aircr
         }
         if (!exploded && missile.targetIsStation && gAirfields != nullptr)
         {
-            for (Airfield& field : *gAirfields)
+            Vector3 stationHit = {0.0f, 0.0f, 0.0f};
+            if (SegmentHitsStation(missile.previous, missile.position, stationHit))
             {
-                if (field.faction == missile.faction || field.destroyed) continue;
-                float deckProximity = Vector3Distance(field.position, missile.position);
-                if (deckProximity < std::max(field.radius*0.8f, 40.0f))
+                missile.position = stationHit;
+                DamageAirfieldsAt(stationHit, 30.0f, missile.damage*2.2f);
+                effects.SpawnExplosion(stationHit, missile.velocity*0.1f, 2.2f);
+                missile.active = false;
+                exploded = true;
+            }
+            else
+            {
+                for (Airfield& field : *gAirfields)
                 {
-                    DamageAirfieldsAt(missile.position, 30.0f, missile.damage*2.2f);
-                    effects.SpawnExplosion(missile.position, missile.velocity*0.1f, 2.2f);
-                    missile.active = false;
-                    exploded = true;
-                    break;
+                    if (field.faction == missile.faction || field.destroyed) continue;
+                    if (field.position.y < 100.0f) continue;
+                    float halfW = kStationDeckWidth*0.5f + 0.8f;
+                    float halfL = kStationDeckLength*0.5f + 0.8f;
+                    Vector3 deckMin = {field.position.x - halfW, field.position.y - 5.2f, field.position.z - halfL};
+                    Vector3 deckMax = {field.position.x + halfW, field.position.y + 0.8f, field.position.z + halfL};
+                    float hullY = field.position.y - 14.0f;
+                    float hullR = 11.5f;
+                    float hullHalfL = kStationDeckLength*0.47f;
+                    Vector3 hullMin = {field.position.x - hullR, hullY - hullR, field.position.z - hullHalfL};
+                    Vector3 hullMax = {field.position.x + hullR, hullY + hullR, field.position.z + hullHalfL};
+                    float proximity = std::min(DistancePointAabb(missile.position, deckMin, deckMax),
+                                               DistancePointAabb(missile.position, hullMin, hullMax));
+                    if (proximity < 14.0f)
+                    {
+                        DamageAirfieldsAt(missile.position, 30.0f, missile.damage*2.2f);
+                        effects.SpawnExplosion(missile.position, missile.velocity*0.1f, 2.2f);
+                        missile.active = false;
+                        exploded = true;
+                        break;
+                    }
                 }
             }
         }
@@ -1285,10 +1434,17 @@ float DamageAirfieldsAt(Vector3 point, float blastRadius, float maxDamage)
         float horizontal = sqrtf(dx*dx + dz*dz);
         float effective = field.radius + blastRadius;
         if (horizontal > effective) continue;
+        bool station = field.position.y > 100.0f;
+        float vertical = std::fabs(point.y - field.position.y);
+        float verticalReach = (station ? 42.0f : 70.0f) + blastRadius;
+        if (vertical > verticalReach) continue;
         // Full structural damage inside the core, fading to nothing at the
         // blast edge — a bomb on the runway centre wrecks buildings, one
-        // dropping in the outfield grass barely scorches them.
+        // dropping in the outfield grass barely scorches them. Height matters
+        // too: a blast on the ground cannot hurt a station one hundred
+        // kilometres above it, and a space blast cannot crater a ground strip.
         float falloff = 1.0f - horizontal/effective;
+        falloff *= 1.0f - vertical/verticalReach;
         float damage = maxDamage*falloff;
         field.hp = std::max(0.0f, field.hp - damage);
         dealt = std::max(dealt, damage);
@@ -1410,6 +1566,15 @@ void UpdateOrdnance(std::vector<Ordnance>& ordnance, std::vector<Aircraft>& airc
                     detonation = round.position;
                     break;
                 }
+            }
+        }
+        if (!detonate)
+        {
+            Vector3 stationHit = {0.0f, 0.0f, 0.0f};
+            if (SegmentHitsStation(round.previous, round.position, stationHit))
+            {
+                detonate = true;
+                detonation = stationHit;
             }
         }
         if (!detonate && round.position.y <= TerrainHeight(round.position.x, round.position.z))
@@ -1723,6 +1888,35 @@ void UpdateEnemyAI(Aircraft& enemy, const Aircraft* target, float dt)
     }
 
     enemy.aiPhase += dt;
+
+    // Containment discipline: bots do not waste the sortie chasing the edge
+    // of the world. Before normal pursuit, any aircraft in the force-field
+    // margin is ordered back toward the part of the battlefield its target
+    // actually occupies. The physical field pushes too, but this steering is
+    // what stops a determined AI nose-down run at the wall.
+    constexpr float containmentStart = kWorldSize*0.5f - kBattlefieldForceFieldMargin;
+    constexpr float innerBattlefield = kWorldSize*0.5f - kBattlefieldForceFieldMargin - 1400.0f;
+    if (std::fabs(enemy.position.x) > containmentStart || std::fabs(enemy.position.z) > containmentStart)
+    {
+        Vector3 rally = {0.0f, enemy.position.y, 0.0f};
+        if (target != nullptr)
+        {
+            rally.x = std::clamp(target->position.x, -innerBattlefield, innerBattlefield);
+            rally.y = target->position.y;
+            rally.z = std::clamp(target->position.z, -innerBattlefield, innerBattlefield);
+        }
+        Vector3 returnDirection = SafeNormalize(rally - enemy.position, {0.0f, 0.0f, 1.0f});
+        Quaternion inverseOrientation = QuaternionInvert(enemy.orientation);
+        Vector3 localReturn = Vector3RotateByQuaternion(returnDirection, inverseOrientation);
+        enemy.controls.pitch = std::clamp(localReturn.y*3.0f, -0.7f, 0.7f);
+        enemy.controls.yaw = std::clamp(localReturn.x*2.8f, -1.0f, 1.0f);
+        enemy.controls.roll = std::clamp(localReturn.x*2.2f, -1.0f, 1.0f);
+        enemy.controls.firing = false;
+        enemy.controls.missileLaunch = false;
+        enemy.controls.missileLaunchLong = false;
+        enemy.controls.throttle = 1.0f;
+        return;
+    }
 
     if (target == nullptr || !target->active)
     {
@@ -2210,7 +2404,7 @@ TerrainVisuals CreateTerrainVisuals()
         if (FileExists(path.c_str())) terrain.buildingModels[i] = LoadModel(path.c_str());
     }
 
-    // Deterministic settlement and target layout across the enlarged 36 km map.
+    // Deterministic settlement and target layout across the enlarged 50 km map.
     // Positions are generated once at startup; gameplay collisions for the tank
     // battlefield use matching explicit obstacle boxes in BuildTankVillage().
     unsigned layoutRng = 20400327u;

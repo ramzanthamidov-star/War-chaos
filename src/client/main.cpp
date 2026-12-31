@@ -73,6 +73,8 @@ int main(int argc, char** argv)
     bool flightTestMode = false;
     bool combatTestMode = false;
     bool dogfightTestMode = false;
+    bool aiReinforcementTestMode = false;
+    bool forceFieldTestMode = false;
     bool chaseViewTestMode = false;
     bool wingTestMode = false;
     bool maneuverTestMode = false;
@@ -133,6 +135,16 @@ int main(int argc, char** argv)
         {
             screenshotMode = true;
             dogfightTestMode = true;
+        }
+        if (argument == "--ai-reinforcement-test")
+        {
+            screenshotMode = true;
+            aiReinforcementTestMode = true;
+        }
+        if (argument == "--forcefield-test")
+        {
+            screenshotMode = true;
+            forceFieldTestMode = true;
         }
         if (argument == "--wing-test")
         {
@@ -356,7 +368,7 @@ int main(int argc, char** argv)
         return 1;
     }
     MacForceActivationSafe();
-    rlSetClipPlanes(0.5f, 45000.0f);   // the 36 km battlefield needs a real horizon
+    rlSetClipPlanes(0.5f, 65000.0f);   // the 50 km battlefield needs a real horizon
     SetTargetFPS(60);
     InitPostPipeline();
 
@@ -493,6 +505,29 @@ int main(int argc, char** argv)
         if (g_locTankCamo >= 0) SetShaderValue(worldShader, g_locTankCamo, &zero, SHADER_UNIFORM_FLOAT);
         if (g_locCamoFrame >= 0) { float frameZero[4] = {0.0f, 0.0f, 0.0f, 0.0f}; SetShaderValue(worldShader, g_locCamoFrame, frameZero, SHADER_UNIFORM_VEC4); }
     }
+    // Space stations draw outside the world-lighting shader. That shader's
+    // broad specular/fresnel response is tuned for aircraft and turns the
+    // stations' dark plating into a flat white mirror; the straightforward
+    // unlit pass preserves the authored naval-blue and hostile red-brown hull
+    // colours, while their window strips, runway lights and glowing emitters
+    // provide the visual detail in vacuum.
+    auto drawSpaceStationsUnlit = [&](bool rebindShadowTexture)
+    {
+        bool anyStation = false;
+        if (gAirfields != nullptr)
+        {
+            for (const Airfield& field : *gAirfields)
+            {
+                if (field.position.y >= 100.0f) { anyStation = true; break; }
+            }
+        }
+        if (!anyStation) return;
+        EndShaderMode();
+        DrawSpaceStations();
+        BeginShaderMode(worldShader);
+        if (rebindShadowTexture) SunShadowsBindDepthTexture();
+    };
+
     Sound gunSound = CreateGunSound();
     Sound cannonSound = CreateCannonSound();
     Sound machineGunSound = CreateMachineGunSound();
@@ -663,10 +698,105 @@ int main(int argc, char** argv)
         DamageAirfieldsAt({0.0f, 0.0f, 0.0f}, 34.0f, 170.0f);
         printf("ordnance-probe destroy: hp=%.1f destroyed=%d\n", probeFields[0].hp, probeFields[0].destroyed ? 1 : 0);
 
+        // Station strike regression: a bomb dropped forty metres above the
+        // deck must physically impact the deck and structural damage must be
+        // applied at station altitude. The same blast at the ground far below
+        // must do nothing — this guards both halves of the vertical rule.
+        std::vector<Airfield> stationProbeFields(1);
+        stationProbeFields[0] = Airfield{{0.0f, kStationDeckY, 0.0f}, 220.0f, 1000.0f, 1000.0f, 1, false};
+        gAirfields = &stationProbeFields;
+        probeOrdnance.clear();
+        Ordnance stationBomb;
+        stationBomb.position = {0.0f, kStationDeckY + 40.0f, 0.0f};
+        stationBomb.previous = stationBomb.position;
+        stationBomb.velocity = {0.0f, -120.0f, 0.0f};
+        stationBomb.damage = 210.0f;
+        stationBomb.blastRadius = 34.0f;
+        stationBomb.airfieldDamage = 170.0f;
+        stationBomb.ownerId = 0;
+        probeOrdnance.push_back(stationBomb);
+        for (int step = 0; step < 300 && !probeOrdnance.empty(); ++step)
+            UpdateOrdnance(probeOrdnance, probeTargets, probeEffects, 1.0f/60.0f, silentSound, probeHitMarker, probeHitCount);
+        float stationDeckHp = stationProbeFields[0].hp;
+        float groundBelowDamage = DamageAirfieldsAt({0.0f, 0.0f, 0.0f}, 34.0f, 170.0f);
+        printf("ordnance-probe station: deckHp=%.1f/1000 groundBelowDamage=%.1f residual=%d\n",
+               stationDeckHp, groundBelowDamage, static_cast<int>(probeOrdnance.size()));
+
+        // Gunfire regression: a swept explosive round started above the deck
+        // must impact the slab instead of falling through it.
+        stationProbeFields[0].hp = 1000.0f;
+        stationProbeFields[0].destroyed = false;
+        std::vector<Bullet> probeBullets(1);
+        probeBullets[0].position = {0.0f, kStationDeckY + 30.0f, 0.0f};
+        probeBullets[0].previous = probeBullets[0].position;
+        probeBullets[0].velocity = {0.0f, -500.0f, 0.0f};
+        probeBullets[0].ownerId = 0;
+        probeBullets[0].explosive = true;
+        float probePlayerHitTimer = 0.0f;
+        for (int step = 0; step < 120 && !probeBullets.empty(); ++step)
+            UpdateBullets(probeBullets, probeTargets, probeEffects, 1.0f/60.0f, probeHitMarker, probePlayerHitTimer, probeHitCount);
+        printf("ordnance-probe station-guns: hp=%.1f/1000 residual=%d\n",
+               stationProbeFields[0].hp, static_cast<int>(probeBullets.size()));
+
+        // Missile regression: the anti-station seeker must reach the physical
+        // deck/hull (or a close fuse radius around it), not burst harmlessly
+        // seventy metres above the target because the old centre-distance test
+        // mistook empty space for contact.
+        stationProbeFields[0].hp = 1000.0f;
+        stationProbeFields[0].destroyed = false;
+        std::vector<Missile> probeMissiles(1);
+        probeMissiles[0].position = {0.0f, kStationDeckY + 120.0f, 0.0f};
+        probeMissiles[0].previous = probeMissiles[0].position;
+        probeMissiles[0].velocity = {0.0f, -240.0f, 0.0f};
+        probeMissiles[0].maxSpeed = 420.0f;
+        probeMissiles[0].damage = 90.0f;
+        probeMissiles[0].ownerId = 0;
+        probeMissiles[0].targetIsStation = true;
+        probeMissiles[0].stationAimPoint = {0.0f, kStationDeckY, 0.0f};
+        std::vector<Flare> probeFlares;
+        for (int step = 0; step < 300 && !probeMissiles.empty(); ++step)
+            UpdateMissiles(probeMissiles, probeTargets, probeFlares, probeEffects, 1.0f/60.0f,
+                           silentSound, probeHitMarker, probePlayerHitTimer, probeHitCount);
+        printf("ordnance-probe station-missile: hp=%.1f/1000 residual=%d\n",
+               stationProbeFields[0].hp, static_cast<int>(probeMissiles.size()));
+
         gAirfields = &airfields;
         probeEffects.particles.clear();
     }
     ResetScenario(aircraft, selectedSpecIndex, takeoffTestMode);
+    if (aiReinforcementTestMode)
+    {
+        // Harnesses bypass startSortie, so recreate the standard hostile base
+        // before measuring where replacements muster.
+        if (Vector3Length(airfields[1].position) < 1.0f)
+        {
+            airfields[0] = Airfield{{60.0f, 0.0f, 430.0f}, 170.0f, 1200.0f, 1200.0f, aircraft[0].faction, false};
+            airfields[1] = Airfield{{-6800.0f, 0.0f, -5200.0f}, 190.0f, 1400.0f, 1400.0f, 1 - aircraft[0].faction, false};
+        }
+        int deadHostiles = 0;
+        for (Aircraft& enemy : aircraft)
+        {
+            if (enemy.player || enemy.faction == aircraft[0].faction) continue;
+            enemy.active = false;
+            enemy.wreck = true;
+            enemy.velocity = {0.0f, 0.0f, 0.0f};
+            ++deadHostiles;
+        }
+        printf("ai-reinforcement-probe setup: deadHostiles=%d\n", deadHostiles);
+    }
+    if (forceFieldTestMode)
+    {
+        aircraft.resize(1);
+        Aircraft& subject = aircraft[0];
+        subject.position = {kWorldSize*0.5f - kBattlefieldForceFieldMargin - 100.0f, 900.0f, 0.0f};
+        subject.orientation = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, -PI*0.5f);
+        subject.velocity = {185.0f, 0.0f, 0.0f};
+        subject.throttle = 1.0f;
+        subject.controls.throttle = 1.0f;
+        subject.grounded = false;
+        printf("forcefield-probe setup: x=%.1f softStart=%.1f hardEdge=%.1f\n",
+               subject.position.x, kWorldSize*0.5f - kBattlefieldForceFieldMargin, kWorldSize*0.5f);
+    }
     if (flightTestMode) aircraft.resize(1);
     if (stationTestMode)
     {
@@ -796,7 +926,7 @@ int main(int argc, char** argv)
     std::vector<Tree> trees;
     while (trees.size() < 560)
     {
-        Vector3 position = {RandomFloat(-16500.0f, 16500.0f), 0.0f, RandomFloat(-16500.0f, 16500.0f)};
+        Vector3 position = {RandomFloat(-23500.0f, 23500.0f), 0.0f, RandomFloat(-23500.0f, 23500.0f)};
         bool onRunway = std::fabs(position.x) < 42.0f && position.z > -330.0f && position.z < 830.0f;
         bool onAirfield = position.x > 42.0f && position.x < 125.0f && position.z > 360.0f && position.z < 505.0f;
         if (onRunway || onAirfield) continue;
@@ -808,7 +938,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < 72; ++i)
     {
         clouds.push_back({
-            {RandomFloat(-17000.0f, 17000.0f), RandomFloat(260.0f, 900.0f), RandomFloat(-17000.0f, 17000.0f)},
+            {RandomFloat(-23800.0f, 23800.0f), RandomFloat(260.0f, 900.0f), RandomFloat(-23800.0f, 23800.0f)},
             RandomFloat(45.0f, 110.0f)
         });
     }
@@ -1360,8 +1490,8 @@ int main(int argc, char** argv)
             {
                 cloud.position.x += windX*dt;
                 cloud.position.z += windZ*dt;
-                if (cloud.position.x > 17500.0f) cloud.position.x = -17500.0f;
-                if (cloud.position.z > 17500.0f) cloud.position.z = -17500.0f;
+                if (cloud.position.x > 24200.0f) cloud.position.x = -24200.0f;
+                if (cloud.position.z > 24200.0f) cloud.position.z = -24200.0f;
             }
         }
 
@@ -1849,6 +1979,12 @@ int main(int argc, char** argv)
             if (IsKeyPressed(KEY_ESCAPE)) break;
 
             EndDrawing();
+            if (screenshotMode)
+            {
+                ++screenshotFrame;
+                if (screenshotFrame == screenshotCaptureFrame) TakeScreenshot(screenshotPath.c_str());
+                if (screenshotFrame > screenshotCaptureFrame + 4) break;
+            }
             continue;
         }
 
@@ -3352,8 +3488,7 @@ int main(int argc, char** argv)
             BeginMode3D(camera);
             DrawTerrain(trees, terrain, false);
             DrawAirfieldGuns();
-        DrawSpaceStations();
-            DrawSpaceStations();
+            drawSpaceStationsUnlit(shadowsOk);
             DrawClouds(clouds, camera, particleTexture, sunDirection);
             DrawTankObstacles(tankObstacles, terrain);
             {
@@ -4024,6 +4159,7 @@ int main(int argc, char** argv)
                 player.controls.yaw = 0.0f;
                 player.controls.roll = 0.0f;
                 if (combatTestMode) player.controls.throttle = 1.0f;
+                if (forceFieldTestMode) player.controls.throttle = 1.0f;
                 if (maneuverTestMode)
                 {
                     double elapsed = GetTime();
@@ -4600,30 +4736,74 @@ int main(int argc, char** argv)
             }
         }
 
-        bool anyEnemyFlying = false;
-        for (const Aircraft& enemy : aircraft)
+        // Continuous AI reinforcement: the old wave rule waited for a total
+        // wipe, so shooting down two or three attackers could leave long dead
+        // air. Instead each empty hostile slot musters a replacement over its
+        // own base after a short delay, one slot at a time, keeping the cap at
+        // kEnemyCount without ever exceeding it. LAN clients never spawn local
+        // bots; only solo play or the host's AI authority does.
+        int livingEnemyAi = 0;
+        int enemySlots = 0;
+        Aircraft* reinforcement = nullptr;
+        int reinforcementSlot = 0;
+        for (Aircraft& enemy : aircraft)
         {
-            if (!enemy.player && enemy.faction != player.faction && enemy.active && !enemy.wreck) anyEnemyFlying = true;
+            if (enemy.player || enemy.remoteControlled || enemy.faction == player.faction) continue;
+            if (enemy.active && !enemy.wreck) ++livingEnemyAi;
+            else if (reinforcement == nullptr)
+            {
+                reinforcement = &enemy;
+                reinforcementSlot = enemySlots;
+            }
+            ++enemySlots;
         }
 
-        if (!anyEnemyFlying && !g_tutorial.active)
+        bool aiAuthority = !lan.active || (lan.isHost && lan.aiEnabled);
+        if (!g_tutorial.active && aiAuthority && reinforcement != nullptr && livingEnemyAi < kEnemyCount)
         {
             waveResetTimer += dt;
-            if (waveResetTimer > 5.0f)
+            float reinforcementDelay = livingEnemyAi == 0 ? 3.0f : 5.0f;
+            if (waveResetTimer >= reinforcementDelay)
             {
-                if (!lan.active || (lan.isHost && lan.aiEnabled))
+                bool spaceEra = airfields[1].position.y > 100.0f;
+                int enemySpecIndex = PickOpponentSpec(selectedSpecIndex, reinforcementSlot);
+                uint8_t keepNetId = reinforcement->netId;
+                int keepFaction = reinforcement->faction;
+                Vector3 spawn;
+                Vector3 entryVelocity = {0.0f, 0.0f, 0.0f};
+                float spawnYaw = PI;
+                if (spaceEra)
                 {
-                    int enemySlot = 0;
-                    for (Aircraft& enemy : aircraft)
-                    {
-                        if (enemy.player || enemy.remoteControlled || enemy.faction == 0) continue;
-                        float x = -400.0f + static_cast<float>(enemySlot)*200.0f;
-                        int enemySpecIndex = PickOpponentSpec(selectedSpecIndex, enemySlot);
-                        uint8_t keepNetId = enemy.netId;
-                        ResetAircraft(enemy, {player.position.x + x, player.position.y + RandomFloat(-30.0f, 80.0f), player.position.z - 900.0f - enemySlot*90.0f}, PI, false, 20 + enemySlot, 1, enemySpecIndex);
-                        enemy.netId = keepNetId;
-                        ++enemySlot;
-                    }
+                    spawn = airfields[1].position + Vector3{
+                        RandomFloat(-180.0f, 180.0f) + reinforcementSlot*55.0f,
+                        RandomFloat(1800.0f, 3200.0f),
+                        RandomFloat(-160.0f, 160.0f)};
+                    float entrySpeed = 200.0f*GetAircraftSpec(enemySpecIndex).speedFactor;
+                    entryVelocity = {0.0f, -entrySpeed*0.20f, entrySpeed*0.88f};
+                }
+                else
+                {
+                    // Replacements form up high over the hostile complex and dive
+                    // toward the middle of the battlefield, rather than appearing
+                    // magically in the player's gunsight.
+                    spawn = airfields[1].position + Vector3{
+                        -160.0f + reinforcementSlot*82.0f,
+                        RandomFloat(850.0f, 1350.0f),
+                        620.0f - reinforcementSlot*55.0f};
+                    Vector3 toBattle = {-spawn.x, -spawn.y, -spawn.z};
+                    spawnYaw = atan2f(-toBattle.x, -toBattle.z);
+                }
+                ResetAircraft(*reinforcement, spawn, spawnYaw, false, 20 + reinforcementSlot, keepFaction, enemySpecIndex);
+                reinforcement->netId = keepNetId;
+                reinforcement->shellType = ShellType::AP;
+                reinforcement->controls.throttle = 0.95f;
+                if (spaceEra) reinforcement->velocity = entryVelocity;
+                if (aiReinforcementTestMode)
+                {
+                    printf("ai-reinforcement-probe respawn: slot=%d previousLiving=%d active=%d baseDistance=%.1f pos=%.1f,%.1f,%.1f\n",
+                           reinforcementSlot, livingEnemyAi, reinforcement->active ? 1 : 0,
+                           Vector3Distance(reinforcement->position, airfields[1].position),
+                           reinforcement->position.x, reinforcement->position.y, reinforcement->position.z);
                 }
                 waveResetTimer = 0.0f;
             }
@@ -4768,14 +4948,29 @@ int main(int argc, char** argv)
         BeginMode3D(camera);
         DrawTerrain(trees, terrain);
         DrawAirfieldGuns();
-        DrawSpaceStations();
-        DrawClouds(clouds, camera, particleTexture, sunDirection);
         if (airfieldDamageTestMode)
         {
             airfields[1].hp = airfields[1].maxHp*0.35f;
             airfields[0].hp = airfields[0].maxHp*0.75f;
         }
-        for (const Airfield& field : airfields) DrawAirfieldDamage(field, (float)GetTime());
+        EndShaderMode();
+        DrawSpaceStations();
+        // Station scars stay in the same unlit pass as the hull: the aircraft
+        // shader's specular response otherwise turns smoke and scorch marks
+        // into pale balloons, recreating the white-station problem through
+        // the damage layer.
+        for (const Airfield& field : airfields)
+        {
+            if (field.position.y > 100.0f) DrawAirfieldDamage(field, (float)GetTime());
+        }
+        DrawBattlefieldForceField(player.position, static_cast<float>(GetTime()));
+        BeginShaderMode(worldShader);
+        if (shadowsOk) SunShadowsBindDepthTexture();
+        DrawClouds(clouds, camera, particleTexture, sunDirection);
+        for (const Airfield& field : airfields)
+        {
+            if (field.position.y <= 100.0f) DrawAirfieldDamage(field, (float)GetTime());
+        }
 
         {
             float rimHigh = 1.0f;
@@ -4842,6 +5037,23 @@ int main(int argc, char** argv)
             DrawCircle(ax, ay, 1.6f, crossColor);
             DrawCircleLines(static_cast<int>(virtualMouse.x), static_cast<int>(virtualMouse.y), 8, Color{255, 255, 255, 130});
         }
+        // Force-field proximity annunciator: the shimmering wall is visible
+        // in world space, but the pilot also needs an unambiguous cue when
+        // the containment field has started pushing the airframe back.
+        {
+            float boundaryDistance = std::max(std::fabs(player.position.x), std::fabs(player.position.z));
+            float softStart = kWorldSize*0.5f - kBattlefieldForceFieldMargin;
+            if (boundaryDistance > softStart)
+            {
+                float pressure = std::clamp((boundaryDistance - softStart)/kBattlefieldForceFieldMargin, 0.0f, 1.0f);
+                float pulse = 0.65f + 0.35f*sinf(static_cast<float>(GetTime())*(5.0f + pressure*7.0f));
+                const char* fieldWarning = "FORCE FIELD - RETURN TO THE BATTLE";
+                int fw = MeasureText(fieldWarning, 24);
+                Color warningColor = {255, static_cast<unsigned char>(170 + 60*pressure), 70, static_cast<unsigned char>(190 + 65*pulse)};
+                DrawText(fieldWarning, screenWidth/2 - fw/2, static_cast<int>(screenHeight*0.19f), 24, warningColor);
+            }
+        }
+
         // ---- RWR warnings: screaming red, impossible to miss by design ----
         g_missileInboundTimer = std::max(0.0f, g_missileInboundTimer - dt);
         g_gearToggleFlash = std::max(0.0f, g_gearToggleFlash - dt);
@@ -5002,7 +5214,7 @@ int main(int argc, char** argv)
         if (airfieldVictory)
         {
             DrawRectangle(0, screenHeight/2 - 100, screenWidth, 120, Color{0, 0, 0, 150});
-            const char* victoryText = "ENEMY AIRFIELD DESTROYED";
+            const char* victoryText = airfields[1].position.y > 100.0f ? "ENEMY STATION DESTROYED" : "ENEMY AIRFIELD DESTROYED";
             DrawText(victoryText, screenWidth/2 - MeasureText(victoryText, 40)/2, screenHeight/2 - 70, 40, Color{255, 215, 90, 255});
             float victoryScale2 = GetEraRewardScale(GetAircraftSpec(player.specIndex).year);
             const char* bonusText = TextFormat("STRIKE BONUS +%d THUNDER METAL", static_cast<int>(1500*victoryScale2));
@@ -5119,6 +5331,13 @@ int main(int argc, char** argv)
                                    ordnance[oi].position.x, ordnance[oi].position.y, ordnance[oi].position.z,
                                    ordnance[oi].velocity.x, ordnance[oi].velocity.y, ordnance[oi].velocity.z,
                                    ordnance[oi].life);
+                }
+                if (forceFieldTestMode)
+                {
+                    printf("forcefield-probe t=%02ds x=%.1f z=%.1f vx=%.1f vz=%.1f edgeExcess=%.1f\n",
+                           screenshotFrame/60, player.position.x, player.position.z,
+                           player.velocity.x, player.velocity.z,
+                           std::max(std::fabs(player.position.x), std::fabs(player.position.z)) - kWorldSize*0.5f);
                 }
                 printf("t=%02ds alt=%.1f speed=%.1f vy=%.2f pitch=%.2f fx=%.2f fz=%.2f throttle=%.2f score=%d hits=%d wrecks=%d playerHull=%.1f playerShield=%.1f enemyHull=%.1f enemyShield=%.1f enemyTail=%.1f enemyFire=%.1f msl=%d h2=%.1f h3=%.1f n2sh=%.1f activeMsl=%d\n",
                        screenshotFrame/60, player.position.y, Vector3Length(player.velocity),

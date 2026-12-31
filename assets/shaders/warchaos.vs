@@ -20,7 +20,7 @@ void main()
 {
     fragTexCoord = vertexTexCoord;
     fragColor = vertexColor;
-    fragNormal = normalize((matNormal*vec4(vertexNormal, 1.0)).xyz);
+    fragNormal = normalize((matNormal*vec4(vertexNormal, 0.0)).xyz);
     vec4 world = matModel*vec4(vertexPosition, 1.0);
     fragWorldPos = world.xyz;
     fragObjPos = vertexPosition;
