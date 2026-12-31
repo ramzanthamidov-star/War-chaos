@@ -138,6 +138,36 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
 
     everything = trimesh.util.concatenate([m for _, m in parts])
     total_bounds = everything.bounds
+
+    # Pre-split override: hard-surface game models carry clean hull/turret
+    # object naming that height cuts can never reproduce (low-slung cruisers
+    # put the hull roof at ring height). A sibling pair of files exported by
+    # the Blender split step bypasses all splitting here.
+    stem = src_path.rsplit('.', 1)[0]
+    pre_hull_path = stem + '_hullsrc.glb'
+    pre_turret_path = stem + '_turretsrc.glb'
+    presplit = None
+    if os.path.exists(pre_hull_path) and os.path.exists(pre_turret_path):
+        def load_flat(path):
+            sc = trimesh.load(path, process=False)
+            meshes = []
+            for geom_node in sc.graph.nodes_geometry:
+                try:
+                    xform, geom_name = sc.graph.get(geom_node)
+                except Exception:
+                    continue
+                gm = sc.geometry.get(geom_name)
+                if gm is None:
+                    continue
+                cm = gm.copy()
+                cm.apply_transform(xform)
+                meshes.append(cm)
+            if not meshes:
+                meshes = list(sc.geometry.values())
+            return trimesh.util.concatenate(meshes)
+        presplit = (load_flat(pre_hull_path), load_flat(pre_turret_path))
+        print(f"  {out_base}: using pre-split hull/turret source meshes")
+
     nh, nt, node_pivot = node_classify()
     has_structure = len(nt) > 0 and sum(len(m.faces) for _, m in nt) > 2000
     # Rigged pivots must sit near the vehicle centreline — scans bolt their
@@ -150,7 +180,9 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
     height = total_bounds[1][1] - total_bounds[0][1]
     y_cut = total_bounds[0][1] + height*turret_fraction
 
-    if has_structure:
+    if presplit is not None:
+        hull_mesh, turret_mesh = presplit
+    elif has_structure:
         print(f"  {out_base}: using node-structure split")
         hull_mesh = trimesh.util.concatenate([m for _, m in nh]) if nh else None
         turret_mesh = trimesh.util.concatenate([m for _, m in nt])
@@ -170,7 +202,7 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
         # swings the whole upper body. The turret footprint is far narrower
         # than the hull: faces outside it return to the hull. The barrel is the
         # exception — narrow in x, reaching far forward or back — and stays.
-        fp_cfg = {'sherman': (1.15, 1.5, 0.42)}
+        fp_cfg = {'sherman': (1.15, 1.5, 0.42), 'cruiser': (95.0, 120.0, 32.0)}
         fp = None
         for key, cfg in fp_cfg.items():
             if key in out_base:
@@ -203,7 +235,7 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
         return None
 
     def decimate(mesh, tris):
-        for _ in range(8):
+        for _ in range(24):
             if len(mesh.faces) <= tris:
                 break
             ratio = min(0.85, max(0.4, 1.0 - tris/len(mesh.faces)))
@@ -252,13 +284,6 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
         turret_mesh = decimate(voxel_clean(turret_mesh, approx_len), target_tris//2)
 
     # Hard clamp: nothing may ship past the engine's triangle-soup ceiling.
-    def hard_cap(mesh, cap):
-        if len(mesh.faces) <= cap:
-            return mesh
-        keep = np.random.RandomState(42).choice(len(mesh.faces), cap, replace=False)
-        return mesh.submesh([keep], append=True)
-    hull_mesh = hard_cap(hull_mesh, 46000)
-    turret_mesh = hard_cap(turret_mesh, 46000)
     # The engine's true ceiling is 65536 indexed vertices.
     hull_mesh = decimate(hull_mesh, 30000 if len(hull_mesh.vertices) > 60000 else len(hull_mesh.faces))
     turret_mesh = decimate(turret_mesh, 15000 if len(turret_mesh.vertices) > 60000 else len(turret_mesh.faces))
@@ -325,7 +350,7 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
 
     # Barrel extension: scan gun tubes read stubby next to the real long
     # ordnance. Stretch the forward tube and thicken it slightly.
-    barrel_stretch = {'tiger': 1.85, 'panzer': 1.6, 'kv1': 1.5, 'sherman': 1.5, 'kv2': 1.25}
+    barrel_stretch = {'tiger': 1.85, 'panzer': 1.6, 'kv1': 1.5, 'sherman': 1.5, 'kv2': 1.25, 'is2': 1.55, 'cruiser': 1.3}
     factor = 1.6
     for key, k in barrel_stretch.items():
         if key in out_base:
@@ -367,6 +392,8 @@ def process(src_path, out_base, target_tris=44000, turret_fraction=0.58):
         'kv1':     [(118, 144, 82), (88, 110, 62), (104, 92, 62)],   # 4BO green disruptive
         'kv2':     [(118, 144, 82), (88, 110, 62), (104, 92, 62)],
         'sherman': [(124, 130, 90), (92, 100, 68), (102, 88, 62)],   # olive drab disruptive
+        'is2':     [(118, 144, 82), (88, 110, 62), (104, 92, 62)],   # 4BO green disruptive
+        'cruiser': [(126, 118, 78), (84, 88, 58), (102, 76, 50)],    # British bronze green disruptive
     }
     scheme = [(150, 150, 145), (110, 110, 105), (90, 88, 80)]
     for key, val in camo_schemes.items():

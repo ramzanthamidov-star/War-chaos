@@ -16,6 +16,8 @@ PARAMS = {
     "kv1":     dict(xCut=1.08, yCut=1.35),
     "kv2":     dict(xCut=1.05, yCut=1.28),
     "sherman": dict(xCut=1.55, yCut=1.05),
+    "is2":     dict(xCut=1.0, yCut=1.25, unit=100.0),
+    "cruiser": dict(xCut=0.82, yCut=0.95, unit=100.0),
 }
 SCHEMES = {
     "tiger":   ((0x9E,0x8B,0x63), (0x4B,0x53,0x3B), (0x6B,0x3E,0x2E), 0.9, 0.45),
@@ -23,6 +25,8 @@ SCHEMES = {
     "sherman": ((88,96,62), (70,78,50), None, 0.8, 0.18),
     "kv1":     ((92,100,58), (78,86,50), None, 0.8, 0.15),
     "kv2":     ((92,100,58), (78,86,50), None, 0.8, 0.15),
+    "is2":     ((92,100,58), (78,86,50), None, 0.8, 0.15),
+    "cruiser": ((102,96,64), (68,72,48), (88,66,44), 0.9, 0.35),
 }
 PAD_PITCH = 0.28
 
@@ -51,6 +55,9 @@ def vnoise3(x, y, z, seed):
 for name in PARAMS:
     p = PARAMS[name]
     m = load_baked(f"assets/models/backup_orig/{name}_hull.glb")
+    unit = p.get('unit', 1.0)
+    if unit != 1.0:
+        m.vertices = m.vertices/unit
     v = m.vertices
     spanX = v[:,0].max() - v[:,0].min()
     spanZ = v[:,2].max() - v[:,2].min()
@@ -93,7 +100,7 @@ for name in PARAMS:
                 s = zHalf - z
             else:
                 s = straight + arc + (z + zHalf)
-        u = (s % perimeter)/PAD_PITCH
+        u = (s % perimeter)/p.get('pad', PAD_PITCH)
         wfrac = (abs(x) - p['xCut']*0.85)/max(0.01, halfW - p['xCut']*0.85)
         return (u % 1.0, 0.02 + np.clip(wfrac, 0.0, 1.0)*0.42)
 
@@ -111,17 +118,24 @@ for name in PARAMS:
     m.export(f"assets/models/{name}_hull.glb")
 
     jp = f"assets/models/{name}.json"
-    try:
-        meta = json.load(open(jp))
-    except Exception:
-        meta = {}
+    meta = {}
+    for candidate in (f"assets/models/backup_orig/{name}.json", jp):
+        try:
+            meta = json.load(open(candidate))
+            break
+        except Exception:
+            pass
+    if unit != 1.0 and "pivot" in meta:
+        meta["pivot"] = [float(x)/unit for x in meta["pivot"]]
     meta["hullWidth"] = float(v[:,0].max() - v[:,0].min())
     meta["hullLength"] = float(v[:,2].max() - v[:,2].min())
-    meta["padPitch"] = PAD_PITCH
+    meta["padPitch"] = p.get('pad', PAD_PITCH)
     json.dump(meta, open(jp, "w"))
 
     # turret — canonical frame, neutral UVs
     t = load_baked(f"assets/models/backup_orig/{name}_turret.glb")
+    if unit != 1.0:
+        t.vertices = t.vertices/unit
     tv = t.vertices
     if rotated:
         x = tv[:,0].copy()
@@ -164,7 +178,8 @@ for name in PARAMS:
                 posBv = g.bufferViews[posAcc.bufferView]
                 off = posBv.byteOffset + (posAcc.byteOffset or 0)
                 pos = np.frombuffer(bytes(blob[off:off+count*12]), dtype=np.float32).reshape(-1,3)
-                x, y, z = pos[:,0], pos[:,1], pos[:,2]
+                unit = PARAMS[name].get('unit', 1.0)
+                x, y, z = pos[:,0]/unit, pos[:,1]/unit, pos[:,2]/unit
                 minY, maxY = y.min(), y.max()
                 span = max(0.01, maxY - minY)
                 panel = vnoise3(x*2.3, y*2.3, z*2.3, 777)

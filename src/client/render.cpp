@@ -2298,6 +2298,207 @@ void DrawAirfieldDamage(const Airfield& field, float time)
 
 
 
+
+// Period Northern-European trees. The old renderer made every plant the same
+// cone-on-a-stick pine; the 1940s battlefield reads instead as oak and beech
+// hedgerow trees, pale birch, and only occasional managed conifer stands.
+// Geometry is level-of-detail aware: nearby trees receive trunks, branches
+// and asymmetric multi-blob crowns, while distant trees collapse to a cheap
+// silhouette so six hundred trees do not cost thousands of draw calls.
+static unsigned TreeDetailHash(unsigned seed)
+{
+    seed ^= seed >> 16;
+    seed *= 0x7feb352du;
+    seed ^= seed >> 15;
+    seed *= 0x846ca68bu;
+    seed ^= seed >> 16;
+    return seed;
+}
+
+static float TreeJitter(unsigned& state, float lo, float hi)
+{
+    state = state*1664525u + 1013904223u;
+    float r = static_cast<float>((state >> 8)&0xFFFF)/65535.0f;
+    return lo + (hi - lo)*r;
+}
+
+static Color TreeLeafTone(int species, unsigned& state)
+{
+    float shade = TreeJitter(state, 0.82f, 1.14f);
+    Color base;
+    switch (species)
+    {
+        case 1: base = {49, 92, 39, 255}; break;    // beech: lighter, slightly yellow-green
+        case 2: base = {72, 108, 45, 255}; break;   // birch: pale spring green
+        case 3: base = {28, 66, 43, 255}; break;    // fir/spruce: blue-dark green
+        default: base = {39, 78, 34, 255}; break;   // oak: deep broadleaf green
+    }
+    base.r = static_cast<unsigned char>(std::min(255.0f, base.r*shade));
+    base.g = static_cast<unsigned char>(std::min(255.0f, base.g*shade));
+    base.b = static_cast<unsigned char>(std::min(255.0f, base.b*shade));
+    return base;
+}
+
+static void DrawEuropeanTree(const Tree& tree)
+{
+    unsigned state = TreeDetailHash(tree.seed != 0 ? tree.seed :
+        static_cast<unsigned>(static_cast<int>(tree.position.x*13.0f) ^ static_cast<int>(tree.position.z*71.0f)));
+    float dx = tree.position.x - g_cameraPosition.x;
+    float dz = tree.position.z - g_cameraPosition.z;
+    float dist2 = dx*dx + dz*dz;
+    bool detailed = dist2 < 850.0f*850.0f;
+    float cullDist = g_cameraPosition.y > 500.0f ? 6500.0f : 2600.0f;
+    if (dist2 > cullDist*cullDist) return;
+
+    Vector3 base = tree.position;
+    float height = tree.height;
+    Color bark = tree.species == 2 ? Color{154, 146, 124, 255} : Color{78, 55, 36, 255};
+    Color barkDark = tree.species == 2 ? Color{88, 82, 70, 255} : Color{48, 34, 24, 255};
+    Color leaf = TreeLeafTone(tree.species, state);
+    Color leafDark = {
+        static_cast<unsigned char>(leaf.r*0.72f),
+        static_cast<unsigned char>(leaf.g*0.72f),
+        static_cast<unsigned char>(leaf.b*0.72f), 255};
+
+    if (tree.species == 3)
+    {
+        float trunkH = height*0.34f;
+        DrawCylinder({base.x, base.y + trunkH*0.5f, base.z}, 0.17f, 0.29f, trunkH, 6, barkDark);
+        int layers = detailed ? 4 : 2;
+        for (int layer = 0; layer < layers; ++layer)
+        {
+            float t = static_cast<float>(layer)/std::max(1, layers - 1);
+            float centreY = base.y + height*(0.34f + t*0.48f);
+            float coneH = height*(detailed ? 0.30f : 0.48f)*(1.0f - t*0.16f);
+            float radius = height*(0.23f - t*0.105f)*TreeJitter(state, 0.92f, 1.08f);
+            Color tone = (layer%2 == 0) ? leaf : leafDark;
+            DrawCylinder({base.x, centreY, base.z}, 0.02f, radius, coneH, detailed ? 8 : 6, tone);
+        }
+        return;
+    }
+
+    float trunkH = height*(tree.species == 2 ? 0.46f : 0.40f);
+    float trunkRadius = height*0.018f + 0.12f;
+    DrawCylinder({base.x, base.y + trunkH*0.5f, base.z}, trunkRadius*0.72f, trunkRadius, trunkH, detailed ? 7 : 5, bark);
+
+    float crownY = base.y + height*(tree.species == 2 ? 0.67f : 0.64f);
+    float crownR = height*(tree.species == 2 ? 0.22f : 0.27f);
+    if (!detailed)
+    {
+        DrawSphere({base.x, crownY, base.z}, crownR*1.15f, leaf);
+        return;
+    }
+
+    // Branching scaffold: three limbs leaning into the crown. These are cheap
+    // cylinders but they break the perfectly vertical toy-tree silhouette.
+    for (int branch = 0; branch < 3; ++branch)
+    {
+        float angle = TreeJitter(state, 0.0f, 2.0f*PI) + branch*2.05f;
+        float reach = crownR*TreeJitter(state, 0.28f, 0.52f);
+        Vector3 a = {base.x, base.y + trunkH*TreeJitter(state, 0.72f, 0.92f), base.z};
+        Vector3 b = {base.x + cosf(angle)*reach, crownY - crownR*0.18f, base.z + sinf(angle)*reach};
+        DrawCylinderEx(a, b, trunkRadius*0.30f, trunkRadius*0.18f, 5, barkDark);
+    }
+
+    // Broadleaf crowns are not cones: overlapping uneven leaf masses with a
+    // high crown centre, shaded underside and small gaps in the silhouette.
+    int blobs = tree.species == 0 ? 5 : 4;
+    for (int blob = 0; blob < blobs; ++blob)
+    {
+        float angle = blob*2.399963f + TreeJitter(state, -0.35f, 0.35f);
+        float radial = blob == 0 ? 0.0f : crownR*TreeJitter(state, 0.28f, 0.58f);
+        float by = crownY + (blob == 0 ? crownR*0.18f : TreeJitter(state, -0.20f, 0.24f)*crownR);
+        Vector3 centre = {base.x + cosf(angle)*radial, by, base.z + sinf(angle)*radial};
+        float radius = crownR*TreeJitter(state, 0.72f, 1.02f);
+        Color tone = blob%3 == 0 ? leafDark : TreeLeafTone(tree.species, state);
+        DrawSphere(centre, radius, tone);
+    }
+
+    // Birch foliage is lighter and more open; a small upper tuft keeps its
+    // narrow silhouette recognisable instead of turning it into another oak.
+    if (tree.species == 2)
+    {
+        DrawSphere({base.x, crownY + crownR*0.42f, base.z}, crownR*0.64f, TreeLeafTone(2, state));
+    }
+}
+
+
+// Dirt lanes conforming to the heightfield. They are drawn as short chained
+// ribbons rather than flat planes, so wheel tracks climb and fall with the
+// pasture instead of slicing through hills. The routes deliberately link
+// farms, villages and strips in the loose, slightly crooked network visible
+// in period reconnaissance photographs rather than a modern road grid.
+static void DrawTerrainRibbon(const std::vector<Vector2>& points, float width, Color color, float lift)
+{
+    if (points.size() < 2) return;
+    auto roadPoint = [&](Vector2 centre, Vector2 normal, float side) {
+        float x = centre.x + normal.x*side*width*0.5f;
+        float z = centre.y + normal.y*side*width*0.5f;
+        return Vector3{x, TerrainHeight(x, z) + lift, z};
+    };
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+    {
+        Vector2 a = points[i];
+        Vector2 b = points[i + 1];
+        float dx = b.x - a.x;
+        float dz = b.y - a.y;
+        float len = sqrtf(dx*dx + dz*dz);
+        if (len < 1.0f) continue;
+        Vector2 normal = {dz/len, -dx/len};
+        int steps = std::max(1, static_cast<int>(ceilf(len/28.0f)));
+        for (int step = 0; step < steps; ++step)
+        {
+            float t0 = static_cast<float>(step)/steps;
+            float t1 = static_cast<float>(step + 1)/steps;
+            Vector2 c0 = {a.x + dx*t0, a.y + dz*t0};
+            Vector2 c1 = {a.x + dx*t1, a.y + dz*t1};
+            Vector3 l0 = roadPoint(c0, normal, -1.0f);
+            Vector3 r0 = roadPoint(c0, normal, 1.0f);
+            Vector3 l1 = roadPoint(c1, normal, -1.0f);
+            Vector3 r1 = roadPoint(c1, normal, 1.0f);
+            DrawQuad3D(l0, r0, r1, l1, color);
+        }
+    }
+}
+
+static void DrawCountryLanes()
+{
+    static const std::vector<std::vector<Vector2>> lanes = {
+        {{0.0f, 250.0f}, {-620.0f, -320.0f}, {-1420.0f, -1180.0f}, {-2620.0f, -2460.0f}, {-4200.0f, -3600.0f}},
+        {{0.0f, 250.0f}, {880.0f, -680.0f}, {2380.0f, -2260.0f}, {3760.0f, -4480.0f}, {4800.0f, -6800.0f}},
+        {{-4200.0f, -3600.0f}, {-5480.0f, -2180.0f}, {-6800.0f, -5200.0f}, {-7600.0f, 5200.0f}},
+        {{4800.0f, -6800.0f}, {5940.0f, -3620.0f}, {7200.0f, 6400.0f}, {8100.0f, 3200.0f}},
+        {{-1600.0f, 9400.0f}, {-880.0f, 7200.0f}, {300.0f, 11200.0f}, {1420.0f, 7280.0f}, {2400.0f, -10800.0f}},
+        {{-14500.0f, -8200.0f}, {-10500.0f, -6000.0f}, {-6800.0f, -5200.0f}},
+        {{13600.0f, 11800.0f}, {10800.0f, 9000.0f}, {8100.0f, 3200.0f}},
+        {{-7600.0f, 5200.0f}, {-5200.0f, 7600.0f}, {-1600.0f, 9400.0f}},
+    };
+    Color packedEarth = {104, 82, 56, 232};
+    Color wheelRut = {65, 52, 39, 190};
+    for (const auto& lane : lanes)
+    {
+        DrawTerrainRibbon(lane, 5.4f, packedEarth, 0.055f);
+        // Paired darker wheel lines make the lane read as used farmland
+        // rather than a fresh paved strip. Slightly narrower and higher.
+        for (float side : {-1.0f, 1.0f})
+        {
+            std::vector<Vector2> rut;
+            rut.reserve(lane.size());
+            for (size_t i = 0; i < lane.size(); ++i)
+            {
+                Vector2 tangent;
+                if (i + 1 < lane.size()) tangent = {lane[i + 1].x - lane[i].x, lane[i + 1].y - lane[i].y};
+                else tangent = {lane[i].x - lane[i - 1].x, lane[i].y - lane[i - 1].y};
+                float len = sqrtf(tangent.x*tangent.x + tangent.y*tangent.y);
+                if (len < 0.01f) { rut.push_back(lane[i]); continue; }
+                Vector2 normal = {tangent.y/len, -tangent.x/len};
+                rut.push_back({lane[i].x + normal.x*side*1.45f, lane[i].y + normal.y*side*1.45f});
+            }
+            DrawTerrainRibbon(rut, 0.58f, wheelRut, 0.073f);
+        }
+    }
+}
+
 void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, bool includeBuildings)
 {
     if (terrain.loaded)
@@ -2340,12 +2541,26 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 
         for (const HedgeRow& hedge : terrain.hedgerows)
         {
-            DrawModelEx(terrain.hedgeModel, {hedge.position.x, TerrainHeight(hedge.position.x, hedge.position.z) + 0.34f, hedge.position.z}, {0.0f, 1.0f, 0.0f},
-                        hedge.rotation, {0.85f, 0.68f, hedge.length}, {31, 72, 34, 255});
+            unsigned hh = static_cast<unsigned>(static_cast<int>(hedge.position.x*17.0f) ^ static_cast<int>(hedge.position.z*31.0f));
+            float height = 0.92f + static_cast<float>(hh%37)/36.0f*0.48f;
+            float width = 1.05f + static_cast<float>((hh>>6)%23)/22.0f*0.42f;
+            float baseY = TerrainHeight(hedge.position.x, hedge.position.z);
+            Vector3 hp = {hedge.position.x, baseY + height*0.5f - 0.03f, hedge.position.z};
+            // Bocage is not a trimmed garden hedge: a low earth bank carries a
+            // thick, uneven green boundary line. The low bank reads at ground
+            // level and the darker crown remains visible from the air.
+            DrawModelEx(terrain.hedgeModel, {hp.x, baseY + 0.16f, hp.z}, {0.0f, 1.0f, 0.0f},
+                        hedge.rotation, {width*1.15f, 0.32f, hedge.length}, {82, 64, 42, 255});
+            unsigned char green = static_cast<unsigned char>(58 + (hh>>11)%24);
+            DrawModelEx(terrain.hedgeModel, hp, {0.0f, 1.0f, 0.0f},
+                        hedge.rotation, {width, height, hedge.length}, {24, green, 28, 255});
         }
 
         float groundOff = 0.0f;
         float groundOn = 1.0f;
+        if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOff, SHADER_UNIFORM_FLOAT);
+        DrawCountryLanes();
+        if (g_locGroundAdjust >= 0) SetShaderValue(g_worldShader, g_locGroundAdjust, &groundOn, SHADER_UNIFORM_FLOAT);
         // 2030+ era: the strips are gone — both sides operate from levitating
         // stations, so the concrete never existed. Everything else stays.
         bool spaceEra = (gAirfields != nullptr) && !gAirfields->empty() && (*gAirfields)[0].position.y > 100.0f;
@@ -2491,10 +2706,7 @@ void DrawTerrain(const std::vector<Tree>& trees, const TerrainVisuals& terrain, 
 
     for (const Tree& tree : trees)
     {
-        DrawCylinder(tree.position, 0.22f, 0.35f, tree.height*0.45f, 6, {82, 55, 35, 255});
-        Vector3 crownPosition = tree.position;
-        crownPosition.y += tree.height*0.55f;
-        DrawCylinder(crownPosition, 0.0f, tree.height*0.28f, tree.height*0.75f, 7, {35, 82, 39, 255});
+        DrawEuropeanTree(tree);
     }
 }
 
@@ -4004,6 +4216,75 @@ static void DrawScanTankFittings(const Tank& tank, const TankSpec& spec, const T
     float turretRoof = std::clamp(modelAsset.turretTop*scaleY, 0.62f, 1.34f);
     float turretRear = -spec.length*(vis.bigTurret ? 0.24f : 0.20f) - 0.10f;
 
+    // Wartime recognition markings. The scan meshes arrive as bare museum
+    // metal, while period photographs are full of Balkan crosses, red stars,
+    // Allied white stars and hand-painted turret numbers. These markings are
+    // thin geometric decals in the turret frame, so they rotate exactly with
+    // the scanned turret and inherit the same weathering dimming as fittings.
+    auto drawSideCross = [&](float side, float cy, float cz, float radius) {
+        float x = side*(turretW*0.56f + 0.018f);
+        float thick = 0.026f;
+        DrawCube({x, cy, cz}, thick, radius*0.30f, radius*1.72f, {218, 216, 204, 255});
+        DrawCube({x, cy, cz}, thick, radius*1.36f, radius*0.34f, {218, 216, 204, 255});
+        DrawCube({x + side*0.006f, cy, cz}, thick, radius*0.20f, radius*1.42f, {22, 23, 22, 255});
+        DrawCube({x + side*0.006f, cy, cz}, thick, radius*1.12f, radius*0.22f, {22, 23, 22, 255});
+    };
+    auto drawSideStar = [&](float side, float cy, float cz, float radius, Color star, bool disk) {
+        float x = side*(turretW*0.56f + 0.022f);
+        if (disk)
+        {
+            rlPushMatrix();
+            rlTranslatef(x, cy, cz);
+            rlRotatef(90.0f, 0.0f, 0.0f, 1.0f);
+            DrawCylinder({0, 0, 0}, radius*0.92f, radius*0.92f, 0.025f, 18, {28, 48, 70, 255});
+            rlPopMatrix();
+        }
+        for (int arm = 0; arm < 5; ++arm)
+        {
+            float angle = (-90.0f + arm*72.0f)*DEG2RAD;
+            float dy = cosf(angle)*radius*0.31f;
+            float dz = sinf(angle)*radius*0.31f;
+            rlPushMatrix();
+            rlTranslatef(x + side*0.015f, cy + dy, cz + dz);
+            rlRotatef(angle*RAD2DEG, 1.0f, 0.0f, 0.0f);
+            DrawCube({0, 0, 0}, 0.028f, radius*0.16f, radius*0.68f, star);
+            rlPopMatrix();
+        }
+    };
+    auto drawSideDigit = [&](int digit, float side, float cy, float cz, float scale, Color color) {
+        static constexpr unsigned char segments[10] = {
+            0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F
+        };
+        unsigned char mask = segments[std::clamp(digit, 0, 9)];
+        float x = side*(turretW*0.56f + 0.034f);
+        float h = scale;
+        float w = scale*0.62f;
+        float bar = scale*0.105f;
+        float thick = 0.026f;
+        auto horizontal = [&](float yy, float zz) {
+            DrawCube({x, cy + yy, cz + zz}, thick, bar, w, color);
+        };
+        auto vertical = [&](float yy, float zz) {
+            DrawCube({x, cy + yy, cz + zz}, thick, h*0.46f, bar, color);
+        };
+        if (mask & 0x01) horizontal(h*0.50f, 0.0f);
+        if (mask & 0x02) vertical(h*0.25f, w*0.46f);
+        if (mask & 0x04) vertical(-h*0.25f, w*0.46f);
+        if (mask & 0x08) horizontal(-h*0.50f, 0.0f);
+        if (mask & 0x10) vertical(-h*0.25f, -w*0.46f);
+        if (mask & 0x20) vertical(h*0.25f, -w*0.46f);
+        if (mask & 0x40) horizontal(0.0f, 0.0f);
+    };
+    auto drawTurretNumber = [&](int number, float side, float cy, float cz, float scale, Color color) {
+        int hundreds = (number/100)%10;
+        int tens = (number/10)%10;
+        int ones = number%10;
+        float spacing = scale*0.72f;
+        drawSideDigit(hundreds, side, cy, cz - spacing, scale, color);
+        drawSideDigit(tens, side, cy, cz, scale, color);
+        drawSideDigit(ones, side, cy, cz + spacing, scale, color);
+    };
+
     if (bustleBin)
     {
         rlPushMatrix();
@@ -4082,6 +4363,36 @@ static void DrawScanTankFittings(const Tank& tank, const TankSpec& spec, const T
                 DrawCube({0, 0, 0}, 0.09f, 0.30f, 0.30f, steelDark);
                 DrawCube({0, 0, 0}, 0.11f, 0.08f, 0.32f, steel);
                 rlPopMatrix();
+            }
+        }
+    }
+
+    // National recognition markings and three-digit tactical numbers. Their
+    // placement mirrors period photographs: crosses and red stars mid-turret,
+    // Allied stars slightly higher, and numbers toward the rear cheek.
+    if (!tank.wreck)
+    {
+        int tacticalNumber = 101 + ((specIndex*37 + 41)%700);
+        for (float side : {-1.0f, 1.0f})
+        {
+            float markY = turretRoof*0.42f;
+            if (isAxis)
+            {
+                drawSideCross(side, markY, 0.10f, 0.26f);
+                drawTurretNumber(tacticalNumber, side, markY, -0.58f, 0.20f, {226, 218, 188, 255});
+            }
+            else if (isSoviet)
+            {
+                drawSideStar(side, markY, 0.10f, 0.27f, {150, 28, 24, 255}, false);
+                drawTurretNumber(tacticalNumber, side, markY, -0.56f, 0.19f, {220, 220, 206, 255});
+            }
+            else
+            {
+                bool disk = isUS;
+                Color starColor = {222, 220, 204, 255};
+                drawSideStar(side, markY + 0.03f, 0.08f, 0.25f, starColor, disk);
+                if (isUK && spec.tier >= 5)
+                    drawTurretNumber(tacticalNumber, side, markY, -0.55f, 0.18f, {218, 210, 178, 255});
             }
         }
     }

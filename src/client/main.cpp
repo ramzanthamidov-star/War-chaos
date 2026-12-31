@@ -923,15 +923,115 @@ int main(int argc, char** argv)
         }
     }
 
+    TerrainVisuals terrain = CreateTerrainVisuals();
+
+    // Northern-European bocage vegetation rather than a uniform random pine
+    // scatter: most mature trees stand on field-boundary hedgerows, with
+    // mixed broadleaf groves, occasional conifer plantations and lone pasture
+    // oaks. Positions are deterministic so every client sees the same woods.
     std::vector<Tree> trees;
-    while (trees.size() < 560)
+    unsigned treeRng = 19440606u;
+    auto treeRandom = [&]() {
+        treeRng = treeRng*1664525u + 1013904223u;
+        return static_cast<float>((treeRng >> 8)&0xFFFF)/65535.0f;
+    };
+    auto treeRange = [&](float lo, float hi) { return lo + (hi - lo)*treeRandom(); };
+
+    auto treeSiteClear = [&](float x, float z) {
+        if (std::fabs(x) < 72.0f && z > -390.0f && z < 890.0f) return false;
+        if (x > 34.0f && x < 145.0f && z > 330.0f && z < 535.0f) return false;
+        if (x*x + (z - 250.0f)*(z - 250.0f) < 900.0f*900.0f) return false;  // tank village/arena
+        constexpr float strips[3][2] = {{-6800.0f, -5200.0f}, {7200.0f, 6400.0f}, {300.0f, 11200.0f}};
+        for (const auto& strip : strips)
+        {
+            float dx = x - strip[0];
+            float dz = z - strip[1];
+            if (dx*dx + dz*dz < 390.0f*390.0f) return false;
+        }
+        constexpr float towns[8][2] = {
+            {-4200.0f, -3600.0f}, {4800.0f, -6800.0f}, {-7600.0f, 5200.0f}, {8100.0f, 3200.0f},
+            {-1600.0f, 9400.0f}, {2400.0f, -10800.0f}, {-14500.0f, -8200.0f}, {13600.0f, 11800.0f}
+        };
+        for (const auto& town : towns)
+        {
+            float dx = x - town[0];
+            float dz = z - town[1];
+            if (dx*dx + dz*dz < 260.0f*260.0f) return false;
+        }
+        for (int li = 0; li < GetLakeCount(); ++li)
+        {
+            const LakeInfo* lake = GetLake(li);
+            if (!lake) continue;
+            float dx = x - lake->x;
+            float dz = z - lake->z;
+            float rim = lake->radius + 20.0f;
+            if (dx*dx + dz*dz < rim*rim) return false;
+        }
+        for (const BuildingInstance& building : terrain.buildings)
+        {
+            float dx = x - building.position.x;
+            float dz = z - building.position.z;
+            float radius = std::max(building.size.x, building.size.z)*0.5f + 7.0f;
+            if (dx*dx + dz*dz < radius*radius) return false;
+        }
+        return true;
+    };
+
+    std::vector<Vector3> groves;
+    for (int attempt = 0; attempt < 900 && groves.size() < 85; ++attempt)
     {
-        Vector3 position = {RandomFloat(-23500.0f, 23500.0f), 0.0f, RandomFloat(-23500.0f, 23500.0f)};
-        bool onRunway = std::fabs(position.x) < 42.0f && position.z > -330.0f && position.z < 830.0f;
-        bool onAirfield = position.x > 42.0f && position.x < 125.0f && position.z > 360.0f && position.z < 505.0f;
-        if (onRunway || onAirfield) continue;
-        position.y = TerrainHeight(position.x, position.z) - 0.3f;
-        trees.push_back({position, RandomFloat(8.0f, 17.0f)});
+        Vector3 centre = {treeRange(-23200.0f, 23200.0f), 0.0f, treeRange(-23200.0f, 23200.0f)};
+        if (treeSiteClear(centre.x, centre.z)) groves.push_back(centre);
+    }
+
+    auto chooseSpecies = [&](bool coniferBias) {
+        float r = treeRandom();
+        if (coniferBias)
+        {
+            if (r < 0.34f) return 3;
+            if (r < 0.62f) return 0;
+            if (r < 0.84f) return 1;
+            return 2;
+        }
+        if (r < 0.48f) return 0;       // oak dominates old boundary lines
+        if (r < 0.76f) return 1;       // beech
+        if (r < 0.94f) return 2;       // birch
+        return 3;
+    };
+
+    for (int attempt = 0; attempt < 64000 && trees.size() < 1750; ++attempt)
+    {
+        float roll = treeRandom();
+        Vector3 position = {0.0f, 0.0f, 0.0f};
+        int species = 0;
+        if (roll < 0.52f && !terrain.hedgerows.empty())
+        {
+            const HedgeRow& hedge = terrain.hedgerows[static_cast<size_t>(treeRandom()*static_cast<float>(terrain.hedgerows.size()))%terrain.hedgerows.size()];
+            float yaw = hedge.rotation*DEG2RAD;
+            Vector3 dir = {sinf(yaw), 0.0f, cosf(yaw)};
+            Vector3 side = {cosf(yaw), 0.0f, -sinf(yaw)};
+            float along = treeRange(-0.48f, 0.48f)*hedge.length;
+            float offset = treeRange(-2.8f, 2.8f);
+            position = hedge.position + dir*along + side*offset;
+            species = chooseSpecies(false);
+        }
+        else if (roll < 0.84f && !groves.empty())
+        {
+            const Vector3& centre = groves[static_cast<size_t>(treeRandom()*static_cast<float>(groves.size()))%groves.size()];
+            float angle = treeRandom()*2.0f*PI;
+            float radius = sqrtf(treeRandom())*treeRange(12.0f, 46.0f);
+            position = {centre.x + cosf(angle)*radius, 0.0f, centre.z + sinf(angle)*radius};
+            species = chooseSpecies(true);
+        }
+        else
+        {
+            position = {treeRange(-23500.0f, 23500.0f), 0.0f, treeRange(-23500.0f, 23500.0f)};
+            species = chooseSpecies(false);
+        }
+        if (!treeSiteClear(position.x, position.z)) continue;
+        position.y = TerrainHeight(position.x, position.z) - 0.16f;
+        float height = species == 3 ? treeRange(12.0f, 21.0f) : treeRange(8.5f, 16.5f);
+        trees.push_back({position, height, species, treeRng});
     }
 
     std::vector<Cloud> clouds;
@@ -942,8 +1042,6 @@ int main(int argc, char** argv)
             RandomFloat(45.0f, 110.0f)
         });
     }
-
-    TerrainVisuals terrain = CreateTerrainVisuals();
 
     RenderTexture2D previewTarget = LoadRenderTexture(560, 330);
 
@@ -2456,7 +2554,7 @@ int main(int argc, char** argv)
                     if (cost > 0 && thunderMetal >= cost)
                     {
                         thunderMetal -= cost;
-                        g_tankUpgrades[lobbySpecIndex][line] += 1;
+                        g_tankUpgrades[TankUnlockBit(lobbySpecIndex)][line] += 1;
                         SaveProgress(thunderMetal, unlockedMask, tankMask);
                     }
                 }

@@ -666,11 +666,11 @@ TankVisuals GetTankVisuals(int specIndex)
         {0.80f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger I
         {0.82f, 0.08f, false, true,  true,  false, 0.0f, 0.5f},     // Panther
         {0.85f, 0.10f, true,  true,  true,  true,  0.0f, 0.4f},     // Tiger II
-        {0.82f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger E2
-        {0.84f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger 1.1
+        {0.82f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Tiger(P)
+        {0.84f, 0.10f, true,  false, false, true,  0.0f, 0.4f},     // Maus
         {0.86f, 0.09f, false, true,  true,  false, 0.0f, 0.5f},     // Panther F
         {0.88f, 0.09f, false, true,  true,  false, 0.0f, 0.5f},
-        {0.88f, 0.11f, true,  true,  true,  true,  0.0f, 0.4f},     // Tiger II B2
+        {0.88f, 0.11f, true,  true,  true,  true,  0.0f, 0.4f},     // Tiger II Henschel
         {0.92f, 0.12f, true,  true,  true,  true,  0.0f, 0.4f},     // 10.5cm
         {0.88f, 0.10f, true,  true,  true,  false, 0.0f, 0.5f},     // E-50
         {0.92f, 0.12f, true,  true,  true,  true,  0.0f, 0.4f},     // E-75

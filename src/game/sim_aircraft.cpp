@@ -2349,6 +2349,83 @@ static Model CreateClutterChunk(float halfSize, unsigned seed)
     return LoadModelFromMesh(mesh);
 }
 
+
+// A cultivation patch that follows the same analytic heightfield as the
+// physical ground. Flat field planes were acceptable before the rolling
+// terrain existed; on hills they either floated or vanished into the soil.
+// This mesh is authored in patch-local space, but every vertex height is
+// sampled at the rotated world position, so crop boundaries drape naturally
+// over the pasture exactly the way aerial photographs of 1940s farmland show.
+static Model CreateConformingFieldModel(float width, float length, float centerX, float centerZ,
+                                        float rotation, Texture2D texture, int seed)
+{
+    // Same irregular rounded outline as the original field system, but every
+    // rim and centre vertex is height-sampled after rotation. That preserves
+    // the organic hand-plotted field shapes while letting them drape over the
+    // rolling terrain instead of slicing through it.
+    constexpr int segments = 18;
+    constexpr int vertexCount = segments*3;
+    Mesh mesh = {};
+    mesh.vertexCount = vertexCount;
+    mesh.triangleCount = segments;
+    mesh.vertices = static_cast<float*>(MemAlloc(vertexCount*3*sizeof(float)));
+    mesh.normals = static_cast<float*>(MemAlloc(vertexCount*3*sizeof(float)));
+    mesh.texcoords = static_cast<float*>(MemAlloc(vertexCount*2*sizeof(float)));
+    mesh.indices = static_cast<unsigned short*>(MemAlloc(segments*3*sizeof(unsigned short)));
+
+    float radians = rotation*DEG2RAD;
+    float cr = cosf(radians);
+    float sr = sinf(radians);
+    auto radiusAt = [&](float angle)
+    {
+        float c = cosf(angle);
+        float sn = sinf(angle);
+        float rectangularScale = std::min(1.0f/std::max(0.08f, std::fabs(c)),
+                                          1.0f/std::max(0.08f, std::fabs(sn)));
+        float irregularity = 0.90f + 0.07f*sinf(angle*3.0f + static_cast<float>(seed)*0.71f) +
+                             0.035f*sinf(angle*7.0f + static_cast<float>(seed)*1.19f);
+        return rectangularScale*irregularity;
+    };
+
+    int vertex = 0;
+    auto writeVertex = [&](float x, float z)
+    {
+        float wx = centerX + cr*x + sr*z;
+        float wz = centerZ - sr*x + cr*z;
+        mesh.vertices[vertex*3] = x;
+        mesh.vertices[vertex*3 + 1] = TerrainHeight(wx, wz) + 0.035f;
+        mesh.vertices[vertex*3 + 2] = z;
+        mesh.normals[vertex*3] = 0.0f;
+        mesh.normals[vertex*3 + 1] = 1.0f;
+        mesh.normals[vertex*3 + 2] = 0.0f;
+        mesh.texcoords[vertex*2] = x/width + 0.5f;
+        mesh.texcoords[vertex*2 + 1] = z/length + 0.5f;
+        mesh.indices[vertex] = static_cast<unsigned short>(vertex);
+        ++vertex;
+    };
+
+    for (int segment = 0; segment < segments; ++segment)
+    {
+        float angle0 = static_cast<float>(segment)/segments*2.0f*PI;
+        float angle1 = static_cast<float>(segment + 1)/segments*2.0f*PI;
+        float radius0 = radiusAt(angle0);
+        float radius1 = radiusAt(angle1);
+        float x0 = cosf(angle0)*width*0.5f*radius0;
+        float z0 = sinf(angle0)*length*0.5f*radius0;
+        float x1 = cosf(angle1)*width*0.5f*radius1;
+        float z1 = sinf(angle1)*length*0.5f*radius1;
+
+        writeVertex(0.0f, 0.0f);
+        writeVertex(x1, z1);
+        writeVertex(x0, z0);
+    }
+
+    UploadMesh(&mesh, false);
+    Model model = LoadModelFromMesh(mesh);
+    SetMaterialTexture(&model.materials[0], MATERIAL_MAP_DIFFUSE, texture);
+    return model;
+}
+
 TerrainVisuals CreateTerrainVisuals()
 {
     TerrainVisuals terrain;
@@ -2618,8 +2695,8 @@ TerrainVisuals CreateTerrainVisuals()
             if (GetRandomValue(0, 100) < 42) continue;
 
             constexpr float cellSize = 2200.0f;
-            float width = cellSize*RandomFloat(0.66f, 0.9f);
-            float length = cellSize*RandomFloat(0.62f, 0.88f);
+            float width = cellSize*RandomFloat(0.34f, 0.55f);
+            float length = cellSize*RandomFloat(0.30f, 0.52f);
             int style = GetRandomValue(0, 2);
 
             GroundPatch patch;
@@ -2631,17 +2708,20 @@ TerrainVisuals CreateTerrainVisuals()
 
             // Field textures have soft transparent borders, so their UVs cover the
             // whole patch instead of repeating the fade in a visible grid pattern.
-            if (!terrain.grassTiles.empty()) { UnloadTexture(patch.texture); patch.texture = {}; }
-            else patch.model = CreateTexturedFieldModel(width, length, patch.texture, patchIndex*13 + 5);
+            bool conforming = !terrain.grassTiles.empty();
             patch.position = {
                 gridX*cellSize + RandomFloat(-135.0f, 135.0f),
-                -0.055f,
+                conforming ? 0.0f : -0.055f,
                 gridZ*cellSize + RandomFloat(-135.0f, 135.0f)
             };
             patch.rotation = RandomFloat(-8.0f, 8.0f);
             if (GetRandomValue(0, 100) < 22) patch.rotation += 90.0f;
+            patch.model = conforming
+                ? CreateConformingFieldModel(width, length, patch.position.x, patch.position.z, patch.rotation, patch.texture, patchIndex*13 + 5)
+                : CreateTexturedFieldModel(width, length, patch.texture, patchIndex*13 + 5);
             patch.tint = WHITE;
-            if (terrain.grassTiles.empty()) terrain.patches.push_back(patch);
+            if (patch.model.meshCount > 0) terrain.patches.push_back(patch);
+            else UnloadTexture(patch.texture);
 
             // Broken hedgerows make the field boundaries legible from the air and
             // disguise the transition between the textured field and grass.

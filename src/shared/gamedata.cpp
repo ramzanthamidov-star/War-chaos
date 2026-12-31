@@ -1198,10 +1198,10 @@ void ResetTank(Tank& tank, Vector3 position, float yaw, bool player, int id, int
     tank.aiFireTimer = RandomFloat(2.5f, 5.5f);
     if (player)
     {
-        tank.upArmor = g_tankUpgrades[specIndex][0];
-        tank.upShells = g_tankUpgrades[specIndex][1];
-        tank.upCrew = g_tankUpgrades[specIndex][2];
-        tank.upCamo = g_tankUpgrades[specIndex][3];
+        tank.upArmor = g_tankUpgrades[TankUnlockBit(specIndex)][0];
+        tank.upShells = g_tankUpgrades[TankUnlockBit(specIndex)][1];
+        tank.upCrew = g_tankUpgrades[TankUnlockBit(specIndex)][2];
+        tank.upCamo = g_tankUpgrades[TankUnlockBit(specIndex)][3];
         if (tank.upCrew >= 3) tank.crew = 6;   // elite crews field a spare man
     }
 }
@@ -1350,7 +1350,7 @@ int g_rescueOutcome = 0;
 // endgame earnings. Level 1 is cheap enough to taste, level 3 is an investment.
 int GetTankUpgradeCost(int specIndex, int line)
 {
-    int level = g_tankUpgrades[specIndex][line];
+    int level = g_tankUpgrades[TankUnlockBit(specIndex)][line];
     if (level >= 3) return 0;   // maxed
     int tier = GetTankSpec(specIndex).tier;
     static const int base[4] = {1200, 1600, 900, 700};

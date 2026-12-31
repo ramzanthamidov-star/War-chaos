@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "1.0.1",
-  "launcher_version": "1.0.1",
+  "version": "1.0.2",
+  "launcher_version": "1.0.2",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v1.0.1: enemy space stations use dark readable hulls and take real ordnance damage, AI reinforcements replace fallen bots, and a visible 50 km force field pushes aircraft back into the battlefield."
+  "notes": "v1.0.2: historically accurate armour and terrain \u2014 the lost Cruiser Mk II (A10) and IS-2 photogrammetry scans return to the British and Soviet lines, fictional alt-history designations are replaced by real vehicles (A30 Challenger, Tiger(P), Panzer VIII Maus, Panther Ausf. A, Tiger II Henschel), the Sherman Firefly rides its true Sherman hull, and the battlefield gains period bocage: oak/beech/birch hedgerow trees, conifer stands, dirt lanes with wheel ruts and terrain-conforming fields."
 }

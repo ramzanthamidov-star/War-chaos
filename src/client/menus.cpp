@@ -1204,7 +1204,7 @@ void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Natio
         for (int line = 0; line < 4; ++line)
         {
             Rectangle row = GetUpgradeButtonRect(screenWidth, screenHeight, line);
-            int level = g_tankUpgrades[playerSpecIndex][line];
+            int level = g_tankUpgrades[TankUnlockBit(playerSpecIndex)][line];
             int cost = GetTankUpgradeCost(playerSpecIndex, line);
             bool maxed = level >= 3;
             bool affordable = !maxed && thunderMetal >= cost;
