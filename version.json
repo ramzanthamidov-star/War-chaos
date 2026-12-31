@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "1.0.0",
-  "launcher_version": "1.0.0",
+  "version": "1.0.1",
+  "launcher_version": "1.0.1",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v1.0.0: automatic updates, unified procedural aircraft rendering, login/session fixes, launcher repair, and the polished v0.7/v0.8 gameplay and translations."
+  "notes": "v1.0.1: enemy space stations use dark readable hulls and take real ordnance damage, AI reinforcements replace fallen bots, and a visible 50 km force field pushes aircraft back into the battlefield."
 }
