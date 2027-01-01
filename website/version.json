@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "1.0.3",
-  "launcher_version": "1.0.3",
+  "version": "1.0.4",
+  "launcher_version": "1.0.4",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v1.0.3: the launcher is now the front door \u2014 pilots sign in or enlist before anything else, with distinct steel-blue sign-in and bronze registration screens, and sessions are device-bound: a copied cookie never mints a session on another machine. Armour progression now opens in 1939 for every nation \u2014 T-26 mod 1939 and Panzer 35(t) join the BT-7, Panzer I, M2A4 and Cruiser Mk I as interwar starters. A new premium currency arrives: Red Diamonds, 10 granted to every pilot. Below the aircraft tech tree, five rows down, a dotted side path leads to the custom line \u2014 hand-built variants of tech-tree machines (Spitfire, Bf 109, Zero, Mustang, La-7 and more) buyable only with Red Diamonds at climbing ladder prices. Sorties now launch from the command post hub: air combat, ground armour, or a dedicated flying school / tank school tutorial."
+  "notes": "v1.0.4 hotfix: sign-in now derives legacy account emails exactly the way the game client always has (lowercased callsign @warchaos.com) \u2014 correct credentials were being rejected for older accounts. Adds a forgot-password recovery link that emails a reset link for accounts registered with a real address, and the launcher now installs updates even before sign-in so a locked-out pilot still receives fixes."
 }

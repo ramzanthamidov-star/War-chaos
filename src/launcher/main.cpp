@@ -920,8 +920,12 @@ struct LauncherAuthResult
 static void LauncherAuthLogin(const std::string& identity, const std::string& password, LauncherAuthResult* out)
 {
     if (identity.empty() || password.empty()) { out->error = "enter your callsign/email and password"; out->done = true; return; }
-    std::string email = identity;
-    if (identity.find('@') == std::string::npos) email = identity + "@warchaos.local";
+    // Legacy accounts derive their mailbox from the callsign exactly the way
+    // the game client does — lowercased, @warchaos.com. A mismatch here means
+    // correct credentials are rejected, so keep the derivation identical.
+    std::string email;
+    for (char c : identity) email += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (identity.find('@') == std::string::npos) email += "@warchaos.com";
     std::string body = "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}";
     std::string resp = LauncherAuthPost("/auth/v1/token?grant_type=password", body);
     if (resp.empty()) { out->error = "no response from server — check your connection"; out->done = true; return; }
@@ -981,6 +985,25 @@ static void LauncherAuthSignup(const std::string& callsign, const std::string& e
     out->refreshToken = refresh;
     out->callsign = callsign;
     out->ok = true;
+    out->done = true;
+}
+
+// Sends Supabase's password-reset email. Only real-mailbox accounts can use
+// this — legacy callsign-derived @warchaos.com addresses receive nothing.
+static void LauncherAuthRecover(const std::string& email, LauncherAuthResult* out)
+{
+    if (email.find('@') == std::string::npos)
+    {
+        out->error = "enter the email you registered with";
+        out->done = true;
+        return;
+    }
+    std::string body = "{\"email\":\"" + email + "\"}";
+    std::string resp = LauncherAuthPost("/auth/v1/recover", body);
+    // Supabase answers {} whether or not the address exists — treat a clean
+    // response as success and never leak which emails are registered.
+    out->ok = true;
+    out->error = "if that email is registered, a reset link is on its way";
     out->done = true;
 }
 
@@ -1289,9 +1312,11 @@ int main(int argc, char** argv)
         if (musicLoaded) UpdateMusicStream(music);
 
         // ---------- authentication gate ----------
-        // Nothing else in the launcher runs until the pilot is authenticated:
-        // the account is the key to the front door, checked before PLAY exists.
-        if (authState != AuthState::Done)
+        // PLAY stays locked until the pilot is authenticated: the account is
+        // the key to the front door. Updates are deliberately exempt — a
+        // locked-out pilot must still receive fixes, or a bad build could
+        // strand them outside forever.
+        if (authState != AuthState::Done && state == AppState::Ready)
         {
             Vector2 mouse = GetMousePosition();
 
@@ -1299,7 +1324,17 @@ int main(int argc, char** argv)
             if ((authState == AuthState::Checking || authState == AuthState::Working) && authResult.done.load())
             {
                 if (authThread.joinable()) authThread.join();
-                if (authResult.ok.load())
+                // Recovery "success" carries no session — it must never open
+                // the door. Only a real refresh token authenticates the pilot.
+                if (authResult.ok.load() && authResult.refreshToken.empty())
+                {
+                    authStatusMsg = authResult.error;
+                    authState = AuthState::Login;
+                    authResult.done = false;
+                    authResult.ok = false;
+                    authResult.error.clear();
+                }
+                else if (authResult.ok.load())
                 {
                     LauncherWriteCookie(authResult.refreshToken);
                     pilotCallsign = authResult.callsign;
@@ -1361,10 +1396,14 @@ int main(int argc, char** argv)
             // Submit buttons.
             Rectangle submitBtn = {panelX, fieldY + fieldCount * 74.0f + 8.0f, panelW, 52.0f};
             Rectangle swapBtn = {panelX, submitBtn.y + 64.0f, panelW, 30.0f};
+            Rectangle forgotBtn = {panelX, swapBtn.y + 34.0f, panelW, 26.0f};
             bool submitHover = CheckCollisionPointRec(mouse, submitBtn);
             bool swapHover = CheckCollisionPointRec(mouse, swapBtn);
+            bool forgotHover = CheckCollisionPointRec(mouse, forgotBtn);
             bool submitClicked = (submitHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_ENTER);
             bool swapClicked = swapHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+            bool forgotClicked = forgotHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)
+                && authState == AuthState::Login;
 
             if ((authState == AuthState::Login || authState == AuthState::Signup) && submitClicked)
             {
@@ -1399,6 +1438,25 @@ int main(int argc, char** argv)
                 authState = AuthState::Login;
                 authFocus = 0;
                 authStatusMsg.clear();
+            }
+            else if (forgotClicked)
+            {
+                if (authIdentity.find('@') == std::string::npos)
+                {
+                    authStatusMsg = "type your registration email in the first field, then click here";
+                }
+                else
+                {
+                    authState = AuthState::Working;
+                    authStatusMsg.clear();
+                    authResult.done = false;
+                    authResult.ok = false;
+                    authResult.error.clear();
+                    LauncherAuthResult* res = &authResult;
+                    std::string em = authIdentity;
+                    if (authThread.joinable()) authThread.join();
+                    authThread = std::thread([em, res]() { LauncherAuthRecover(em, res); });
+                }
             }
 
             // ---------- draw auth screens ----------
@@ -1469,6 +1527,13 @@ int main(int argc, char** argv)
                 const char* swapText = signup ? "already enlisted?  sign in" : "new pilot?  create an account";
                 DrawText(swapText, static_cast<int>(swapBtn.x + swapBtn.width / 2 - MeasureText(swapText, 15) / 2),
                          static_cast<int>(swapBtn.y) + 7, 15, swapHover ? accent : Color{150, 146, 138, 220});
+
+                if (!signup)
+                {
+                    const char* forgotText = "forgot password?";
+                    DrawText(forgotText, static_cast<int>(forgotBtn.x + forgotBtn.width / 2 - MeasureText(forgotText, 13) / 2),
+                             static_cast<int>(forgotBtn.y) + 5, 13, forgotHover ? accent : Color{120, 116, 110, 200});
+                }
 
                 if (!authStatusMsg.empty())
                     DrawText(authStatusMsg.c_str(), w / 2 - MeasureText(authStatusMsg.c_str(), 15) / 2,
