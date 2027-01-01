@@ -94,6 +94,7 @@ struct TutorialState
     float stepStartHp = 0.0f;   // airfield hp when an ordnance step began
     bool completionBanner = false;  // waiting for the pilot to acknowledge
     int droneSpawned = 0;     // flight phase: the patrol drone is in the air
+    bool singlePhase = false; // pre-start hub launches ground/air training separately
 };
 extern TutorialState g_tutorial;
 extern bool g_tutorialDone;        // one-time completion bonus already claimed
@@ -105,7 +106,10 @@ constexpr int kTutorialBonus = 250;
 // rocket stock). Counts are account-wide; each sortie draws from the stock.
 extern int g_ordnanceBombs;        // bombs in the account stockpile
 extern int g_ordnanceRockets;      // rockets in the account stockpile
+extern int g_redDiamonds;          // premium currency — rare drops and custom vehicles
+extern unsigned long long g_customMask; // ownership bits for the custom-vehicle line
 extern bool g_cloudHasOrdnance;    // true when the profiles row exposes the ordnance column
+extern bool g_cloudHasDiamonds;    // true when the profiles row exposes the red_diamonds column
 
 // The game owner's fixed Supabase auth user id. This account always has every
 // vehicle unlocked regardless of the stored bitmask.
@@ -510,6 +514,7 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
 int GetTechNodeLane(int row);
 Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll);
 Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight);
+Rectangle GetCustomNodeRect(int customIndex, int screenWidth, int screenHeight, float scroll);
 void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation);
 void DrawLanLobby(int screenWidth, int screenHeight, const LanSession& lan, int selectedSpecIndex, bool choosingRole);
 void DrawTankDebriefMenu(int screenWidth, int screenHeight, const Tank& playerTank, int sortieKills, int sortieMetal, int thunderMetal, bool multiplayer);
@@ -782,13 +787,45 @@ constexpr AircraftSpec kAircraftSpecs[] = {
         {0, 0.0f, 0.0f, 0.0f, false, 1, 38.0f, 2550.0f, 1055.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 12, 580.0f, 3.3f, 9300.0f, 122.0f}, {0,0,0,1,1,0}},
     {"FT2 Tigerclaw", Nation::Axis, 20, "[ALT] 2040s air dominance variant", 2045, true, 3.3f, 1.25f, 1.24f, 2.5f, WingPlanform::Delta, PropulsionType::Jet,
         {0, 0.0f, 0.0f, 0.0f, false, 1, 39.0f, 2700.0f, 1065.0f, true, "[ALT] 1x cannon + hypersonic AAMs", 14, 610.0f, 3.45f, 10000.0f, 130.0f}, {0,0,0,1,1,0}},
+
+    // ---- Custom vehicles: hand-tuned variants of tech-tree machines, bought
+    // with Red Diamonds on the custom line below the tree. They sit outside
+    // the nation blocks (indices 80+) so the braid layout never sees them;
+    // the tech tree draws them on its own row. ----
+    {"Spitfire Mk IXe Custom", Nation::Britain, 3, "Custom fighter variant", 1943, false, 1.16f, 1.22f, 1.0f, 1.12f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {4, 3.6f, 1180.0f, 770.0f, false, 2, 27.0f, 650.0f, 840.0f, false, "2x 20mm Hispano + 2x .50 cal"}, {1,0,0,0,0,0}},
+    {"P-51D-30 Custom", Nation::UnitedStates, 4, "Custom fighter variant", 1944, false, 1.22f, 1.08f, 1.02f, 1.1f, WingPlanform::Angular, PropulsionType::Piston,
+        {6, 3.6f, 1250.0f, 780.0f, false, 2, 27.0f, 650.0f, 840.0f, false, "6x .50 cal + rockets"}, {0,1,0,0,0,0}},
+    {"Yak-3U Custom", Nation::SovietUnion, 4, "Custom fighter variant", 1944, false, 1.18f, 1.24f, 0.94f, 1.06f, WingPlanform::Angular, PropulsionType::Piston,
+        {2, 3.8f, 1200.0f, 775.0f, false, 2, 27.0f, 640.0f, 845.0f, false, "2x 20mm ShVAK + 1x 23mm"}, {0,0,1,0,0,0}},
+    {"Bf 109 K-4 Custom", Nation::Axis, 4, "Custom fighter variant", 1944, false, 1.2f, 1.12f, 0.98f, 1.14f, WingPlanform::Angular, PropulsionType::Piston,
+        {2, 3.7f, 1190.0f, 770.0f, false, 2, 27.0f, 645.0f, 850.0f, false, "1x 30mm MK 108 + 2x 13mm"}, {0,0,0,1,0,0}},
+    {"Tempest Mk V Custom", Nation::Britain, 5, "Custom interceptor variant", 1944, false, 1.26f, 1.0f, 1.12f, 1.3f, WingPlanform::Angular, PropulsionType::Piston,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 28.0f, 620.0f, 845.0f, false, "4x 20mm Hispano Mk V"}, {1,0,0,0,0,0}},
+    {"La-7R Custom", Nation::SovietUnion, 6, "Custom rocket-boosted variant", 1945, false, 1.34f, 1.08f, 1.0f, 1.16f, WingPlanform::Angular, PropulsionType::Piston,
+        {0, 0.0f, 0.0f, 0.0f, false, 3, 28.0f, 630.0f, 850.0f, false, "3x 20mm ShVAK"}, {0,1,0,0,0,0}},
 };
 
 
 constexpr int kAircraftsPerNation = 20;
 
+// Custom vehicles live past the nation blocks; ownership comes from the Red
+// Diamond custom mask, never from thunder-metal research.
+constexpr int kCustomSpecBase = 80;
+constexpr int kCustomSpecCount = 6;
+// Red Diamond price of each custom vehicle, in line order — the ladder
+// climbs so later prizes cost more.
+constexpr int kCustomVehicleCost[kCustomSpecCount] = {2, 3, 4, 5, 6, 8};
+// The tech-tree machine each custom is a variant of (for the family label).
+constexpr int kCustomVehicleBase[kCustomSpecCount] = {2, 23, 43, 60, 3, 43};
+
+inline bool IsCustomVehicle(int specIndex)
+{
+    return specIndex >= kCustomSpecBase && specIndex < kCustomSpecBase + kCustomSpecCount;
+}
+
 constexpr int kAircraftSpecCount = static_cast<int>(sizeof(kAircraftSpecs)/sizeof(kAircraftSpecs[0]));
-static_assert(kAircraftSpecCount == 80, "aircraft roster is 20 per nation across 4 nations");
+static_assert(kAircraftSpecCount == 86, "aircraft roster is 20 per nation across 4 nations plus 6 customs");
 
 // Unlock-bit mapping: bits are a save-file resource and stay stable across
 // roster edits. The original 64 aircraft keep bit == their original table
@@ -797,10 +834,12 @@ static_assert(kAircraftSpecCount == 80, "aircraft roster is 20 per nation across
 // the 2030s variants share their primary's bit so a single research unlocks
 // the whole family, and upgrade levels are keyed by bit as well.
 constexpr unsigned char kAircraftUnlockBits[kAircraftSpecCount] = {
-    0,1,2,3,4,5,6,7,8,9,10,11,12,0,0,0,0,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,16,16,16,16,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,32,32,32,32,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,48,48,48,48,61,62,63
+    0,1,2,3,4,5,6,7,8,9,10,11,12,0,0,0,0,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,16,16,16,16,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,32,32,32,32,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,48,48,48,48,61,62,63,
+    0,0,0,0,0,0  // custom vehicles: thunder-metal bits never consulted
 };
 constexpr int kAircraftVariantOwners[kAircraftSpecCount] = {
-    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,13,13,13,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,33,33,33,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,53,53,53,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,73,73,73,-1,-1,-1
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,13,13,13,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,33,33,33,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,53,53,53,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,73,73,73,-1,-1,-1,
+    2,23,43,60,3,43  // custom vehicles: variants of these tree machines
 };
 
 inline int AircraftUnlockBit(int specIndex)
@@ -1701,6 +1740,8 @@ struct TankSpec
 
 constexpr TankSpec kTankSpecs[] = {
     // Britain.
+    {"Cruiser Mk I (A9)", Nation::Britain, 1, 1939, 75.0f, 11.0f, 4.0f, 1.05f, 2.4f,
+        {14.0f, 14.0f, 14.0f, 14.0f, 14.0f, 14.0f}, {40.0f, 22.0f, 3.2f, 792.0f}, 5.8f, 2.6f, 1, 0.7f, 1.0f, "cruiser", 0},
     {"Cruiser Mk IV", Nation::Britain, 1, 1940, 95.0f, 13.0f, 4.5f, 1.1f, 2.6f,
         {30.0f, 20.0f, 20.0f, 30.0f, 20.0f, 20.0f}, {52.0f, 26.0f, 3.4f, 780.0f}, 6.0f, 2.9f, 1, 0.65f, 1.0f, "cruiser", 0},
     {"Matilda II", Nation::Britain, 2, 1940, 175.0f, 5.8f, 2.4f, 0.8f, 2.0f,
@@ -1735,6 +1776,8 @@ constexpr TankSpec kTankSpecs[] = {
         {215.0f, 100.0f, 75.0f, 230.0f, 120.0f, 85.0f}, {235.0f, 82.0f, 4.6f, 1150.0f}, 8.0f, 3.5f, 4, 0.78f, 0.9f, "cruiser", 0},
 
     // United States.
+    {"M2A4 Light", Nation::UnitedStates, 1, 1939, 65.0f, 16.0f, 5.5f, 1.3f, 3.0f,
+        {25.0f, 16.0f, 13.0f, 25.0f, 16.0f, 13.0f}, {38.0f, 20.0f, 3.0f, 730.0f}, 4.9f, 2.2f, 1, 0.7f, 1.0f, "sherman", 0},
     {"M3 Stuart", Nation::UnitedStates, 1, 1941, 85.0f, 14.0f, 5.5f, 1.25f, 2.8f,
         {44.0f, 25.0f, 25.0f, 38.0f, 25.0f, 25.0f}, {45.0f, 22.0f, 3.2f, 790.0f}, 5.0f, 2.5f, 1, 0.65f, 1.0f, "sherman", 0},
     {"M24 Chaffee", Nation::UnitedStates, 2, 1944, 95.0f, 15.5f, 6.0f, 1.3f, 2.9f,
@@ -1771,6 +1814,8 @@ constexpr TankSpec kTankSpecs[] = {
     // Soviet Union.
     {"BT-7", Nation::SovietUnion, 1, 1939, 75.0f, 17.5f, 6.5f, 1.35f, 2.9f,
         {22.0f, 15.0f, 15.0f, 20.0f, 15.0f, 15.0f}, {50.0f, 24.0f, 3.0f, 760.0f}, 5.7f, 2.6f, 1, 0.55f, 0.7f, "kv1", 0},
+    {"T-26 mod 1939", Nation::SovietUnion, 1, 1939, 60.0f, 8.3f, 3.0f, 0.95f, 2.3f,
+        {15.0f, 15.0f, 15.0f, 15.0f, 15.0f, 15.0f}, {38.0f, 21.0f, 2.9f, 760.0f}, 4.8f, 2.4f, 1, 0.7f, 1.0f, "kv1", 1},
     {"T-70", Nation::SovietUnion, 2, 1942, 90.0f, 12.0f, 5.0f, 1.2f, 2.7f,
         {45.0f, 35.0f, 25.0f, 50.0f, 35.0f, 25.0f}, {52.0f, 26.0f, 3.2f, 760.0f}, 4.7f, 2.5f, 1, 0.6f, 0.55f, "kv1", 1},
     {"T-34/76", Nation::SovietUnion, 3, 1941, 140.0f, 13.5f, 5.5f, 1.2f, 2.7f,
@@ -1805,6 +1850,8 @@ constexpr TankSpec kTankSpecs[] = {
     // Germany / Axis.
     {"Panzer I", Nation::Axis, 1, 1939, 60.0f, 10.0f, 4.5f, 1.2f, 2.6f,
         {13.0f, 13.0f, 8.0f, 13.0f, 13.0f, 8.0f}, {28.0f, 12.0f, 2.2f, 700.0f}, 4.0f, 2.1f, 1, 0.5f, 0.8f, "panzer", 0},
+    {"Panzer 35(t)", Nation::Axis, 1, 1939, 70.0f, 9.4f, 3.2f, 1.0f, 2.5f,
+        {25.0f, 16.0f, 16.0f, 25.0f, 16.0f, 16.0f}, {37.0f, 21.0f, 3.1f, 750.0f}, 4.9f, 2.2f, 1, 0.7f, 1.0f, "panzer", 1},
     {"Panzer II F", Nation::Axis, 2, 1941, 80.0f, 11.5f, 5.0f, 1.2f, 2.7f,
         {30.0f, 15.0f, 15.0f, 30.0f, 15.0f, 15.0f}, {38.0f, 16.0f, 2.4f, 760.0f}, 4.8f, 2.3f, 1, 0.6f, 0.7f, "panzer", 1},
     {"Panzer III J", Nation::Axis, 3, 1941, 105.0f, 11.0f, 4.5f, 1.1f, 2.6f,
@@ -1879,7 +1926,7 @@ constexpr TankSpec kTankSpecs[] = {
 };
 
 constexpr int kTankSpecCount = static_cast<int>(sizeof(kTankSpecs)/sizeof(kTankSpecs[0]));
-static_assert(kTankSpecCount == 80, "64 classic tanks plus 16 future generations sharing family bits");
+static_assert(kTankSpecCount == 84, "68 classic tanks plus 16 future generations sharing family bits");
 
 
 struct Tank

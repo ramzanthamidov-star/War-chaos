@@ -794,6 +794,221 @@ static bool SpawnLauncherSelfUpdate(const std::string&, const std::string&, cons
 #endif
 
 
+
+// ============================ authentication ============================
+// The launcher is the front door, so the account gate lives here rather
+// than in gameplay: no valid device-bound session, no PLAY. Credentials
+// go to the same Supabase backend the game client uses, and the session
+// cookie is shared — the client picks it up and never asks again.
+
+static const char* kLauncherSupabaseUrl = "https://dcllqzgkkgrqeixirwkg.supabase.co";
+static const char* kLauncherSupabaseKey = "sb_publishable_Xr0o5pinXAQTOslpxlB2hA_hDXQpFIt";
+
+static std::string LauncherHome()
+{
+#if defined(_WIN32)
+    const char* home = getenv("USERPROFILE");
+    if (!home) home = getenv("HOMEDRIVE");
+    return home ? std::string(home) : std::string(".");
+#else
+    const char* home = getenv("HOME");
+    return home ? std::string(home) : std::string(".");
+#endif
+}
+
+// Same fingerprint recipe as the game client — the cookie must validate in both.
+static std::string LauncherDeviceFingerprint()
+{
+    std::string raw;
+#if defined(_WIN32)
+    HKEY key = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0, KEY_READ | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS)
+    {
+        char buf[256];
+        DWORD size = sizeof(buf);
+        if (RegQueryValueExA(key, "MachineGuid", nullptr, nullptr, reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS)
+            raw = buf;
+        RegCloseKey(key);
+    }
+#elif defined(__APPLE__)
+    raw = CurlCapture("ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'\"' '/IOPlatformUUID/{print $4}'");
+#else
+    std::ifstream mid("/etc/machine-id");
+    if (mid) mid >> raw;
+#endif
+    while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r' || raw.back() == ' ')) raw.pop_back();
+    if (raw.empty()) raw = "home:" + LauncherHome();
+    unsigned long long hash = 1469598103934665603ull;
+    for (unsigned char c : raw) { hash ^= c; hash *= 1099511628211ull; }
+    char out[24];
+    snprintf(out, sizeof(out), "%016llx", hash);
+    return out;
+}
+
+// Minimal JSON string-field extractor — enough for flat Supabase auth responses.
+static std::string AuthJsonString(const std::string& body, const std::string& key)
+{
+    std::string needle = "\"" + key + "\"";
+    size_t at = body.find(needle);
+    if (at == std::string::npos) return "";
+    at = body.find(':', at + needle.size());
+    if (at == std::string::npos) return "";
+    at = body.find('"', at + 1);
+    if (at == std::string::npos) return "";
+    size_t end = at + 1;
+    while (end < body.size())
+    {
+        if (body[end] == '"' && body[end - 1] != '\\') break;
+        ++end;
+    }
+    if (end >= body.size()) return "";
+    return body.substr(at + 1, end - at - 1);
+}
+
+static std::string LauncherAuthPost(const std::string& path, const std::string& jsonBody, const std::string& bearer = "")
+{
+    std::string url = std::string(kLauncherSupabaseUrl) + path;
+    std::string cmd = "curl -s -X POST " + ShellQuote(url) +
+        " -H \"apikey: " + kLauncherSupabaseKey + "\"" +
+        " -H \"Content-Type: application/json\"";
+    if (!bearer.empty()) cmd += " -H \"Authorization: Bearer " + bearer + "\"";
+    cmd += " -d " + ShellQuote(jsonBody);
+#if defined(_WIN32)
+    cmd += " 2>NUL";
+#else
+    cmd += " 2>/dev/null";
+#endif
+    return CurlCapture(cmd);
+}
+
+static void LauncherWriteCookie(const std::string& refreshToken)
+{
+    std::ofstream file(LauncherHome() + "/.war-chaos-session", std::ios::trunc);
+    if (file) file << "WC2 " << LauncherDeviceFingerprint() << "\n" << refreshToken << "\n";
+}
+
+// Returns the refresh token only when the cookie was minted on this device —
+// a copied cookie from another machine is rejected, binding sessions to hardware.
+static std::string LauncherReadCookie()
+{
+    std::ifstream file(LauncherHome() + "/.war-chaos-session");
+    if (!file) return "";
+    std::string first, token;
+    std::getline(file, first);
+    std::getline(file, token);
+    if (first.rfind("WC2 ", 0) != 0) return "";
+    if (first.substr(4) != LauncherDeviceFingerprint()) return "";
+    while (!token.empty() && (token.back() == '\n' || token.back() == '\r' || token.back() == ' ')) token.pop_back();
+    return token;
+}
+
+static void LauncherDeleteCookie()
+{
+    RemoveFile(LauncherHome() + "/.war-chaos-session");
+}
+
+// Blocking auth workers — always run on a background thread.
+struct LauncherAuthResult
+{
+    std::atomic<bool> done{false};
+    std::atomic<bool> ok{false};
+    std::string error;
+    std::string refreshToken;
+    std::string callsign;
+};
+
+static void LauncherAuthLogin(const std::string& identity, const std::string& password, LauncherAuthResult* out)
+{
+    if (identity.empty() || password.empty()) { out->error = "enter your callsign/email and password"; out->done = true; return; }
+    std::string email = identity;
+    if (identity.find('@') == std::string::npos) email = identity + "@warchaos.local";
+    std::string body = "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}";
+    std::string resp = LauncherAuthPost("/auth/v1/token?grant_type=password", body);
+    if (resp.empty()) { out->error = "no response from server — check your connection"; out->done = true; return; }
+    std::string refresh = AuthJsonString(resp, "refresh_token");
+    if (refresh.empty())
+    {
+        std::string msg = AuthJsonString(resp, "error_description");
+        if (msg.empty()) msg = AuthJsonString(resp, "msg");
+        out->error = msg.empty() ? "login failed — wrong credentials?" : msg;
+        out->done = true;
+        return;
+    }
+    out->refreshToken = refresh;
+    // Best-effort callsign recovery for the greeting line.
+    std::string access = AuthJsonString(resp, "access_token");
+    if (!access.empty())
+    {
+        std::string user = CurlCapture("curl -s " + ShellQuote(std::string(kLauncherSupabaseUrl) + "/auth/v1/user") +
+            " -H \"apikey: " + kLauncherSupabaseKey + "\" -H \"Authorization: Bearer " + access + "\""
+#if defined(_WIN32)
+            + " 2>NUL"
+#else
+            + " 2>/dev/null"
+#endif
+        );
+        std::string cs = AuthJsonString(user, "callsign");
+        if (cs.empty()) cs = identity;
+        out->callsign = cs;
+    }
+    out->ok = true;
+    out->done = true;
+}
+
+static void LauncherAuthSignup(const std::string& callsign, const std::string& email, const std::string& password, LauncherAuthResult* out)
+{
+    if (callsign.empty() || callsign.size() > 24) { out->error = "callsign required (max 24 chars)"; out->done = true; return; }
+    for (char c : callsign)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') { out->error = "callsign: letters, numbers, _ or - only"; out->done = true; return; }
+    if (email.find('@') == std::string::npos || email.size() < 5) { out->error = "a valid email is required"; out->done = true; return; }
+    if (password.size() < 6) { out->error = "password needs at least 6 characters"; out->done = true; return; }
+    std::string body = "{\"email\":\"" + email + "\",\"password\":\"" + password +
+        "\",\"data\":{\"callsign\":\"" + callsign + "\"}}";
+    std::string resp = LauncherAuthPost("/auth/v1/signup", body);
+    if (resp.empty()) { out->error = "no response from server — check your connection"; out->done = true; return; }
+    std::string refresh = AuthJsonString(resp, "refresh_token");
+    if (refresh.empty())
+    {
+        // Supabase with confirm-email enabled returns no session — tell the pilot clearly.
+        std::string msg = AuthJsonString(resp, "error_description");
+        if (msg.empty()) msg = AuthJsonString(resp, "msg");
+        if (msg.empty() && resp.find("\"user\"") != std::string::npos)
+            msg = "account created — confirm the email, then sign in";
+        out->error = msg.empty() ? "registration failed — email already used?" : msg;
+        out->done = true;
+        return;
+    }
+    out->refreshToken = refresh;
+    out->callsign = callsign;
+    out->ok = true;
+    out->done = true;
+}
+
+static void LauncherAuthRefresh(const std::string& token, LauncherAuthResult* out)
+{
+    std::string body = "{\"refresh_token\":\"" + token + "\"}";
+    std::string resp = LauncherAuthPost("/auth/v1/token?grant_type=refresh_token", body);
+    if (resp.empty()) { out->error = "offline — sign in when connected"; out->done = true; return; }
+    std::string refresh = AuthJsonString(resp, "refresh_token");
+    if (refresh.empty()) { out->error = "session expired — sign in again"; out->done = true; return; }
+    out->refreshToken = refresh;
+    std::string access = AuthJsonString(resp, "access_token");
+    if (!access.empty())
+    {
+        std::string user = CurlCapture("curl -s " + ShellQuote(std::string(kLauncherSupabaseUrl) + "/auth/v1/user") +
+            " -H \"apikey: " + kLauncherSupabaseKey + "\" -H \"Authorization: Bearer " + access + "\""
+#if defined(_WIN32)
+            + " 2>NUL"
+#else
+            + " 2>/dev/null"
+#endif
+        );
+        out->callsign = AuthJsonString(user, "callsign");
+    }
+    out->ok = true;
+    out->done = true;
+}
+
 int main(int argc, char** argv)
 {
     bool continueGameUpdate = false;
@@ -863,6 +1078,35 @@ int main(int argc, char** argv)
     // ---------- auto-updater state ----------
     enum class AppState { Checking, UpdateAvailable, Downloading, Extracting, Installing, SelfUpdating, Ready, Failed };
     enum class DownloadKind { None, Game, Launcher };
+
+    // ---------- authentication gate ----------
+    enum class AuthState { Checking, Login, Signup, Working, Done };
+    AuthState authState = AuthState::Checking;
+    LauncherAuthResult authResult;
+    std::thread authThread;
+    std::string authIdentity, authPassword, authEmail, authCallsign;
+    int authFocus = 0;          // which text field is active
+    std::string authStatusMsg;
+    std::string pilotCallsign;
+
+    // First-run flow: a valid device-bound cookie means a returning pilot —
+    // refresh it silently. Anything else means the login screen. If the
+    // cookie exists but fails validation the file is removed so a copied
+    // cookie can never mint sessions on a different machine.
+    {
+        std::string cookie = LauncherReadCookie();
+        if (!cookie.empty())
+        {
+            authState = AuthState::Checking;
+            std::string token = cookie;
+            authThread = std::thread([token, &authResult]() { LauncherAuthRefresh(token, &authResult); });
+        }
+        else
+        {
+            LauncherDeleteCookie();
+            authState = AuthState::Login;
+        }
+    }
     AppState state = AppState::Checking;
     std::string updateStatus = "checking for updates…";
     float downloadProgress = 0.0f;   // smoothed 0..1
@@ -1043,6 +1287,199 @@ int main(int argc, char** argv)
 
         // Keep background music pumped regardless of update state.
         if (musicLoaded) UpdateMusicStream(music);
+
+        // ---------- authentication gate ----------
+        // Nothing else in the launcher runs until the pilot is authenticated:
+        // the account is the key to the front door, checked before PLAY exists.
+        if (authState != AuthState::Done)
+        {
+            Vector2 mouse = GetMousePosition();
+
+            // Collect finished auth threads.
+            if ((authState == AuthState::Checking || authState == AuthState::Working) && authResult.done.load())
+            {
+                if (authThread.joinable()) authThread.join();
+                if (authResult.ok.load())
+                {
+                    LauncherWriteCookie(authResult.refreshToken);
+                    pilotCallsign = authResult.callsign;
+                    authState = AuthState::Done;
+                }
+                else
+                {
+                    bool wasChecking = (authState == AuthState::Checking);
+                    if (wasChecking) LauncherDeleteCookie();   // stale/copied cookie — destroy it
+                    authStatusMsg = authResult.error;
+                    authState = AuthState::Login;
+                    authResult.done = false;
+                    authResult.ok = false;
+                    authResult.error.clear();
+                }
+            }
+
+            // Text input for the focused field.
+            if (authState == AuthState::Login || authState == AuthState::Signup)
+            {
+                int ch = GetCharPressed();
+                while (ch > 0)
+                {
+                    if (ch >= 32 && ch < 127)
+                    {
+                        std::string* target = nullptr;
+                        if (authState == AuthState::Login) target = authFocus == 0 ? &authIdentity : &authPassword;
+                        else target = authFocus == 0 ? &authCallsign : (authFocus == 1 ? &authEmail : &authPassword);
+                        if (target->size() < 64) *target += static_cast<char>(ch);
+                    }
+                    ch = GetCharPressed();
+                }
+                std::string* target = nullptr;
+                if (authState == AuthState::Login) target = authFocus == 0 ? &authIdentity : &authPassword;
+                else target = authFocus == 0 ? &authCallsign : (authFocus == 1 ? &authEmail : &authPassword);
+                if (IsKeyPressed(KEY_BACKSPACE) && !target->empty()) target->pop_back();
+                if (IsKeyPressed(KEY_TAB))
+                {
+                    int maxFocus = authState == AuthState::Signup ? 2 : 1;
+                    authFocus = (authFocus + 1) % (maxFocus + 1);
+                }
+            }
+
+            // Field geometry shared by draw + hit-testing.
+            const float panelW = 460.0f;
+            const float panelX = w * 0.5f - panelW * 0.5f;
+            float fieldY = h * 0.34f;
+            auto fieldRect = [&](int idx) { return Rectangle{panelX, fieldY + idx * 74.0f, panelW, 44.0f}; };
+            int fieldCount = authState == AuthState::Signup ? 3 : 2;
+
+            if ((authState == AuthState::Login || authState == AuthState::Signup) &&
+                IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                authFocus = -1;
+                for (int i = 0; i < fieldCount; ++i)
+                    if (CheckCollisionPointRec(mouse, fieldRect(i))) authFocus = i;
+            }
+
+            // Submit buttons.
+            Rectangle submitBtn = {panelX, fieldY + fieldCount * 74.0f + 8.0f, panelW, 52.0f};
+            Rectangle swapBtn = {panelX, submitBtn.y + 64.0f, panelW, 30.0f};
+            bool submitHover = CheckCollisionPointRec(mouse, submitBtn);
+            bool swapHover = CheckCollisionPointRec(mouse, swapBtn);
+            bool submitClicked = (submitHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_ENTER);
+            bool swapClicked = swapHover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+
+            if ((authState == AuthState::Login || authState == AuthState::Signup) && submitClicked)
+            {
+                authState = AuthState::Working;
+                authStatusMsg.clear();
+                authResult.done = false;
+                authResult.ok = false;
+                authResult.error.clear();
+                authResult.refreshToken.clear();
+                authResult.callsign.clear();
+                LauncherAuthResult* res = &authResult;
+                if (authThread.joinable()) authThread.join();
+                if (fieldCount == 2)
+                {
+                    std::string id = authIdentity, pw = authPassword;
+                    authThread = std::thread([id, pw, res]() { LauncherAuthLogin(id, pw, res); });
+                }
+                else
+                {
+                    std::string cs = authCallsign, em = authEmail, pw = authPassword;
+                    authThread = std::thread([cs, em, pw, res]() { LauncherAuthSignup(cs, em, pw, res); });
+                }
+            }
+            else if (authState == AuthState::Login && swapClicked)
+            {
+                authState = AuthState::Signup;
+                authFocus = 0;
+                authStatusMsg.clear();
+            }
+            else if (authState == AuthState::Signup && swapClicked)
+            {
+                authState = AuthState::Login;
+                authFocus = 0;
+                authStatusMsg.clear();
+            }
+
+            // ---------- draw auth screens ----------
+            BeginDrawing();
+            ClearBackground(BLACK);
+            bool signup = (authState == AuthState::Signup);
+            // Distinct palettes: steel-blue login, bronze signup.
+            Color topCol = signup ? Color{26, 14, 8, 255} : Color{8, 12, 20, 255};
+            Color botCol = signup ? Color{52, 30, 12, 255} : Color{16, 28, 46, 255};
+            Color accent = signup ? Color{230, 160, 70, 255} : Color{110, 170, 235, 255};
+            DrawRectangleGradientV(0, 0, w, h, topCol, botCol);
+            for (Ember& e : embers)
+            {
+                e.y -= e.speed * dt;
+                e.x += sinf(time * 1.7f + e.wobble * 6.0f) * 12.0f * dt;
+                if (e.y < -8.0f) { e.y = static_cast<float>(h) + 6.0f; e.x = static_cast<float>(GetRandomValue(0, w)); }
+                unsigned char glow = static_cast<unsigned char>(40 + e.heat / 3);
+                DrawCircle(static_cast<int>(e.x), static_cast<int>(e.y), e.size, {accent.r, accent.g, accent.b, glow});
+            }
+
+            const char* title = signup ? "ENLIST — CREATE YOUR ACCOUNT" : "WAR CHAOS — PILOT SIGN-IN";
+            DrawText(title, w / 2 - MeasureText(title, 30) / 2, static_cast<int>(h * 0.16f), 30, accent);
+            const char* sub = signup ? "one account for every machine in the hangar"
+                                     : "your squadron is waiting, pilot";
+            DrawText(sub, w / 2 - MeasureText(sub, 15) / 2, static_cast<int>(h * 0.16f) + 42, 15, {180, 175, 165, 220});
+
+            if (authState == AuthState::Checking)
+            {
+                const char* checking = "restoring your session…";
+                DrawText(checking, w / 2 - MeasureText(checking, 18) / 2, static_cast<int>(h * 0.45f), 18, {200, 195, 180, 230});
+                float pulse = 0.5f + sinf(time * 5.0f) * 0.5f;
+                DrawCircle(w / 2, static_cast<int>(h * 0.55f), 8.0f + pulse * 4.0f, {accent.r, accent.g, accent.b, 140});
+            }
+            else
+            {
+                const char* labels[3] = {"CALLSIGN", "EMAIL", "PASSWORD"};
+                if (!signup) { labels[0] = "CALLSIGN OR EMAIL"; labels[1] = "PASSWORD"; }
+                std::string* values[3] = {&authCallsign, &authEmail, &authPassword};
+                if (!signup) { values[0] = &authIdentity; values[1] = &authPassword; }
+                for (int i = 0; i < fieldCount; ++i)
+                {
+                    Rectangle fr = fieldRect(i);
+                    bool focused = (authFocus == i);
+                    bool mask = signup ? (i == 2) : (i == 1);
+                    DrawRectangleRec(fr, focused ? Color{38, 40, 46, 255} : Color{22, 24, 30, 255});
+                    DrawRectangleLinesEx(fr, focused ? 2.0f : 1.0f, focused ? accent : Color{90, 92, 100, 255});
+                    std::string shown = mask ? std::string(values[i]->size(), '*') : *values[i];
+                    if (shown.empty() && !focused)
+                        DrawText(labels[i], static_cast<int>(fr.x) + 12, static_cast<int>(fr.y) + 13, 16, {120, 118, 112, 200});
+                    else
+                    {
+                        DrawText(shown.c_str(), static_cast<int>(fr.x) + 12, static_cast<int>(fr.y) + 13, 16, {232, 226, 210, 255});
+                        if (focused && fmodf(time, 1.0f) < 0.55f)
+                        {
+                            int tw = MeasureText(shown.c_str(), 16);
+                            DrawText("_", static_cast<int>(fr.x) + 12 + tw, static_cast<int>(fr.y) + 13, 16, accent);
+                        }
+                    }
+                }
+
+                bool busy = (authState == AuthState::Working);
+                DrawRectangleRec(submitBtn, busy ? Color{50, 50, 54, 255} : (submitHover ? Color{58, 52, 40, 255} : Color{34, 32, 30, 255}));
+                DrawRectangleLinesEx(submitBtn, 2.0f, busy ? Color{90, 90, 94, 255} : accent);
+                const char* submitText = busy ? "CONTACTING HQ…" : (signup ? "CREATE ACCOUNT" : "SIGN IN");
+                DrawText(submitText, static_cast<int>(submitBtn.x + submitBtn.width / 2 - MeasureText(submitText, 20) / 2),
+                         static_cast<int>(submitBtn.y) + 15, 20, busy ? Color{140, 140, 144, 255} : Color{232, 226, 210, 255});
+
+                const char* swapText = signup ? "already enlisted?  sign in" : "new pilot?  create an account";
+                DrawText(swapText, static_cast<int>(swapBtn.x + swapBtn.width / 2 - MeasureText(swapText, 15) / 2),
+                         static_cast<int>(swapBtn.y) + 7, 15, swapHover ? accent : Color{150, 146, 138, 220});
+
+                if (!authStatusMsg.empty())
+                    DrawText(authStatusMsg.c_str(), w / 2 - MeasureText(authStatusMsg.c_str(), 15) / 2,
+                             static_cast<int>(swapBtn.y) + 44, 15, {235, 120, 100, 255});
+            }
+
+            EndDrawing();
+            if (selfTest && launcherFrame >= 4) break;
+            continue;
+        }
+
 
         // ---------- auto-updater drive ----------
         // Start the background download once total size is known.

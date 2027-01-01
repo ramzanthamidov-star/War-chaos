@@ -1,5 +1,20 @@
 #include "gamedata.h"
 #include <fstream>
+#if defined(_WIN32)
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOUSER
+        #define NOUSER
+    #endif
+    #ifndef NOGDI
+        #define NOGDI
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#endif
 
 #include <chrono>
 #include <filesystem>
@@ -100,6 +115,11 @@ std::atomic<bool> gCloudLoadDone{false};
 bool gCloudIsDeveloper = false;
 int g_ordnanceBombs = 0;
 int g_ordnanceRockets = 0;
+// New accounts start with 10 Red Diamonds — enough for the first custom
+// vehicles with a reason to keep flying for the rest.
+int g_redDiamonds = 10;
+unsigned long long g_customMask = 0;
+bool g_cloudHasDiamonds = false;
 TutorialState g_tutorial;
 bool g_tutorialDone = false;
 bool g_cloudHasTutorial = false;
@@ -194,6 +214,14 @@ bool ParseProfilesPayload(const std::string& resp,
         // columns degrade gracefully (in-session progress only).
         g_cloudHasOrdnance = value.contains("ordnance");
         g_cloudHasTutorial = value.contains("tutorial_done");
+        g_cloudHasDiamonds = value.contains("red_diamonds");
+        if (g_cloudHasDiamonds)
+        {
+            if (value["red_diamonds"].is_number())
+                g_redDiamonds = std::max(0, value["red_diamonds"].get<int>());
+            if (value.contains("custom_vehicles") && value["custom_vehicles"].is_number())
+                g_customMask = static_cast<unsigned long long>(value["custom_vehicles"].get<long long>());
+        }
         if (g_cloudHasTutorial && value["tutorial_done"].is_boolean())
             g_tutorialDone = g_tutorialDone || value["tutorial_done"].get<bool>();
         if (g_cloudHasOrdnance && value["ordnance"].is_string())
@@ -591,23 +619,76 @@ std::string UserHomeDir()
 #endif
 }
 
+// Device fingerprint: a stable per-machine identifier the session cookie is
+// bound to. Tokens are credentials — a cookie copied to another machine must
+// be worthless, so the refresh flow first proves it is still on the hardware
+// that minted it. Not a secret — just a binding.
+std::string DeviceFingerprint()
+{
+    std::string raw;
+#if defined(_WIN32)
+    HKEY key = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0, KEY_READ | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS)
+    {
+        char buf[256];
+        DWORD size = sizeof(buf);
+        if (RegQueryValueExA(key, "MachineGuid", nullptr, nullptr, reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS)
+            raw = buf;
+        RegCloseKey(key);
+    }
+#elif defined(__APPLE__)
+    raw = CurlCapture("ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'\"' '/IOPlatformUUID/{print $4}'");
+#else
+    std::ifstream mid("/etc/machine-id");
+    if (mid) mid >> raw;
+    if (raw.empty())
+    {
+        std::ifstream dbus("/var/lib/dbus/machine-id");
+        if (dbus) dbus >> raw;
+    }
+#endif
+    // Trim whitespace; fall back to the user/home so a broken probe never
+    // locks out every machine uniformly.
+    while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r' || raw.back() == ' ')) raw.pop_back();
+    if (raw.empty()) raw = "home:" + UserHomeDir();
+    // FNV-1a — small, stable, good enough for a binding check.
+    unsigned long long hash = 1469598103934665603ull;
+    for (unsigned char c : raw)
+    {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    char out[24];
+    snprintf(out, sizeof(out), "%016llx", hash);
+    return out;
+}
+
 // Session cookie: the refresh token written next to the save file means the
 // next launch can restore the login without the player typing anything —
-// the web-cookie idea applied to a desktop client.
+// the web-cookie idea applied to a desktop client. The file is device-bound:
+// line one carries the fingerprint of the machine that minted it.
 void CloudWriteSessionCookie()
 {
     if (gCloudRefreshToken.empty()) return;
     std::string path = UserHomeDir() + "/.war-chaos-session";
     std::ofstream file(path, std::ios::trunc);
-    if (file) file << gCloudRefreshToken << "\n";
+    if (file) file << "WC2 " << DeviceFingerprint() << "\n" << gCloudRefreshToken << "\n";
 }
 
 std::string CloudReadSessionCookie()
 {
     std::string path = UserHomeDir() + "/.war-chaos-session";
     std::ifstream file(path);
-    std::string token;
-    if (file) file >> token;
+    std::string first, token;
+    if (file)
+    {
+        std::getline(file, first);
+        std::getline(file, token);
+    }
+    // Legacy single-line cookies and foreign-machine cookies are both
+    // rejected — the player simply logs in again on this device.
+    if (first.rfind("WC2 ", 0) != 0) return "";
+    if (first.substr(4) != DeviceFingerprint()) return "";
     return token;
 }
 
@@ -692,6 +773,11 @@ void CloudSaveProgress(int thunderMetal, unsigned long long unlockedMask, unsign
     patchBody["tank_upgrades"] = tankUpgrades;
     patchBody["fighter_upgrades"] = fighterUpgrades;
     if (g_cloudHasOrdnance) patchBody["ordnance"] = ordnance;
+    if (g_cloudHasDiamonds)
+    {
+        patchBody["red_diamonds"] = g_redDiamonds;
+        patchBody["custom_vehicles"] = static_cast<long long>(g_customMask);
+    }
     if (g_cloudHasTutorial) patchBody["tutorial_done"] = g_tutorialDone;
     std::string patchJson = patchBody.dump();
 
@@ -1306,6 +1392,9 @@ int GetAircraftUnlockCost(const AircraftSpec& spec)
 
 bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask)
 {
+    // Custom vehicles answer to the Red Diamond mask, never to research.
+    if (IsCustomVehicle(specIndex))
+        return DeveloperUnlockAll() || (g_customMask & (1ULL << (specIndex - kCustomSpecBase))) != 0;
     if (DeveloperUnlockAll()) return true;
     if (GetAircraftSpec(specIndex).tier == 1) return true;
     return (unlockedMask & (1ULL << AircraftUnlockBit(specIndex))) != 0;
@@ -1318,14 +1407,46 @@ bool IsAircraftUnlocked(int specIndex, unsigned long long unlockedMask)
 // mask stays save-compatible while the roster grows past it.
 int TankUnlockBit(int specIndex)
 {
-    if (specIndex < 64) return specIndex;
+    // The 1939 insertion pushed the classic block past 64 machines, so bits
+    // can no longer be raw indices — a u64 mask has exactly 64 bits. Tier-1
+    // starters are always unlocked and never consulted, so their bit slots
+    // are skipped over: bit = index minus the tier-1 machines before it.
+    // That keeps the whole classic block inside bits 0-59, leaving 60-63
+    // spare for future generations.
+    if (specIndex < 68)
+    {
+        int bit = specIndex;
+        for (int i = 0; i < specIndex; ++i)
+            if (GetTankSpec(i).tier == 1) --bit;
+        return bit;
+    }
     const TankSpec& spec = GetTankSpec(specIndex);
-    for (int i = 0; i < 64; ++i)
+    for (int i = 0; i < 68; ++i)
     {
         const TankSpec& candidate = GetTankSpec(i);
-        if (candidate.nation == spec.nation && candidate.tier == 16) return i;
+        if (candidate.nation == spec.nation && candidate.tier == 16) return TankUnlockBit(i);
     }
     return 0;
+}
+
+// v1 saves keyed bits directly to table indices. The four 1939 starters
+// shifted every index inside the classic block; this remap carries the old
+// mask forward bit by bit. Insertion positions in v2 indexing are the nation
+// heads: 0 (Britain), 17 (USA), 34 (Soviet Union), 51 (Axis).
+unsigned long long RemapTankMaskV1toV2(unsigned long long oldMask)
+{
+    unsigned long long out = 0;
+    constexpr int heads[] = {0, 17, 34, 51};
+    for (int ni = 0; ni < 68; ++ni)
+    {
+        if (GetTankSpec(ni).tier == 1) continue;
+        int inserts = 0;
+        for (int pos : heads) if (ni >= pos) ++inserts;
+        int oi = ni - inserts;
+        if (oi >= 0 && oi < 64 && (oldMask & (1ULL << oi)))
+            out |= (1ULL << TankUnlockBit(ni));
+    }
+    return out;
 }
 
 bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
@@ -1372,6 +1493,7 @@ void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned 
     thunderMetal = 0;
     unlockedMask = 0;
     tankMask = 0;
+    int saveVersion = 0;
 
     // If logged into a cloud account, try the cloud save first.
     if (gCloudLoggedIn && !gCloudUserId.empty())
@@ -1416,7 +1538,14 @@ void LoadProgress(int& thunderMetal, unsigned long long& unlockedMask, unsigned 
             }
         }
         if (line.rfind("tutorial_done=", 0) == 0) g_tutorialDone = std::atoi(line.c_str() + 14) != 0;
+        if (line.rfind("save_version=", 0) == 0) saveVersion = std::atoi(line.c_str() + 13);
+        if (line.rfind("red_diamonds=", 0) == 0) g_redDiamonds = std::max(0, std::atoi(line.c_str() + 13));
+        if (line.rfind("custom_vehicles=", 0) == 0) g_customMask = std::strtoull(line.c_str() + 16, nullptr, 10);
     }
+    // v1 saves keyed tank unlock bits to table indices directly — remap them
+    // across the 1939 insertion exactly once.
+    if (saveVersion < 2 && tankMask != 0)
+        tankMask = RemapTankMaskV1toV2(tankMask);
 }
 
 
@@ -1440,6 +1569,9 @@ void SaveProgress(int thunderMetal, unsigned long long unlockedMask, unsigned lo
     file << "\n";
     file << "ordnance=" << std::clamp(g_ordnanceBombs, 0, 999) << "," << std::clamp(g_ordnanceRockets, 0, 999) << "\n";
     file << "tutorial_done=" << (g_tutorialDone ? 1 : 0) << "\n";
+    file << "save_version=2\n";
+    file << "red_diamonds=" << g_redDiamonds << "\n";
+    file << "custom_vehicles=" << g_customMask << "\n";
     file << "language=" << WcGetLanguage() << "\n";
 
     // Also push to Supabase when logged into a cloud account (detached, non-blocking).

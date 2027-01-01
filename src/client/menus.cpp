@@ -49,8 +49,29 @@ float GetTechTreeMaxScroll(int screenWidth, int screenHeight)
 {
     (void)screenWidth;
     float viewportHeight = GetTechTreeViewportBottom(screenHeight) - GetTechTreeTop(screenHeight);
-    float contentHeight = kAircraftsPerNation*GetTechNodeStep(screenHeight);
+    // Content runs past the nation rows: five rows of gap, then the custom line.
+    float contentHeight = 26.0f*GetTechNodeStep(screenHeight);
     return std::max(0.0f, contentHeight - viewportHeight + 8.0f);
+}
+
+// The custom line: one horizontal row of small cards five rows below the
+// tree proper. These are the Red Diamond machines — variants of tree
+// aircraft, priced on an increasing ladder.
+Rectangle GetCustomNodeRect(int customIndex, int screenWidth, int screenHeight, float scroll)
+{
+    float treeWidth = GetTechTreeWidth(screenWidth);
+    float marginX = std::max(20.0f, treeWidth*0.03f);
+    int count = kCustomSpecCount;
+    float spacing = 10.0f;
+    float cardWidth = (treeWidth - marginX*2.0f - spacing*(count - 1))/count;
+    float top = GetTechTreeTop(screenHeight);
+    float step = GetTechNodeStep(screenHeight);
+    return {
+        marginX + customIndex*(cardWidth + spacing),
+        top + 25.0f*step - scroll,
+        cardWidth,
+        GetTechNodeHeight(screenHeight)*0.86f
+    };
 }
 
 
@@ -504,6 +525,7 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
     const char* title = TextFormat("%s  -  AIRCRAFT TECH TREE", nationTitle);
     DrawText(title, screenWidth/2 - MeasureText(title, 27)/2, 24, 27, treeNationColor);
     DrawText(TextFormat("THUNDER METAL: %d", thunderMetal), screenWidth - 265, 31, 18, GOLD);
+    DrawText(TextFormat("RED DIAMONDS: %d", g_redDiamonds), screenWidth - 265, 54, 15, Color{230, 90, 100, 255});
     DrawText(axisTree
         ? "Real Axis aircraft through 1944, then fictional alternate-history designs blending captured foreign technology."
         : "Progression through real service aircraft, from interwar machines to the present day.",
@@ -588,6 +610,46 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
 
         int barWidth = static_cast<int>(rect.width) - 168;
         DrawMenuStatBar("SPD", spec.speedFactor, x + 58, static_cast<int>(rect.y + rect.height) - 28, std::max(40, barWidth), 0.75f, 2.45f);
+    }
+
+    // ---- The custom line: five rows below the tree proper. A dotted descent
+    // line links the tree's last row to the row, marking it as a side path
+    // rather than progression. ----
+    {
+        Rectangle lastNode = GetTechNodeRect(nationBase + kAircraftsPerNation - 1, screenWidth, screenHeight, treeScroll);
+        Rectangle firstCustom = GetCustomNodeRect(0, screenWidth, screenHeight, treeScroll);
+        float linkX = lastNode.x + lastNode.width*0.5f;
+        float linkX2 = firstCustom.x + firstCustom.width*0.5f;
+        for (float yy = lastNode.y + lastNode.height; yy < firstCustom.y; yy += 10.0f)
+            DrawCircle(static_cast<int>(linkX + (linkX2 - linkX)*((yy - lastNode.y)/(firstCustom.y - lastNode.y + 1.0f))), static_cast<int>(yy), 1.6f, Color{200, 80, 90, 130});
+    }
+
+    for (int ci = 0; ci < kCustomSpecCount; ++ci)
+    {
+        int index = kCustomSpecBase + ci;
+        const AircraftSpec& spec = GetAircraftSpec(index);
+        Rectangle rect = GetCustomNodeRect(ci, screenWidth, screenHeight, treeScroll);
+        if (rect.y + rect.height < treeTop - 4.0f || rect.y > viewportBottom + 4.0f) continue;
+
+        bool unlocked = IsAircraftUnlocked(index, unlockedMask);
+        bool selected = index == selectedSpecIndex;
+        bool hovered = CheckCollisionPointRec(mouse, rect);
+        Color fill = unlocked ? Color{44, 24, 26, 235} : Color{20, 14, 16, 235};
+        if (hovered) fill = unlocked ? Color{62, 34, 36, 245} : Color{32, 22, 24, 245};
+        DrawRectangleRounded(rect, 0.12f, 8, fill);
+        Color border = selected ? GOLD : Color{200, 80, 90, 220};
+        DrawRectangleRoundedLines(rect, 0.12f, 8, border);
+        if (selected) DrawRectangleRoundedLines({rect.x - 2.0f, rect.y - 2.0f, rect.width + 4.0f, rect.height + 4.0f}, 0.12f, 8, GOLD);
+
+        int x = static_cast<int>(rect.x) + 8;
+        int y = static_cast<int>(rect.y) + 6;
+        DrawText(spec.name, x, y, 12, unlocked ? RAYWHITE : Color{150, 130, 132, 255});
+        const AircraftSpec& base = GetAircraftSpec(kCustomVehicleBase[ci]);
+        DrawText(TextFormat("custom %s", base.name), x, y + 18, 9, Color{160, 140, 142, 200});
+        if (unlocked)
+            DrawText("READY", x, static_cast<int>(rect.y + rect.height) - 16, 10, Color{95, 215, 120, 255});
+        else
+            DrawText(TextFormat("%d RD", kCustomVehicleCost[ci]), x, static_cast<int>(rect.y + rect.height) - 16, 10, Color{230, 90, 100, 255});
     }
 
     EndScissorMode();
@@ -776,6 +838,21 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
         const char* ownerName = GetAircraftSpec(variantOwner).name;
         DrawText(TextFormat("VARIANT - INCLUDED WITH %s", ownerName),
                  sideX, static_cast<int>(startButton.y) - 74, 14, Color{150, 170, 200, 255});
+    }
+    else if (!selectedUnlocked && IsCustomVehicle(selectedSpecIndex))
+    {
+        int rdCost = kCustomVehicleCost[selectedSpecIndex - kCustomSpecBase];
+        bool affordable = g_redDiamonds >= rdCost;
+        DrawText(TextFormat("CUSTOM PRICE: %d RED DIAMONDS", rdCost),
+                 sideX, static_cast<int>(startButton.y) - 74, 14, affordable ? Color{230, 90, 100, 255} : Color{220, 105, 76, 255});
+        Rectangle researchButton = GetResearchButtonRect(screenWidth, screenHeight);
+        bool researchHovered = CheckCollisionPointRec(mouse, researchButton);
+        Color researchFill = affordable ? (researchHovered ? Color{150, 52, 60, 255} : Color{112, 36, 42, 255}) : Color{58, 62, 64, 255};
+        DrawRectangleRounded(researchButton, 0.16f, 8, researchFill);
+        DrawRectangleRoundedLines(researchButton, 0.16f, 8, affordable ? Color{230, 90, 100, 255} : Color{100, 104, 105, 255});
+        const char* researchText = affordable ? "BUY CUSTOM" : "NOT ENOUGH RD";
+        DrawText(researchText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(researchText, 16)*0.5f),
+                 static_cast<int>(researchButton.y) + 8, 16, affordable ? RAYWHITE : Color{145, 148, 150, 255});
     }
     else if (!selectedUnlocked)
     {

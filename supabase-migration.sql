@@ -65,3 +65,11 @@ create policy "Players can update only their own stats"
         and role = (select role from public.profiles where id = auth.uid()));
 
 commit;
+
+-- v1.0.3: Red Diamonds premium currency and the custom-vehicle line.
+alter table public.profiles
+    add column if not exists red_diamonds integer not null default 10;
+alter table public.profiles
+    add column if not exists custom_vehicles bigint not null default 0;
+grant insert (red_diamonds, custom_vehicles) on public.profiles to authenticated;
+grant update (red_diamonds, custom_vehicles) on public.profiles to authenticated;

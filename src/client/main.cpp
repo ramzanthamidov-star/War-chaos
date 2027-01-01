@@ -1861,7 +1861,8 @@ int main(int argc, char** argv)
             // --- Draw ---
             BeginDrawing();
             ClearBackground({10, 10, 12, 255});
-            DrawRectangleGradientV(0, 0, w, h, {6, 7, 9, 255}, {26, 16, 10, 255});
+            if (loginMode == 1) DrawRectangleGradientV(0, 0, w, h, {8, 10, 6, 255}, {30, 22, 8, 255});
+            else DrawRectangleGradientV(0, 0, w, h, {6, 8, 12, 255}, {12, 20, 30, 255});
 
             // Drifting embers background (simple version)
             static struct Ember { float x, y, speed; } loginEmbers[40];
@@ -1883,11 +1884,21 @@ int main(int argc, char** argv)
                 DrawCircle(static_cast<int>(e.x), static_cast<int>(e.y), 3.0f, {200, 80, 20, static_cast<unsigned char>(100 + 50 * sinf(GetTime()))});
             }
 
-            // Title
-            const char* title = "WAR CHAOS";
+            // Title — the sign-in and enlistment screens are deliberately
+            // distinct: a returning pilot sees steel blue, a new recruit
+            // sees bronze and green, so nobody wonders which form they are
+            // halfway through typing into.
+            const char* title = loginMode == 0 ? "SIGN IN" : (loginMode == 1 ? "ENLIST" : "WAR CHAOS");
+            const char* modeSubtitle = loginMode == 0 ? "returning pilot — welcome back"
+                                     : (loginMode == 1 ? "create your account — verification email included"
+                                                       : "reset your password");
             int titleSize = 64;
             int tw = MeasureText(title, titleSize);
-            DrawText(title, w/2 - tw/2, static_cast<int>(h*0.18f), titleSize, {216, 200, 160, 255});
+            Color titleColor = loginMode == 1 ? Color{206, 178, 110, 255} : Color{170, 200, 220, 255};
+            if (loginMode == 2) titleColor = {216, 200, 160, 255};
+            DrawText(title, w/2 - tw/2, static_cast<int>(h*0.14f), titleSize, titleColor);
+            DrawText(modeSubtitle, w/2 - MeasureText(modeSubtitle, 17)/2, static_cast<int>(h*0.14f) + titleSize + 2, 17,
+                     loginMode == 1 ? Color{170, 190, 150, 220} : Color{150, 170, 185, 220});
 
             // Version display
             DrawText(kGameVersion, w/2 - MeasureText(kGameVersion, 20)/2, static_cast<int>(h*0.18f) + titleSize + 8, 20, Color{150, 160, 162, 200});
@@ -2015,8 +2026,9 @@ int main(int argc, char** argv)
                 }
             }
 
-            DrawText("Tab: switch fields   |   Enter: log in   |   Esc: quit",
-                     w/2 - MeasureText("Tab: switch fields   |   Enter: log in   |   Esc: quit", 13)/2,
+            const char* enterAction = loginMode == 0 ? "sign in" : (loginMode == 1 ? "create account" : "send reset link");
+            DrawText(TextFormat("Tab: switch fields   |   Enter: %s   |   Esc: quit", enterAction),
+                     w/2 - MeasureText(TextFormat("Tab: switch fields   |   Enter: %s   |   Esc: quit", enterAction), 13)/2,
                      h - 30, 13, Color{150, 160, 162, 200});
 
             if (IsKeyPressed(KEY_ESCAPE)) break;
@@ -2033,46 +2045,132 @@ int main(int argc, char** argv)
 
         if (screen == GameScreen::Tutorial)
         {
+            // ---- Pre-start command post: the hub every sortie leaves from.
+            // Four doors — air combat, ground armour, and the two training
+            // schools — plus a reminder of the pilot's standing. ----
             int w = GetScreenWidth();
             int h = GetScreenHeight();
-            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            Vector2 mouse = GetMousePosition();
+            float bw = std::min(420.0f, w*0.36f);
+            float bh = 86.0f;
+            float gap = 22.0f;
+            float x0 = w/2.0f - bw - gap*0.5f;
+            float x1 = w/2.0f + gap*0.5f;
+            float y0 = h*0.42f;
+            Rectangle airBtn    = {x0, y0,          bw, bh};
+            Rectangle groundBtn = {x1, y0,          bw, bh};
+            Rectangle airTutBtn = {x0, y0 + bh+gap, bw, bh};
+            Rectangle gndTutBtn = {x1, y0 + bh+gap, bw, bh};
+
+            bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+
+            auto launchGroundTutorial = [&]()
             {
+                g_tutorial = TutorialState{};
+                g_tutorial.active = true;
+                g_tutorial.singlePhase = true;
+                armourMode = true;
+                Nation tutorialNation = static_cast<Nation>(menuNation);
+                int tutorialTankSpec = GetTankNationBase(tutorialNation);
+                ResetTankScenario(tanks, tutorialTankSpec, tutorialNation);
+                tanks.resize(1);
+                Tank dummy;
+                ResetTank(dummy, {430.0f, 0.0f, 120.0f}, PI, false, 5, 1, tutorialTankSpec);
+                tanks.push_back(dummy);
+                tankShells.clear();
+                effects.particles.clear();
+                effects.debris.clear();
+                score = 0;
+                sortieMetal = 0;
+                playerHitCount = 0;
+                tankWaveTimer = 0.0f;
+                hitMarkerTimer = 0.0f;
+                playerHitTimer = 0.0f;
+                lossTimer = 0.0f;
+                g_tutorial.anchor = tanks[0].position;
+                g_tutorial.lastYaw = tanks[0].hullYaw;
+                g_tutorial.lastTurretYaw = tanks[0].turretYaw;
+                screen = GameScreen::Combat;
+                DisableCursor();
+            };
+            auto launchAirTutorial = [&]()
+            {
+                g_tutorial = TutorialState{};
+                g_tutorial.active = true;
+                g_tutorial.singlePhase = true;
+                g_tutorial.phase = 1;
+                armourMode = false;
+                selectedSpecIndex = menuNation*kAircraftsPerNation;
+                ResetScenario(aircraft, selectedSpecIndex, true);
+                aircraft.resize(1);
+                aircraft[0].bombsCarried = kMaxBombsCarried;
+                aircraft[0].rocketsCarried = kMaxRocketsCarried;
+                effects.particles.clear();
+                effects.debris.clear();
+                score = 0;
+                sortieMetal = 0;
+                playerHitCount = 0;
+                hitMarkerTimer = 0.0f;
+                playerHitTimer = 0.0f;
+                lossTimer = 0.0f;
+                screen = GameScreen::Combat;
+                DisableCursor();
+            };
+
+            if (clicked)
+            {
+                if (CheckCollisionPointRec(mouse, airBtn))
+                {
+                    armourMode = false;
+                    screen = GameScreen::NationSelect;
+                    continue;
+                }
+                if (CheckCollisionPointRec(mouse, groundBtn))
+                {
+                    armourMode = true;
+                    screen = GameScreen::NationSelect;
+                    continue;
+                }
+                if (CheckCollisionPointRec(mouse, airTutBtn)) { launchAirTutorial(); continue; }
+                if (CheckCollisionPointRec(mouse, gndTutBtn)) { launchGroundTutorial(); continue; }
+            }
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))
+            {
+                armourMode = false;
                 screen = GameScreen::NationSelect;
                 continue;
             }
 
             BeginDrawing();
             ClearBackground({8, 8, 10, 255});
+            DrawRectangleGradientV(0, 0, w, h, {10, 14, 18, 255}, {22, 14, 8, 255});
 
-            // Title
-            const char* tutTitle = "BRIEFING";
-            int tw = MeasureText(tutTitle, 56);
-            DrawText(tutTitle, w/2 - tw/2, h*0.12f, 56, {216, 200, 160, 255});
+            const char* tutTitle = "COMMAND POST";
+            int tw = MeasureText(tutTitle, 52);
+            DrawText(tutTitle, w/2 - tw/2, static_cast<int>(h*0.10f), 52, {216, 200, 160, 255});
 
-            // Tutorial text
-            const char* lines[] = {
-                "WELCOME PILOT,",
-                "",
-                "1. PICK YOUR NATION - SELECT AIR FORCE OR ARMOUR",
-                "2. RESEARCH AND UNLOCK AIRCRAFT AND TANKS",
-                "3. FLY COMBAT SORTIES TO EARN THUNDER METAL",
-                "4. YOUR PROGRESS SAVES TO THE CLOUD AUTOMATICALLY",
-                "",
-                "GOOD LUCK, COMMANDER.",
-            };
-            float lineY = h*0.30f;
-            for (const char* line : lines)
+            std::string welcome = "WELCOME, " + (gCloudCallsign.empty() ? std::string("COMMANDER") : gCloudCallsign);
+            DrawText(welcome.c_str(), w/2 - MeasureText(welcome.c_str(), 20)/2, static_cast<int>(h*0.10f) + 66, 20, {200, 210, 215, 235});
+            DrawText(TextFormat("THUNDER METAL %d      RED DIAMONDS %d", thunderMetal, g_redDiamonds),
+                     w/2 - MeasureText(TextFormat("THUNDER METAL %d      RED DIAMONDS %d", thunderMetal, g_redDiamonds), 16)/2,
+                     static_cast<int>(h*0.10f) + 96, 16, Color{198, 170, 82, 230});
+
+            auto drawHubButton = [&](Rectangle r, const char* title, const char* sub, Color accent)
             {
-                int lw = MeasureText(line, 20);
-                Color lineColor = (line[0] == '\0' || line[0] == 'W' || line[0] == 'G') ? Color{217, 119, 6, 255} : Color{200, 210, 215, 240};
-                DrawText(line, w/2 - lw/2, static_cast<int>(lineY), 20, lineColor);
-                lineY += 34.0f;
-            }
+                bool hover = CheckCollisionPointRec(mouse, r);
+                DrawRectangleRounded(r, 0.12f, 8, hover ? Color{44, 54, 48, 245} : Color{22, 28, 26, 235});
+                DrawRectangleRoundedLines(r, 0.12f, 8, hover ? accent : Color{110, 118, 112, 255});
+                DrawText(title, static_cast<int>(r.x + r.width/2 - MeasureText(title, 24)/2), static_cast<int>(r.y) + 18, 24,
+                         hover ? RAYWHITE : Color{215, 220, 218, 255});
+                DrawText(sub, static_cast<int>(r.x + r.width/2 - MeasureText(sub, 14)/2), static_cast<int>(r.y) + 52, 14, Color{170, 180, 178, 220});
+            };
+            drawHubButton(airBtn, "AIR COMBAT", "Fighters, strike aircraft, tech tree", Color{120, 170, 220, 255});
+            drawHubButton(groundBtn, "GROUND ARMOUR", "Tank forces, 1939 to the present", Color{150, 190, 110, 255});
+            drawHubButton(airTutBtn, "AIR TUTORIAL", g_tutorialDone ? "Refresher: flight & strike basics" : "Flight & strike school  +250 TM", Color{190, 160, 90, 255});
+            drawHubButton(gndTutBtn, "GROUND TUTORIAL", g_tutorialDone ? "Refresher: tank basics" : "Tank driving & gunnery school", Color{190, 160, 90, 255});
 
-            // Hint
-            DrawText("PRESS ENTER OR CLICK TO CONTINUE",
-                     w/2 - MeasureText("PRESS ENTER OR CLICK TO CONTINUE", 16)/2,
-                     h - 60, 16, {150, 160, 162, 200});
+            DrawText("CLICK A STATION - ENTER GOES TO AIR COMBAT",
+                     w/2 - MeasureText("CLICK A STATION - ENTER GOES TO AIR COMBAT", 15)/2, h - 52, 15, {150, 160, 162, 200});
 
             if (IsKeyPressed(KEY_ESCAPE)) break;
 
@@ -2205,7 +2303,7 @@ int main(int argc, char** argv)
 
         if (screen == GameScreen::TechTree)
         {
-            int row = selectedSpecIndex%kAircraftsPerNation;
+            int row = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
             bool keyboardNav = false;
             if (IsKeyPressed(KEY_LEFT)) { menuNation = (menuNation + 3)%4; keyboardNav = true; }
             if (IsKeyPressed(KEY_RIGHT)) { menuNation = (menuNation + 1)%4; keyboardNav = true; }
@@ -2256,6 +2354,13 @@ int main(int argc, char** argv)
                         selectedSpecIndex = index;
                     }
                 }
+                for (int ci = 0; ci < kCustomSpecCount; ++ci)
+                {
+                    Rectangle customRect = GetCustomNodeRect(ci, screenWidth, screenHeight, treeScroll);
+                    bool customVisible = customRect.y + customRect.height > treeTop && customRect.y < viewportBottom;
+                    if (customVisible && CheckCollisionPointRec(menuMouse, customRect))
+                        selectedSpecIndex = kCustomSpecBase + ci;
+                }
                 if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
                 if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
                 // Fighter upgrade workshop: buy the next level of a line for the
@@ -2302,8 +2407,21 @@ int main(int argc, char** argv)
             }
 
             // Researching spends Thunder Metal once and unlocks the aircraft permanently.
+            // Custom vehicles instead spend Red Diamonds on the ladder price.
             if (IsKeyPressed(KEY_R)) researchRequested = true;
             if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                && IsCustomVehicle(selectedSpecIndex))
+            {
+                int rdCost = kCustomVehicleCost[selectedSpecIndex - kCustomSpecBase];
+                if (g_redDiamonds >= rdCost)
+                {
+                    g_redDiamonds -= rdCost;
+                    g_customMask |= (1ULL << (selectedSpecIndex - kCustomSpecBase));
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                }
+            }
+            else if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                && !IsCustomVehicle(selectedSpecIndex)
                 && AircraftVariantOwner(selectedSpecIndex) < 0)
             {
                 int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
@@ -4064,10 +4182,28 @@ int main(int argc, char** argv)
                     DrawRectangle(0, screenHeight/2 - 92, screenWidth, 128, {8, 10, 8, 215});
                     const char* done = "TANK BASICS COMPLETE";
                     DrawText(done, screenWidth/2 - MeasureText(done, 30)/2, screenHeight/2 - 72, 30, GOLD);
-                    const char* cont = "ENTER - continue to FLIGHT & STRIKE BASICS";
+                    const char* cont = g_tutorial.singlePhase
+                        ? (g_tutorialDone ? "ENTER - return to headquarters" : "ENTER - claim +250 THUNDER METAL and return to headquarters")
+                        : "ENTER - continue to FLIGHT & STRIKE BASICS";
                     DrawText(cont, screenWidth/2 - MeasureText(cont, 18)/2, screenHeight/2 - 22, 18, RAYWHITE);
                     if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || tutorialTestMode)
                     {
+                        if (g_tutorial.singlePhase)
+                        {
+                            // Ground school only: pay the bonus and go home.
+                            if (!g_tutorialDone)
+                            {
+                                g_tutorialDone = true;
+                                thunderMetal += kTutorialBonus;
+                                sortieMetal += kTutorialBonus;
+                                progressDirty = true;
+                                SaveProgress(thunderMetal, unlockedMask, tankMask);
+                            }
+                            g_tutorial.active = false;
+                            screen = GameScreen::Tutorial;
+                            EnableCursor();
+                            continue;
+                        }
                         // Phase transition: a fresh airfield, a fully loaded
                         // aircraft on the runway, and free training munitions.
                         if (tutorialTestMode) { printf("tutorial-test: entering flight phase\n"); fflush(stdout); }
