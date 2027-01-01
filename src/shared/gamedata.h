@@ -513,6 +513,8 @@ Rectangle GetOrdnanceButtonRect(int screenWidth, int screenHeight, int line);
 void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation, int thunderMetal, Texture2D logoTexture, const std::string& callsign, bool armourMode);
 int GetTechNodeLane(int row);
 Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll);
+Rectangle GetTankNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll);
+float GetPremiumStripWidth(int screenWidth);
 Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight);
 Rectangle GetCustomNodeRect(int customIndex, int screenWidth, int screenHeight, float scroll);
 void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation);
@@ -792,6 +794,52 @@ constexpr AircraftSpec kAircraftSpecs[] = {
     // with Red Diamonds on the custom line below the tree. They sit outside
     // the nation blocks (indices 80+) so the braid layout never sees them;
     // the tech tree draws them on its own row. ----
+    // ---- 1939-era line starters: five more per nation so every nation opens
+    // with six machines. All tier 1 — always unlocked, never consume research bits.
+    // Britain.
+    {"Hurricane Mk I", Nation::Britain, 1, "Early monoplane fighter", 1938, false, 0.85f, 1.12f, 0.88f, 0.68f, WingPlanform::Angular, PropulsionType::Piston,
+        {8, 3.2f, 1150.0f, 740.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "8x .303 Browning"}},
+    {"Spitfire Mk I", Nation::Britain, 1, "Early elliptical-wing fighter", 1939, false, 0.9f, 1.2f, 0.78f, 0.7f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {8, 3.2f, 1150.0f, 745.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "8x .303 Browning"}},
+    {"Defiant Mk I", Nation::Britain, 1, "Turret fighter", 1939, false, 0.78f, 0.9f, 0.85f, 0.75f, WingPlanform::Angular, PropulsionType::Piston,
+        {4, 3.6f, 1150.0f, 730.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x .303 in powered turret"}},
+    {"Blenheim Mk IVF", Nation::Britain, 1, "Twin-engine heavy fighter", 1939, false, 0.76f, 0.7f, 1.0f, 0.72f, WingPlanform::Broad, PropulsionType::Piston,
+        {4, 3.2f, 900.0f, 720.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "4x .303 Browning"}, {0,0,1,0,0,0}},
+    {"Whirlwind Mk I", Nation::Britain, 1, "Twin-engine cannon fighter", 1940, false, 0.92f, 0.95f, 0.9f, 1.05f, WingPlanform::Broad, PropulsionType::Piston,
+        {0, 0.0f, 0.0f, 0.0f, false, 4, 18.0f, 700.0f, 760.0f, true, "4x 20mm Hispano"}, {0,0,1,1,0,0}},
+    // United States.
+    {"P-36 Hawk 75", Nation::UnitedStates, 1, "Radial interwar fighter", 1938, false, 0.84f, 1.12f, 0.82f, 0.62f, WingPlanform::Broad, PropulsionType::Piston,
+        {2, 4.2f, 900.0f, 730.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "1x .50 + 1x .30"}},
+    {"F2A Buffalo", Nation::UnitedStates, 1, "Stubby carrier fighter", 1939, false, 0.82f, 1.05f, 0.85f, 0.68f, WingPlanform::Broad, PropulsionType::Piston,
+        {4, 4.2f, 850.0f, 740.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "4x .50 M2"}},
+    {"F4F-3 Wildcat", Nation::UnitedStates, 1, "Tough carrier fighter", 1940, false, 0.83f, 0.98f, 1.1f, 0.78f, WingPlanform::Broad, PropulsionType::Piston,
+        {4, 4.6f, 850.0f, 750.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x .50 M2"}},
+    {"P-39D Airacobra", Nation::UnitedStates, 1, "Mid-engine cannon fighter", 1941, false, 0.92f, 1.0f, 0.85f, 1.0f, WingPlanform::Angular, PropulsionType::Piston,
+        {4, 3.4f, 1000.0f, 750.0f, false, 1, 22.0f, 600.0f, 780.0f, true, "1x 37mm through spinner + 4x mg"}},
+    {"Seversky P-35", Nation::UnitedStates, 1, "Interwar radial interceptor", 1937, false, 0.82f, 1.08f, 0.8f, 0.6f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {2, 4.0f, 900.0f, 725.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "1x .50 + 1x .30"}},
+    // Soviet Union.
+    {"I-153 Chaika", Nation::SovietUnion, 1, "Gull-wing biplane fighter", 1939, false, 0.78f, 1.3f, 0.7f, 0.6f, WingPlanform::Short, PropulsionType::Piston,
+        {4, 3.6f, 1800.0f, 760.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x 7.62mm ShKAS"}, {1,0,0,0,0,0}},
+    {"I-15bis", Nation::SovietUnion, 1, "Biplane dogfighter", 1937, false, 0.74f, 1.32f, 0.68f, 0.55f, WingPlanform::Short, PropulsionType::Piston,
+        {4, 3.4f, 1800.0f, 750.0f, false, 0, 0.0f, 0.0f, 0.0f, false, "4x 7.62mm"}, {1,0,0,0,0,0}},
+    {"LaGG-3", Nation::SovietUnion, 1, "Wooden monoplane fighter", 1941, false, 0.9f, 0.95f, 0.9f, 0.85f, WingPlanform::Angular, PropulsionType::Piston,
+        {2, 4.0f, 1000.0f, 770.0f, true, 1, 20.0f, 800.0f, 790.0f, true, "1x 20mm ShVAK + 2x mg"}},
+    {"MiG-3", Nation::SovietUnion, 1, "High-altitude interceptor", 1941, false, 0.98f, 0.9f, 0.82f, 0.8f, WingPlanform::Angular, PropulsionType::Piston,
+        {3, 4.2f, 950.0f, 760.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "1x 12.7mm + 2x 7.62mm"}},
+    {"Yak-1", Nation::SovietUnion, 1, "Early frontline fighter", 1940, false, 0.9f, 1.1f, 0.85f, 0.82f, WingPlanform::Angular, PropulsionType::Piston,
+        {2, 3.8f, 1000.0f, 765.0f, true, 1, 20.0f, 800.0f, 790.0f, true, "1x 20mm ShVAK + 2x 7.62mm"}},
+    // Axis.
+    {"Bf 110 C-4", Nation::Axis, 1, "Twin-engine zerstorer", 1939, false, 0.88f, 0.72f, 1.0f, 1.1f, WingPlanform::Broad, PropulsionType::Piston,
+        {4, 3.6f, 1000.0f, 760.0f, true, 2, 22.0f, 540.0f, 780.0f, true, "2x 20mm MG FF + 4x MG 17"}, {0,0,1,1,0,0}},
+    {"Fw 190 A-1", Nation::Axis, 1, "Early radial fighter", 1941, false, 0.98f, 0.95f, 1.05f, 0.9f, WingPlanform::Broad, PropulsionType::Piston,
+        {4, 4.0f, 1050.0f, 770.0f, true, 2, 20.0f, 700.0f, 780.0f, false, "2x 20mm + 4x MG 17"}},
+    {"C.202 Folgore", Nation::Axis, 1, "Italian inline fighter", 1941, false, 0.92f, 1.15f, 0.8f, 0.62f, WingPlanform::Angular, PropulsionType::Piston,
+        {2, 4.4f, 900.0f, 750.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "2x 12.7mm Breda"}},
+    {"Ki-43-I Hayabusa", Nation::Axis, 1, "Army light turnfighter", 1941, false, 0.86f, 1.28f, 0.68f, 0.55f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {2, 4.2f, 850.0f, 745.0f, true, 0, 0.0f, 0.0f, 0.0f, false, "2x 12.7mm Ho-103"}},
+    {"He 112 B", Nation::Axis, 1, "Interwar inline fighter", 1938, false, 0.86f, 1.1f, 0.78f, 0.66f, WingPlanform::Elliptical, PropulsionType::Piston,
+        {2, 3.6f, 950.0f, 735.0f, true, 2, 16.0f, 600.0f, 760.0f, false, "2x 20mm + 2x mg"}},
     {"Spitfire Mk IXe Custom", Nation::Britain, 3, "Custom fighter variant", 1943, false, 1.16f, 1.22f, 1.0f, 1.12f, WingPlanform::Elliptical, PropulsionType::Piston,
         {4, 3.6f, 1180.0f, 770.0f, false, 2, 27.0f, 650.0f, 840.0f, false, "2x 20mm Hispano + 2x .50 cal"}, {1,0,0,0,0,0}},
     {"P-51D-30 Custom", Nation::UnitedStates, 4, "Custom fighter variant", 1944, false, 1.22f, 1.08f, 1.02f, 1.1f, WingPlanform::Angular, PropulsionType::Piston,
@@ -811,7 +859,7 @@ constexpr int kAircraftsPerNation = 20;
 
 // Custom vehicles live past the nation blocks; ownership comes from the Red
 // Diamond custom mask, never from thunder-metal research.
-constexpr int kCustomSpecBase = 80;
+constexpr int kCustomSpecBase = 100;
 constexpr int kCustomSpecCount = 6;
 // Red Diamond price of each custom vehicle, in line order — the ladder
 // climbs so later prizes cost more.
@@ -824,8 +872,18 @@ inline bool IsCustomVehicle(int specIndex)
     return specIndex >= kCustomSpecBase && specIndex < kCustomSpecBase + kCustomSpecCount;
 }
 
+// Premium tanks: appended past the tree machines, bought with Red Diamonds
+// only. Bits 8+ of the custom mask — never colliding with aircraft customs.
+constexpr int kPremiumTankBase = 100;
+constexpr int kPremiumTankCount = 4;
+constexpr int kPremiumTankCost[kPremiumTankCount] = {3, 4, 5, 6};
+inline bool IsPremiumTank(int specIndex)
+{
+    return specIndex >= kPremiumTankBase && specIndex < kPremiumTankBase + kPremiumTankCount;
+}
+
 constexpr int kAircraftSpecCount = static_cast<int>(sizeof(kAircraftSpecs)/sizeof(kAircraftSpecs[0]));
-static_assert(kAircraftSpecCount == 86, "aircraft roster is 20 per nation across 4 nations plus 6 customs");
+static_assert(kAircraftSpecCount == 106, "20 per nation across 4 nations plus 20 starters and 6 customs");
 
 // Unlock-bit mapping: bits are a save-file resource and stay stable across
 // roster edits. The original 64 aircraft keep bit == their original table
@@ -835,12 +893,50 @@ static_assert(kAircraftSpecCount == 86, "aircraft roster is 20 per nation across
 // the whole family, and upgrade levels are keyed by bit as well.
 constexpr unsigned char kAircraftUnlockBits[kAircraftSpecCount] = {
     0,1,2,3,4,5,6,7,8,9,10,11,12,0,0,0,0,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,16,16,16,16,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,32,32,32,32,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,48,48,48,48,61,62,63,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,  // 1939 starters: tier 1, always unlocked
     0,0,0,0,0,0  // custom vehicles: thunder-metal bits never consulted
 };
 constexpr int kAircraftVariantOwners[kAircraftSpecCount] = {
     -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,13,13,13,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,33,33,33,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,53,53,53,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,73,73,73,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,  // 1939 starters: primaries
     2,23,43,60,3,43  // custom vehicles: variants of these tree machines
 };
+
+
+// ---- War-Thunder-style tree topology: six converging lines per nation ----
+// Lane is a fractional column 0..5 (x position), rank the row. Parents are
+// spec indices; a merged machine lists two and either one satisfies the
+// research prerequisite. Starters (rank 0) have no parents and fly free.
+constexpr float kAircraftTreeLane[kAircraftSpecCount] = {0.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,1.50f,3.00f,1.75f,2.75f,0.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,1.50f,3.00f,1.75f,2.75f,0.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,1.50f,3.00f,1.75f,2.75f,0.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,1.50f,3.00f,1.75f,2.75f,1.00f,2.00f,3.00f,4.00f,5.00f,1.00f,2.00f,3.00f,4.00f,5.00f,1.00f,2.00f,3.00f,4.00f,5.00f,1.00f,2.00f,3.00f,4.00f,5.00f,0.00f,0.00f,0.00f,0.00f,0.00f,0.00f};
+constexpr signed char kAircraftTreeRank[kAircraftSpecCount] = {0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,6,6,7,7,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,6,6,7,7,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,6,6,7,7,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,6,6,7,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,-1,-1,-1,-1,-1};
+constexpr signed char kAircraftTreeParent1[kAircraftSpecCount] = {-1,0,80,81,83,1,2,3,4,5,6,8,9,10,12,13,14,15,16,17,-1,20,85,86,88,21,22,23,24,25,26,28,29,30,32,33,34,35,36,37,-1,40,90,91,93,41,42,43,44,45,46,48,49,50,52,53,54,55,56,57,-1,60,95,96,98,61,62,63,64,65,66,68,69,70,72,73,74,75,76,77,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+constexpr signed char kAircraftTreeParent2[kAircraftSpecCount] = {-1,-1,-1,82,84,-1,-1,-1,-1,-1,7,-1,-1,11,-1,-1,-1,-1,-1,-1,-1,-1,-1,87,89,-1,-1,-1,-1,-1,27,-1,-1,31,-1,-1,-1,-1,-1,-1,-1,-1,-1,92,94,-1,-1,-1,-1,-1,47,-1,-1,51,-1,-1,-1,-1,-1,-1,-1,-1,-1,97,99,-1,-1,-1,-1,-1,67,-1,-1,71,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+
+// The 25 machines forming a nation's converging tree: the 20-slot nation
+// block plus its five appended 1939 starters. Count is fixed — callers may
+// size arrays with kNationTreeSize.
+constexpr int kNationTreeSize = 25;
+inline int GetNationTreeIndices(int nation, int* out)
+{
+    int count = 0;
+    int base = nation*kAircraftsPerNation;
+    for (int i = 0; i < kAircraftsPerNation; ++i) out[count++] = base + i;
+    for (int s = 0; s < 5; ++s) out[count++] = 80 + nation*5 + s;
+    return count;
+}
+
+// War Thunder research rule: a machine may be researched only when at least
+// one of its parent machines is already unlocked. Starters have no parents.
+inline bool CanResearchAircraft(int specIndex, unsigned long long unlockedMask)
+{
+    if (specIndex < 0 || specIndex >= kAircraftSpecCount) return false;
+    int pa = kAircraftTreeParent1[specIndex];
+    int pb = kAircraftTreeParent2[specIndex];
+    if (pa < 0 && pb < 0) return true;
+    if (pa >= 0 && IsAircraftUnlocked(pa, unlockedMask)) return true;
+    if (pb >= 0 && IsAircraftUnlocked(pb, unlockedMask)) return true;
+    return false;
+}
 
 inline int AircraftUnlockBit(int specIndex)
 {
@@ -1923,10 +2019,101 @@ constexpr TankSpec kTankSpecs[] = {
         {440.0f, 155.0f, 88.0f, 530.0f, 230.0f, 98.0f}, {390.0f, 225.0f, 6.3f, 1750.0f}, 8.0f, 3.6f, 6, 0.76f, 0.66f, "panzer", 1},
     {"KF-51 Panther RG", Nation::Axis, 20, 2040, 860.0f, 18.5f, 7.0f, 1.52f, 3.9f,
         {540.0f, 180.0f, 100.0f, 620.0f, 265.0f, 125.0f}, {810.0f, 445.0f, 8.6f, 2500.0f}, 8.6f, 3.9f, 6, 0.78f, 0.68f, "panzer", 2},
+
+    // ---- 1930s line starters: four more per nation so every nation opens
+    // with six machines. All tier 1 — always unlocked, never consume bits.
+    // Britain.
+    {"Light Tank Mk VI", Nation::Britain, 1, 1936, 40.0f, 12.5f, 5.0f, 1.3f, 2.8f,
+        {10.0f, 8.0f, 8.0f, 10.0f, 8.0f, 8.0f}, {20.0f, 10.0f, 2.4f, 700.0f}, 4.0f, 1.9f, 1, 0.7f, 1.0f, "cruiser", 1},
+    {"Matilda I (A11)", Nation::Britain, 1, 1938, 70.0f, 3.6f, 1.8f, 0.7f, 1.9f,
+        {60.0f, 55.0f, 50.0f, 60.0f, 55.0f, 50.0f}, {28.0f, 14.0f, 3.0f, 720.0f}, 4.9f, 2.0f, 1, 0.6f, 1.0f, "cruiser", 2},
+    {"Cruiser Mk II (A10)", Nation::Britain, 1, 1939, 80.0f, 10.5f, 4.2f, 1.0f, 2.4f,
+        {30.0f, 25.0f, 20.0f, 30.0f, 25.0f, 20.0f}, {48.0f, 22.0f, 3.2f, 792.0f}, 5.6f, 2.5f, 1, 0.7f, 1.0f, "cruiser", 0},
+    {"Cruiser Mk III (A13)", Nation::Britain, 1, 1939, 72.0f, 13.5f, 5.0f, 1.15f, 2.5f,
+        {14.0f, 14.0f, 14.0f, 14.0f, 14.0f, 14.0f}, {45.0f, 22.0f, 3.1f, 790.0f}, 6.0f, 2.5f, 1, 0.7f, 1.0f, "cruiser", 3},
+    // United States.
+    {"M1 Combat Car", Nation::UnitedStates, 1, 1935, 45.0f, 12.0f, 5.0f, 1.25f, 2.7f,
+        {12.0f, 10.0f, 10.0f, 12.0f, 10.0f, 10.0f}, {25.0f, 12.0f, 2.5f, 710.0f}, 4.1f, 1.9f, 1, 0.7f, 1.0f, "sherman", 1},
+    {"M2A2 Light", Nation::UnitedStates, 1, 1935, 48.0f, 11.5f, 4.8f, 1.2f, 2.6f,
+        {15.0f, 12.0f, 12.0f, 15.0f, 12.0f, 12.0f}, {28.0f, 13.0f, 2.6f, 715.0f}, 4.2f, 2.0f, 1, 0.7f, 1.0f, "sherman", 2},
+    {"M2 Medium", Nation::UnitedStates, 1, 1939, 85.0f, 8.5f, 3.5f, 0.95f, 2.2f,
+        {32.0f, 28.0f, 25.0f, 32.0f, 28.0f, 25.0f}, {52.0f, 24.0f, 3.5f, 740.0f}, 5.4f, 2.6f, 1, 0.7f, 1.0f, "sherman", 3},
+    {"T2 Medium", Nation::UnitedStates, 1, 1934, 62.0f, 7.5f, 3.2f, 0.9f, 2.1f,
+        {22.0f, 18.0f, 16.0f, 22.0f, 18.0f, 16.0f}, {40.0f, 18.0f, 3.2f, 720.0f}, 5.2f, 2.4f, 1, 0.7f, 1.0f, "sherman", 4},
+    // Soviet Union.
+    {"BT-5", Nation::SovietUnion, 1, 1935, 68.0f, 16.5f, 6.2f, 1.3f, 2.8f,
+        {20.0f, 13.0f, 13.0f, 18.0f, 13.0f, 13.0f}, {48.0f, 23.0f, 3.0f, 755.0f}, 5.6f, 2.5f, 1, 0.55f, 0.7f, "kv1", 2},
+    {"BT-2", Nation::SovietUnion, 1, 1932, 55.0f, 15.5f, 6.0f, 1.25f, 2.7f,
+        {13.0f, 10.0f, 10.0f, 13.0f, 10.0f, 10.0f}, {42.0f, 20.0f, 2.8f, 745.0f}, 5.5f, 2.4f, 1, 0.55f, 0.7f, "kv1", 3},
+    {"T-28", Nation::SovietUnion, 1, 1933, 110.0f, 8.5f, 3.5f, 0.9f, 2.2f,
+        {30.0f, 25.0f, 20.0f, 30.0f, 25.0f, 20.0f}, {58.0f, 26.0f, 3.6f, 740.0f}, 7.4f, 2.9f, 2, 0.6f, 0.8f, "kv1", 4},
+    {"T-35", Nation::SovietUnion, 1, 1935, 135.0f, 6.5f, 2.8f, 0.8f, 2.0f,
+        {35.0f, 28.0f, 22.0f, 35.0f, 28.0f, 22.0f}, {62.0f, 27.0f, 3.8f, 735.0f}, 9.7f, 3.2f, 2, 0.6f, 0.8f, "kv2", 1},
+    // Axis.
+    {"Panzer II C", Nation::Axis, 1, 1937, 58.0f, 11.0f, 4.6f, 1.2f, 2.6f,
+        {14.0f, 14.0f, 10.0f, 14.0f, 14.0f, 10.0f}, {25.0f, 14.0f, 2.4f, 720.0f}, 4.8f, 2.1f, 1, 0.55f, 0.8f, "panzer", 2},
+    {"Panzer 38(t)", Nation::Axis, 1, 1939, 75.0f, 9.8f, 3.6f, 1.0f, 2.5f,
+        {25.0f, 18.0f, 16.0f, 25.0f, 18.0f, 16.0f}, {42.0f, 22.0f, 3.2f, 750.0f}, 4.6f, 2.2f, 1, 0.7f, 1.0f, "panzer", 3},
+    {"Panzer III E", Nation::Axis, 1, 1939, 85.0f, 10.5f, 4.2f, 1.05f, 2.5f,
+        {30.0f, 20.0f, 15.0f, 30.0f, 20.0f, 15.0f}, {48.0f, 24.0f, 3.4f, 755.0f}, 5.5f, 2.5f, 1, 0.7f, 1.0f, "panzer", 4},
+    {"Panzer IV B", Nation::Axis, 1, 1938, 88.0f, 9.5f, 3.8f, 1.0f, 2.4f,
+        {30.0f, 22.0f, 16.0f, 30.0f, 22.0f, 16.0f}, {50.0f, 26.0f, 3.6f, 720.0f}, 5.9f, 2.8f, 1, 0.7f, 1.0f, "panzer", 0},
+
+    // ---- Premium machines: Red Diamonds only, never researchable. ----
+    {"Cromwell VI Eagle", Nation::Britain, 5, 1944, 155.0f, 15.5f, 5.8f, 1.25f, 3.0f,
+        {80.0f, 45.0f, 34.0f, 78.0f, 58.0f, 45.0f}, {95.0f, 36.0f, 4.0f, 780.0f}, 6.4f, 2.9f, 2, 0.65f, 1.0f, "cruiser", 5},
+    {"M4A3E2 Jumbo Cobra", Nation::UnitedStates, 5, 1944, 220.0f, 9.5f, 3.8f, 1.0f, 2.3f,
+        {120.0f, 76.0f, 51.0f, 178.0f, 89.0f, 63.0f}, {105.0f, 40.0f, 4.6f, 800.0f}, 6.5f, 3.0f, 3, 0.7f, 1.0f, "sherman", 5},
+    {"KV-1E Red Banner", Nation::SovietUnion, 4, 1941, 275.0f, 8.0f, 3.2f, 0.9f, 2.2f,
+        {105.0f, 90.0f, 80.0f, 105.0f, 90.0f, 80.0f}, {72.0f, 32.0f, 4.2f, 690.0f}, 6.8f, 3.3f, 3, 0.85f, 0.6f, "kv1", 5},
+    {"Panther D Nightcat", Nation::Axis, 6, 1943, 250.0f, 12.5f, 4.5f, 1.1f, 2.8f,
+        {100.0f, 60.0f, 40.0f, 120.0f, 60.0f, 45.0f}, {135.0f, 48.0f, 5.2f, 790.0f}, 6.9f, 3.0f, 3, 0.8f, 0.7f, "panther", 1},
 };
 
+
 constexpr int kTankSpecCount = static_cast<int>(sizeof(kTankSpecs)/sizeof(kTankSpecs[0]));
-static_assert(kTankSpecCount == 84, "68 classic tanks plus 16 future generations sharing family bits");
+static_assert(kTankSpecCount == 104, "68 classic plus 16 future plus 16 interwar starters plus 4 premiums");
+
+// ---- Tank tree topology: the same six-line convergence as the aircraft. ----
+constexpr float kTankTreeLane[kTankSpecCount] = {0.00f,1.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,0.00f,1.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,0.00f,1.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,0.00f,1.00f,0.00f,1.00f,2.50f,4.50f,0.00f,1.00f,2.50f,4.50f,0.00f,1.75f,4.50f,0.75f,3.10f,1.25f,3.00f,1.50f,3.00f,1.75f,2.75f,1.50f,3.00f,1.75f,2.75f,1.50f,3.00f,1.75f,2.75f,1.50f,3.00f,1.75f,2.75f,2.00f,3.00f,4.00f,5.00f,2.00f,3.00f,4.00f,5.00f,2.00f,3.00f,4.00f,5.00f,2.00f,3.00f,4.00f,5.00f,0.00f,0.00f,0.00f,0.00f};
+constexpr signed char kTankTreeRank[kTankSpecCount] = {0,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,0,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,0,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,0,0,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,6,6,7,7,6,6,7,7,6,6,7,7,6,6,7,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,-1,-1,-1};
+constexpr signed char kTankTreeParent1[kTankSpecCount] = {-1,-1,0,1,84,86,2,3,4,5,6,7,9,10,11,13,14,-1,-1,17,18,88,90,19,20,21,22,23,24,26,27,28,30,31,-1,-1,34,35,92,94,36,37,38,39,40,41,43,44,45,47,48,-1,-1,51,52,96,98,53,54,55,56,57,58,60,61,62,64,65,15,16,68,69,32,33,72,73,49,50,76,77,66,67,80,81,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+constexpr signed char kTankTreeParent2[kTankSpecCount] = {-1,-1,-1,-1,85,87,-1,-1,-1,-1,-1,8,-1,-1,12,-1,-1,-1,-1,-1,-1,89,91,-1,-1,-1,-1,-1,25,-1,-1,29,-1,-1,-1,-1,-1,-1,93,95,-1,-1,-1,-1,-1,42,-1,-1,46,-1,-1,-1,-1,-1,-1,97,99,-1,-1,-1,-1,-1,59,-1,-1,63,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+
+constexpr int kNationTankTreeSize = 25;
+inline int GetNationTankTreeIndices(Nation nation, int* out)
+{
+    int count = 0;
+    int starters[6];
+    int sc = 0;
+    int others[19];
+    int oc = 0;
+    for (int i = 0; i < kTankSpecCount; ++i)
+    {
+        if (kTankSpecs[i].nation != nation) continue;
+        if (kTankTreeRank[i] < 0) continue;   // premiums never join the tree
+        if (kTankSpecs[i].tier == 1 && sc < 6) starters[sc++] = i;
+        else if (oc < 19) others[oc++] = i;
+    }
+    for (int i = 0; i < oc; ++i) out[count++] = others[i];
+    for (int i = 0; i < sc; ++i) out[count++] = starters[i];
+    return count;
+}
+
+// Tank research follows the same War Thunder rule as aircraft: at least one
+// parent machine must already be unlocked.
+inline bool CanResearchTank(int specIndex, unsigned long long tankMask)
+{
+    if (specIndex < 0 || specIndex >= kTankSpecCount) return false;
+    int pa = kTankTreeParent1[specIndex];
+    int pb = kTankTreeParent2[specIndex];
+    if (pa < 0 && pb < 0) return true;
+    if (pa >= 0 && IsTankUnlocked(pa, tankMask)) return true;
+    if (pb >= 0 && IsTankUnlocked(pb, tankMask)) return true;
+    return false;
+}
+
+
 
 
 struct Tank

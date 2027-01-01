@@ -599,7 +599,11 @@ std::vector<TankObstacle> BuildTankVillage()
 TankVisuals GetTankVisuals(int specIndex)
 {
     const TankSpec& spec = GetTankSpec(specIndex);
-    int row = std::clamp(specIndex - GetTankNationBase(spec.nation), 0, 15);
+    // Index arithmetic broke when the tree became a DAG — tree rank is the
+    // era measure. Premiums (rank -1) borrow the mid-war silhouette.
+    int tankRank = kTankTreeRank[std::clamp(specIndex, 0, kTankSpecCount - 1)];
+    if (tankRank < 0) tankRank = 4;
+    int row = std::clamp(tankRank*15/7, 0, 15);
 
     // Indexed by the row inside each nation's sixteen-machine line rather than
     // the global roster index, so expanding one nation can never reshape the
@@ -1427,11 +1431,15 @@ void ResetTankScenario(std::vector<Tank>& tanks, int playerSpecIndex, Nation pla
 
     // Five allied wingmen in the line, rolling machines matched around the
     // player's tier with the same spread the enemy team rolls.
+    int allyTree[kNationTankTreeSize];
+    GetNationTankTreeIndices(playerNation, allyTree);
+    int playerRank = kTankTreeRank[std::clamp(playerSpecIndex, 0, kTankSpecCount - 1)];
+    if (playerRank < 0) playerRank = 4;
     for (int wingman = 0; wingman < 5; ++wingman)
     {
         Tank ally;
-        int row = std::clamp((playerSpecIndex - base) + GetRandomValue(-1, 1), 0, count - 1);
-        ResetTank(ally, {404.0f - wingman*24.0f, 0.0f, 302.0f + wingman*13.0f}, PI, false, 1 + wingman, 0, base + row);
+        int depth = std::clamp(playerRank*19/7 + GetRandomValue(-1, 1), 0, 18);
+        ResetTank(ally, {404.0f - wingman*24.0f, 0.0f, 302.0f + wingman*13.0f}, PI, false, 1 + wingman, 0, allyTree[depth]);
         tanks.push_back(ally);
     }
 

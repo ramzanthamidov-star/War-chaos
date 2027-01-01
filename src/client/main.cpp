@@ -2344,9 +2344,11 @@ int main(int argc, char** argv)
             bool researchRequested = false;
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
             {
-                for (int nodeRow = 0; nodeRow < kAircraftsPerNation; ++nodeRow)
+                int treeClickIdx[kNationTreeSize];
+                GetNationTreeIndices(menuNation, treeClickIdx);
+                for (int n = 0; n < kNationTreeSize; ++n)
                 {
-                    int index = menuNation*kAircraftsPerNation + nodeRow;
+                    int index = treeClickIdx[n];
                     Rectangle nodeRect = GetTechNodeRect(index, screenWidth, screenHeight, treeScroll);
                     bool nodeVisible = nodeRect.y + nodeRect.height > treeTop && nodeRect.y < viewportBottom;
                     if (nodeVisible && CheckCollisionPointRec(menuMouse, nodeRect))
@@ -2422,7 +2424,8 @@ int main(int argc, char** argv)
             }
             else if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
                 && !IsCustomVehicle(selectedSpecIndex)
-                && AircraftVariantOwner(selectedSpecIndex) < 0)
+                && AircraftVariantOwner(selectedSpecIndex) < 0
+                && CanResearchAircraft(selectedSpecIndex, unlockedMask))
             {
                 int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
                 if (thunderMetal >= cost)
@@ -2531,7 +2534,9 @@ int main(int argc, char** argv)
                     {
                         lan.tankMode = true;
                         lan.ffaMode = true;
-                        lan.localSpecIndex = GetTankNationBase(static_cast<Nation>(menuNation)) + selectedTankRow;
+                        int mpTree[kNationTankTreeSize];
+                        GetNationTankTreeIndices(static_cast<Nation>(menuNation), mpTree);
+                        lan.localSpecIndex = mpTree[selectedTankRow%kNationTankTreeSize];
                         lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
                         lan.inLobby = true;
                         lan.discoveryTimer = 1.4f;
@@ -2543,8 +2548,9 @@ int main(int argc, char** argv)
                 }
             }
             Nation nation = static_cast<Nation>(menuNation);
-            int count = GetTankNationCount(nation);
-            int base = GetTankNationBase(nation);
+            int count = kNationTankTreeSize;
+            int tankTreeSel[kNationTankTreeSize];
+            GetNationTankTreeIndices(nation, tankTreeSel);
             bool tankKeyboardNav = false;
             if (IsKeyPressed(KEY_UP)) { selectedTankRow = (selectedTankRow + count - 1)%count; tankKeyboardNav = true; }
             if (IsKeyPressed(KEY_DOWN)) { selectedTankRow = (selectedTankRow + 1)%count; tankKeyboardNav = true; }
@@ -2555,7 +2561,7 @@ int main(int argc, char** argv)
             tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
             if (tankKeyboardNav)
             {
-                Rectangle selectedRect = GetTankRowRect(selectedTankRow, screenWidth, screenHeight, tankTreeScroll);
+                Rectangle selectedRect = GetTankNodeRect(tankTreeSel[selectedTankRow], screenWidth, screenHeight, tankTreeScroll);
                 float viewportTop = 104.0f;
                 float viewportBottom = static_cast<float>(screenHeight) - 96.0f;
                 if (selectedRect.y < viewportTop) tankTreeScroll -= viewportTop - selectedRect.y;
@@ -2574,7 +2580,7 @@ int main(int argc, char** argv)
             {
                 for (int row = 0; row < count; ++row)
                 {
-                    Rectangle rowRect = GetTankRowRect(row, screenWidth, screenHeight, tankTreeScroll);
+                    Rectangle rowRect = GetTankNodeRect(tankTreeSel[row], screenWidth, screenHeight, tankTreeScroll);
                     bool rowVisible = rowRect.y + rowRect.height > 104.0f && rowRect.y < static_cast<float>(screenHeight) - 96.0f;
                     if (rowVisible && CheckCollisionPointRec(menuMouse, rowRect))
                     {
@@ -2582,12 +2588,26 @@ int main(int argc, char** argv)
                         selectedTankRow = row;
                     }
                 }
+                // Premium strip: rows 25+ select the red-column machines.
+                {
+                    float stripW = GetPremiumStripWidth(screenWidth);
+                    float stripX = static_cast<float>(screenWidth) - stripW - 30.0f;
+                    for (int pi = 0; pi < kPremiumTankCount; ++pi)
+                    {
+                        Rectangle pr = {stripX + 4.0f, 128.0f + 210.0f + pi*74.0f - tankTreeScroll, stripW - 8.0f, 66.0f};
+                        if (CheckCollisionPointRec(menuMouse, pr))
+                        {
+                            if (selectedTankRow == 25 + pi) deploy = true;
+                            selectedTankRow = 25 + pi;
+                        }
+                    }
+                }
                 Rectangle deployBtn = {screenWidth*0.5f - 170.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
                 if (CheckCollisionPointRec(menuMouse, deployBtn)) deploy = true;
                 // The big one-button multiplayer: click and you are in — host
                 // or join decided automatically by what the LAN already has.
                 Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
-                int mpSpec = base + selectedTankRow;
+                int mpSpec = tankTreeSel[selectedTankRow];
                 bool mpUnlocked = IsTankUnlocked(mpSpec, tankMask);
                 if (CheckCollisionPointRec(menuMouse, mpBtn) && mpUnlocked)
                 {
@@ -2607,13 +2627,27 @@ int main(int argc, char** argv)
                 }
             }
 
-            int specIndex = base + selectedTankRow;
+            bool premiumSelected = selectedTankRow >= 25;
+            int specIndex = premiumSelected
+                ? kPremiumTankBase + (selectedTankRow - 25)%kPremiumTankCount
+                : tankTreeSel[selectedTankRow%kNationTankTreeSize];
             bool unlocked = IsTankUnlocked(specIndex, tankMask);
 
             // Armour research uses the same one-time Thunder Metal purchase as
             // the aircraft tree. This menu shortcut is outside battle, so it
             // does not conflict with the multiplayer reset/respawn restrictions.
-            if (IsKeyPressed(KEY_R) && !unlocked)
+            if (IsKeyPressed(KEY_R) && !unlocked && premiumSelected)
+            {
+                int rdCost = kPremiumTankCost[(selectedTankRow - 25)%kPremiumTankCount];
+                if (g_redDiamonds >= rdCost)
+                {
+                    g_redDiamonds -= rdCost;
+                    g_customMask |= (1ULL << (8 + specIndex - kPremiumTankBase));
+                    unlocked = true;
+                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                }
+            }
+            else if (IsKeyPressed(KEY_R) && !unlocked && !premiumSelected && CanResearchTank(specIndex, tankMask))
             {
                 int cost = GetTankUnlockCost(GetTankSpec(specIndex));
                 if (thunderMetal >= cost)

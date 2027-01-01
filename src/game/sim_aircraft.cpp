@@ -2915,7 +2915,12 @@ Camera3D MakeChaseCamera(const Aircraft& player)
 int PickOpponentSpec(int playerSpecIndex, int slot)
 {
     const AircraftSpec& playerSpec = GetAircraftSpec(playerSpecIndex);
-    int playerRow = playerSpecIndex%kAircraftsPerNation;
+    // The array index stopped meaning progression depth when the tree became a
+    // DAG: starters and customs live outside the nation blocks. Tree rank is
+    // the honest era measure — scale it onto the classic 20-row progression.
+    int playerRank = kAircraftTreeRank[std::clamp(playerSpecIndex, 0, kAircraftSpecCount - 1)];
+    if (playerRank < 0) playerRank = 4;   // premium customs fight mid-war machines
+    int playerRow = std::clamp(playerRank*(kAircraftsPerNation - 1)/7, 0, kAircraftsPerNation - 1);
     int opponentRow = std::clamp(playerRow + GetRandomValue(0, 2) - 1, 0, kAircraftsPerNation - 1);
 
     if (playerSpec.nation == Nation::Axis)
@@ -2979,11 +2984,14 @@ void ResetScenario(std::vector<Aircraft>& aircraft, int playerSpecIndex, bool gr
 
     // Allied wingmen: same side of the front, drawn from the player's own nation pool.
     // Free-for-all sorties have no allies at all: every machine out there is hostile.
-    int nationBase = (playerSpecIndex/kAircraftsPerNation)*kAircraftsPerNation;
+    int nationBase = static_cast<int>(GetAircraftSpec(playerSpecIndex).nation)*kAircraftsPerNation;
     for (int i = 0; i < (g_ffaMode ? 0 : kAllyCount); ++i)
     {
         Aircraft ally;
-        int allySpec = nationBase + std::clamp((playerSpecIndex - nationBase) - 1 + i, 0, kAircraftsPerNation - 1);
+        int allyRank = kAircraftTreeRank[std::clamp(playerSpecIndex, 0, kAircraftSpecCount - 1)];
+        if (allyRank < 0) allyRank = 4;
+        int allyRow = allyRank*(kAircraftsPerNation - 1)/7;
+        int allySpec = nationBase + std::clamp(allyRow - 1 + i, 0, kAircraftsPerNation - 1);
         float side = (i == 0) ? -1.0f : 1.0f;
         if (spaceStart)
         {
@@ -3178,13 +3186,16 @@ int ResolveEnemyNation(Nation playerNation)
 // strength offset, inside the enemy nation's own tree.
 int PickEnemySpec(int playerSpecIndex, Nation playerNation, int noise)
 {
-    int playerBase = GetTankNationBase(playerNation);
-    int playerRow = playerSpecIndex - playerBase;
+    // Tree rank is the honest measure of a machine's progression depth now —
+    // array indices stopped meaning anything when the tree became a DAG.
+    int playerRank = kTankTreeRank[std::clamp(playerSpecIndex, 0, kTankSpecCount - 1)];
+    if (playerRank < 0) playerRank = 4;   // premiums fight mid-war machines
     int enemyNation = ResolveEnemyNation(playerNation);
-    int enemyBase = GetTankNationBase(static_cast<Nation>(enemyNation));
-    int enemyCount = GetTankNationCount(static_cast<Nation>(enemyNation));
-    int row = std::clamp(playerRow + g_enemyTierOffset + noise, 0, enemyCount - 1);
-    return enemyBase + row;
+    int enemyTree[kNationTankTreeSize];
+    GetNationTankTreeIndices(static_cast<Nation>(enemyNation), enemyTree);
+    // Rank-depth position inside the enemy tree: non-starters run slots 0..18.
+    int depth = std::clamp(playerRank*19/7 + g_enemyTierOffset + noise, 0, 18);
+    return enemyTree[depth];
 }
 
 

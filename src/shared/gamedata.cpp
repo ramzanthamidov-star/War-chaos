@@ -1452,6 +1452,9 @@ unsigned long long RemapTankMaskV1toV2(unsigned long long oldMask)
 bool IsTankUnlocked(int specIndex, unsigned long long tankMask)
 {
     if (DeveloperUnlockAll()) return true;
+    // Premium tanks are pure Red Diamond purchases — never researchable.
+    if (IsPremiumTank(specIndex))
+        return (g_customMask & (1ULL << (8 + specIndex - kPremiumTankBase))) != 0;
     if (GetTankSpec(specIndex).tier == 1) return true;
     return (tankMask & (1ULL << TankUnlockBit(specIndex))) != 0;
 }

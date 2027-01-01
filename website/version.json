@@ -1,6 +1,6 @@
 {
   "name": "War Chaos",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "launcher_version": "1.0.4",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v1.0.4 hotfix: sign-in now derives legacy account emails exactly the way the game client always has (lowercased callsign @warchaos.com) \u2014 correct credentials were being rejected for older accounts. Adds a forgot-password recovery link that emails a reset link for accounts registered with a real address, and the launcher now installs updates even before sign-in so a locked-out pilot still receives fixes."
+  "notes": "v1.0.5: the tech trees are reborn in the War Thunder mould. Every nation now opens with SIX machines \u2014 twenty new interwar aircraft (Hurricane Mk I, Spitfire Mk I, Defiant, Blenheim IVF, Whirlwind, P-36, F2A Buffalo, F4F Wildcat, P-39, P-35, I-153, I-15bis, LaGG-3, MiG-3, Yak-1, Bf 110, Fw 190 A-1, C.202 Folgore, Ki-43, He 112) and sixteen interwar tanks (Matilda I, Cruiser Mk II/III, Light Mk VI, M1 Combat Car, M2 Medium, BT-2, BT-5, T-28, T-35, Panzer II C, 38(t), Panzer III E, Panzer IV B and more). Six lines branch out from the starters and converge through the decades into two final machines per nation, blue for honest Thunder-Metal research. War Thunder rules apply: a machine's parent must be researched first. Down the right edge runs the red premium column \u2014 custom variants and premium armour buyable only with Red Diamonds."
 }
