@@ -865,20 +865,69 @@ static std::string AuthJsonString(const std::string& body, const std::string& ke
     return body.substr(at + 1, end - at - 1);
 }
 
+// Escape a string for embedding in a JSON document. Without this a password
+// containing a quote or backslash corrupts the payload before it leaves the
+// machine — the server then reports a JSON parse error for correct credentials.
+static std::string JsonEscape(const std::string& value)
+{
+    std::string out;
+    out.reserve(value.size() + 8);
+    for (char c : value)
+    {
+        switch (c)
+        {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20)
+                {
+                    char buf[8];
+                    snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                }
+                else out += c;
+        }
+    }
+    return out;
+}
+
+// POST JSON through a temporary file instead of embedding the body in the curl
+// command line — the exact pattern the game client already uses. cmd.exe quote
+// handling mangles inline JSON ("invalid JSON character" server errors on
+// Windows for correct credentials); a --data-binary file payload skips shell
+// quoting entirely and keeps passwords out of process listings.
 static std::string LauncherAuthPost(const std::string& path, const std::string& jsonBody, const std::string& bearer = "")
 {
+    static std::atomic<unsigned long long> tempCounter{0};
+    unsigned long long stamp = static_cast<unsigned long long>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    std::filesystem::path tempPath = std::filesystem::temp_directory_path()
+        / ("warchaos-launcher-" + std::to_string(stamp) + "-" + std::to_string(tempCounter++) + ".json");
+    {
+        std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+        if (!file) return "";
+        file << jsonBody;
+    }
+
     std::string url = std::string(kLauncherSupabaseUrl) + path;
-    std::string cmd = "curl -s -X POST " + ShellQuote(url) +
+    std::string cmd = "curl -s --connect-timeout 6 --max-time 15 -X POST " + ShellQuote(url) +
         " -H \"apikey: " + kLauncherSupabaseKey + "\"" +
         " -H \"Content-Type: application/json\"";
     if (!bearer.empty()) cmd += " -H \"Authorization: Bearer " + bearer + "\"";
-    cmd += " -d " + ShellQuote(jsonBody);
+    cmd += " --data-binary @" + ShellQuote(tempPath.string());
 #if defined(_WIN32)
     cmd += " 2>NUL";
 #else
     cmd += " 2>/dev/null";
 #endif
-    return CurlCapture(cmd);
+    std::string response = CurlCapture(cmd);
+    std::error_code ec;
+    std::filesystem::remove(tempPath, ec);
+    return response;
 }
 
 static void LauncherWriteCookie(const std::string& refreshToken)
@@ -907,6 +956,294 @@ static void LauncherDeleteCookie()
     RemoveFile(LauncherHome() + "/.war-chaos-session");
 }
 
+// ===========================================================================
+// Launcher internationalisation — same interception pattern as the game
+// client: every DrawText/MeasureText below this point routes through the
+// translation layer via macros, so the dictionary is the single point of
+// growth. The UI font is embedded in the binary (Latin+Cyrillic subset of
+// DejaVu Sans) because the launcher runs before any game files exist.
+//
+// The language choice persists in ~/.war-chaos-language next to the session
+// cookie; the game client reads the same file, so the picker here controls
+// both programs and a pilot never re-picks per binary.
+// ===========================================================================
+#include "embedded_font.h"
+
+enum LauncherLang { LLANG_EN = 0, LLANG_RU = 1, LLANG_ES = 2, LLANG_COUNT = 3 };
+
+static std::atomic<int> g_launcherLang{-1};  // -1 until first load
+
+static std::string LauncherLanguagePath()
+{
+    return LauncherHome() + "/.war-chaos-language";
+}
+
+static int LauncherLangLoad()
+{
+    std::ifstream file(LauncherLanguagePath());
+    int value = 0;
+    if (file >> value) return (value >= 0 && value < LLANG_COUNT) ? value : 0;
+    // No saved choice — follow the operating system's language so a Russian
+    // Windows install opens in Russian on the very first run.
+#if defined(_WIN32)
+    LANGID ui = GetUserDefaultUILanguage();
+    if ((ui & 0xFF) == LANG_RUSSIAN) return LLANG_RU;
+    if ((ui & 0xFF) == LANG_SPANISH) return LLANG_ES;
+#else
+    const char* locale = getenv("LC_ALL");
+    if (!locale || !*locale) locale = getenv("LC_MESSAGES");
+    if (!locale || !*locale) locale = getenv("LANG");
+    if (locale)
+    {
+        if (strncmp(locale, "ru", 2) == 0) return LLANG_RU;
+        if (strncmp(locale, "es", 2) == 0) return LLANG_ES;
+    }
+#endif
+    return 0;
+}
+
+static void LauncherLangSave(int lang)
+{
+    std::ofstream file(LauncherLanguagePath(), std::ios::trunc);
+    if (file) file << lang << "\n";
+}
+
+static int LauncherLang()
+{
+    int current = g_launcherLang.load();
+    if (current < 0)
+    {
+        current = LauncherLangLoad();
+        g_launcherLang.store(current);
+    }
+    return current;
+}
+
+static void LauncherLangCycle()
+{
+    int next = (LauncherLang() + 1) % LLANG_COUNT;
+    g_launcherLang.store(next);
+    LauncherLangSave(next);
+}
+
+static const char* LauncherLangName(int lang)
+{
+    switch (lang)
+    {
+        case LLANG_RU: return "Русский";
+        case LLANG_ES: return "Español";
+        default: return "English";
+    }
+}
+
+// Translation table: exact English string -> [ru, es]. Anything missing falls
+// back to English — partial coverage degrades gracefully.
+struct LauncherTrEntry { const char* en; const char* ru; const char* es; };
+static const LauncherTrEntry kLauncherTr[] = {
+    // ---- auth screens ----
+    {"ENLIST — CREATE YOUR ACCOUNT", "ВСТУПИТЬ В РЯДЫ — СОЗДАТЬ АККАУНТ", "ALISTARSE — CREAR CUENTA"},
+    {"WAR CHAOS — PILOT SIGN-IN", "WAR CHAOS — ВХОД ДЛЯ ПИЛОТОВ", "WAR CHAOS — ACCESO DE PILOTO"},
+    {"one account for every machine in the hangar", "один аккаунт для всех машин в ангаре", "una cuenta para cada máquina del hangar"},
+    {"your squadron is waiting, pilot", "ваша эскадрилья ждёт, пилот", "tu escuadrón te espera, piloto"},
+    {"restoring your session…", "восстановление сессии…", "restaurando tu sesión…"},
+    {"CALLSIGN", "ПОЗЫВНОЙ", "INDICATIVO"},
+    {"EMAIL", "ЭЛ. ПОЧТА", "CORREO"},
+    {"PASSWORD", "ПАРОЛЬ", "CONTRASEÑA"},
+    {"CALLSIGN OR EMAIL", "ПОЗЫВНОЙ ИЛИ ПОЧТА", "INDICATIVO O CORREO"},
+    {"CONTACTING HQ…", "СВЯЗЬ СО ШТАБОМ…", "CONTACTANDO BASE…"},
+    {"CREATE ACCOUNT", "СОЗДАТЬ АККАУНТ", "CREAR CUENTA"},
+    {"SIGN IN", "ВОЙТИ", "ENTRAR"},
+    {"already enlisted?  sign in", "уже записаны?  войти", "¿ya alistado?  entra"},
+    {"new pilot?  create an account", "новый пилот?  создать аккаунт", "¿piloto nuevo?  crea una cuenta"},
+    {"forgot password?", "забыли пароль?", "¿olvidaste la contraseña?"},
+    {"type your registration email in the first field, then click here", "введите почту регистрации в первое поле, затем нажмите сюда", "escribe tu correo de registro en el primer campo y pulsa aquí"},
+    // ---- auth errors and notices ----
+    {"enter your callsign/email and password", "введите позывной/почту и пароль", "introduce tu indicativo/correo y contraseña"},
+    {"no response from server — check your connection", "нет ответа от сервера — проверьте соединение", "sin respuesta del servidor — revisa tu conexión"},
+    {"login failed — wrong credentials?", "вход не удался — неверные данные?", "acceso fallido — ¿datos incorrectos?"},
+    {"callsign required (max 24 chars)", "нужен позывной (макс. 24 символа)", "indicativo requerido (máx. 24 caracteres)"},
+    {"callsign: letters, numbers, _ or - only", "позывной: только буквы, цифры, _ или -", "indicativo: solo letras, números, _ o -"},
+    {"a valid email is required", "нужна действительная эл. почта", "se requiere un correo válido"},
+    {"password needs at least 6 characters", "пароль должен быть не короче 6 символов", "la contraseña necesita al menos 6 caracteres"},
+    {"account created — confirm the email, then sign in", "аккаунт создан — подтвердите почту и войдите", "cuenta creada — confirma el correo y entra"},
+    {"registration failed — email already used?", "регистрация не удалась — почта уже занята?", "registro fallido — ¿correo ya usado?"},
+    {"enter the email you registered with", "введите почту, с которой регистрировались", "introduce el correo con el que te registraste"},
+    {"if that email is registered, a reset link is on its way", "если почта зарегистрирована, ссылка сброса уже в пути", "si ese correo está registrado, el enlace va en camino"},
+    {"session expired — sign in again", "сессия истекла — войдите снова", "sesión expirada — entra de nuevo"},
+    {"offline — sign in when connected", "нет сети — войдите при подключении", "sin conexión — entra cuando la tengas"},
+    // ---- updater states ----
+    {"checking for updates…", "проверка обновлений…", "buscando actualizaciones…"},
+    {"contacting update server…", "связь с сервером обновлений…", "contactando servidor de actualizaciones…"},
+    {"downloading launcher update…", "загрузка обновления лаунчера…", "descargando actualización del lanzador…"},
+    {"downloading game client…", "загрузка игрового клиента…", "descargando cliente de juego…"},
+    {"launcher and game updates available", "доступны обновления лаунчера и игры", "actualizaciones de lanzador y juego disponibles"},
+    {"ready", "готово", "listo"},
+    {"up to date", "обновлено", "al día"},
+    {"Extracting files...", "Распаковка файлов...", "Extrayendo archivos..."},
+    {"launcher update ready — restarting…", "обновление лаунчера готово — перезапуск…", "actualización lista — reiniciando…"},
+    {"installing…", "установка…", "instalando…"},
+    {"download failed", "загрузка не удалась", "descarga fallida"},
+    {"extraction failed", "распаковка не удалась", "extracción fallida"},
+    {"could not reach version server", "не удалось связаться с сервером версий", "no se pudo contactar el servidor de versiones"},
+    {"update server returned an invalid client URL", "сервер обновлений вернул неверный URL клиента", "el servidor devolvió una URL de cliente inválida"},
+    {"update server returned an invalid launcher URL", "сервер обновлений вернул неверный URL лаунчера", "el servidor devolvió una URL de lanzador inválida"},
+    {"could not create launcher update staging folder", "не удалось создать папку обновления лаунчера", "no se pudo crear la carpeta de actualización"},
+    {"could not write the launcher update helper", "не удалось записать помощник обновления", "no se pudo escribir el asistente de actualización"},
+    {"could not start the launcher update helper", "не удалось запустить помощник обновления", "no se pudo iniciar el asistente de actualización"},
+    {"launcher update payload is incomplete", "пакет обновления лаунчера неполон", "el paquete de actualización está incompleto"},
+    {"launcher self-update is not supported on this platform", "самообновление лаунчера не поддерживается здесь", "la autoactualización no es compatible aquí"},
+    {"launcher is not inside a macOS app bundle", "лаунчер не внутри app-бандла macOS", "el lanzador no está en un bundle de macOS"},
+    {"Could not copy every game file. Close any running copy, then try again.", "Не удалось скопировать все файлы игры. Закройте запущенную копию и повторите.", "No se pudieron copiar todos los archivos. Cierra el juego e inténtalo de nuevo."},
+    {"Could not copy every launcher file. Close any running copy, then try again.", "Не удалось скопировать все файлы лаунчера. Закройте запущенную копию и повторите.", "No se pudieron copiar los archivos del lanzador. Ciérralo e inténtalo de nuevo."},
+    {"Could not create the Programs folder.", "Не удалось создать папку Programs.", "No se pudo crear la carpeta de programas."},
+    {"Could not read the downloaded game files.", "Не удалось прочитать загруженные файлы игры.", "No se pudieron leer los archivos descargados."},
+    {"Could not scan the downloaded game files.", "Не удалось проверить загруженные файлы игры.", "No se pudieron examinar los archivos descargados."},
+    // ---- main UI ----
+    {"UPDATE", "ОБНОВИТЬ", "ACTUALIZAR"},
+    {"download and install the available update", "загрузить и установить доступное обновление", "descargar e instalar la actualización disponible"},
+    {"Launcher update ready", "Обновление лаунчера готово", "Actualización del lanzador lista"},
+    {"restarting into the updated launcher…", "перезапуск обновлённого лаунчера…", "reiniciando en el lanzador actualizado…"},
+    {"check your connection and restart the launcher", "проверьте соединение и перезапустите лаунчер", "revisa tu conexión y reinicia el lanzador"},
+    {"INSTALL WAR CHAOS", "УСТАНОВИТЬ WAR CHAOS", "INSTALAR WAR CHAOS"},
+    {"DRAG ME", "ТЯНИ МЕНЯ", "ARRÁSTRAME"},
+    {"APPLICATIONS", "ПРОГРАММЫ", "APLICACIONES"},
+    {"APPS", "ПРИЛОЖЕНИЯ", "APPS"},
+    {"folder", "папка", "carpeta"},
+    {"Programs", "Программы", "Programas"},
+    {"installs to your user Programs folder", "устанавливается в вашу папку Programs", "se instala en tu carpeta de programas"},
+    {"or click PLAY to run from current location", "или нажмите ИГРАТЬ для запуска отсюда", "o pulsa JUGAR para ejecutar desde aquí"},
+    {"MUTE (M)", "ТИШЕ (M)", "SILENCIO (M)"},
+    {"UNMUTE (M)", "ЗВУК (M)", "SONIDO (M)"},
+    {"music:  ↑↓ volume   M mute", "музыка:  ↑↓ громкость   M тише", "música:  ↑↓ volumen   M silencio"},
+    {"P L A Y", "И Г Р А Т Ь", "J U G A R"},
+    {"none", "нет", "ninguna"},
+    // ---- server-generated auth errors (Supabase/gotrue) ----
+    {"Invalid login credentials", "Неверный логин или пароль", "Credenciales de acceso inválidas"},
+    {"Email not confirmed", "Почта не подтверждена", "Correo no confirmado"},
+    {"User already registered", "Пользователь уже зарегистрирован", "Usuario ya registrado"},
+    {"Password should be at least 6 characters", "Пароль должен быть не короче 6 символов", "La contraseña necesita al menos 6 caracteres"},
+    {"Unable to validate email address: invalid format", "Неверный формат почты", "Formato de correo inválido"},
+    {"Email rate limit exceeded", "Слишком много писем — подождите", "Límite de correos excedido"},
+    // ---- composite/dynamic parts ----
+    {"New Launcher v", "Новый лаунчер v", "Nuevo lanzador v"},
+    {" available", " доступен", " disponible"},
+    {"Update v", "Обновление v", "Actualización v"},
+    {" ready", " готово", " lista"},
+    {"Drag the firing tank into the red ", "Перетащите стреляющий танк в красную папку ", "Arrastra el tanque a la carpeta roja "},
+    {" folder", "", ""},
+    {"INSTALLED TO ", "УСТАНОВЛЕНО В ", "INSTALADO EN "},
+    {"Launching from ", "Запуск из ", "Iniciando desde "},
+    {"installs to ", "устанавливается в ", "se instala en "},
+    {"downloading %s... %.0f%%", "загрузка %s... %.0f%%", "descargando %s... %.0f%%"},
+    {"update failed: %s", "обновление не удалось: %s", "actualización fallida: %s"},
+    {"installed v%s    latest v%s    %s", "установлена v%s    последняя v%s    %s", "instalada v%s    última v%s    %s"},
+    // ---- footer and main screen ----
+    {"War Chaos Launcher", "Лаунчер War Chaos", "Lanzador de War Chaos"},
+    {"War Chaos Launcher  —  click PLAY  or press ENTER", "Лаунчер War Chaos  —  нажмите ИГРАТЬ или ENTER", "Lanzador de War Chaos  —  pulsa JUGAR o ENTER"},
+    {"War Chaos Launcher  —  click UPDATE  or press ENTER", "Лаунчер War Chaos  —  нажмите ОБНОВИТЬ или ENTER", "Lanzador de War Chaos  —  pulsa ACTUALIZAR o ENTER"},
+    {"STEEL  ACROSS  NORMANDY", "СТАЛЬ  НАД  НОРМАНДИЕЙ", "ACERO  SOBRE  NORMANDÍA"},
+    {"VOL %d%%", "ГРОМК. %d%%", "VOL %d%%"},
+};
+
+static const char* LauncherTranslate(const char* english)
+{
+    int lang = LauncherLang();
+    if (lang == LLANG_EN || !english) return english;
+    for (const LauncherTrEntry& entry : kLauncherTr)
+    {
+        if (strcmp(entry.en, english) == 0)
+            return lang == LLANG_RU ? entry.ru : entry.es;
+    }
+    return english;
+}
+
+// TL() for dynamic/concatenated strings — call sites pass the English literal
+// and translation happens inline before composition.
+static inline const char* TL(const char* english) { return LauncherTranslate(english); }
+
+// Embedded UI font, loaded once. LoadFontFromMemory keeps the launcher free of
+// asset files — critical on first run before the game download exists.
+static Font g_launcherFont = {};
+static bool g_launcherFontTried = false;
+
+static Font LauncherUiFont()
+{
+    if (!g_launcherFontTried)
+    {
+        g_launcherFontTried = true;
+        std::vector<int> codepoints;
+        for (int c = 32; c <= 126; ++c) codepoints.push_back(c);
+        for (int c = 160; c <= 255; ++c) codepoints.push_back(c);
+        for (int c = 0x0100; c <= 0x017F; ++c) codepoints.push_back(c);
+        for (int c = 0x0400; c <= 0x04FF; ++c) codepoints.push_back(c);
+        int extras[] = {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x2022, 0x00AB, 0x00BB, 0x2192, 0x2191, 0x2193};
+        for (int c : extras) codepoints.push_back(c);
+        Font font = LoadFontFromMemory(".ttf", kEmbeddedUiFont, static_cast<int>(kEmbeddedUiFontSize),
+                                       32, codepoints.data(), static_cast<int>(codepoints.size()));
+        if (font.texture.id != 0)
+        {
+            SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
+            g_launcherFont = font;
+        }
+    }
+    return g_launcherFont;
+}
+
+static void LauncherDrawTextImpl(const char* text, int posX, int posY, int fontSize, Color color)
+{
+    const char* drawn = LauncherTranslate(text);
+    Font font = LauncherUiFont();
+    if (font.texture.id != 0)
+    {
+        float scale = static_cast<float>(fontSize) / 32.0f;
+        DrawTextEx(font, drawn, {static_cast<float>(posX), static_cast<float>(posY)}, 32.0f * scale, 1.0f, color);
+    }
+    else
+    {
+        (DrawText)(drawn, posX, posY, fontSize, color);
+    }
+}
+
+static int LauncherMeasureTextImpl(const char* text, int fontSize)
+{
+    const char* measured = LauncherTranslate(text);
+    Font font = LauncherUiFont();
+    if (font.texture.id != 0)
+    {
+        float scale = static_cast<float>(fontSize) / 32.0f;
+        Vector2 size = MeasureTextEx(font, measured, 32.0f * scale, 1.0f);
+        return static_cast<int>(size.x + 0.5f);
+    }
+    return (MeasureText)(measured, fontSize);
+}
+
+// Interception macros — every DrawText/MeasureText below this point in the
+// file routes through the translation layer. Real raylib calls inside the
+// implementation above are shielded by the parentheses.
+#define DrawText LauncherDrawTextImpl
+#define MeasureText LauncherMeasureTextImpl
+
+// Language picker chip — drawn in the top-right corner of every screen.
+// Returns true when clicked (caller does nothing special; the cycle already
+// happened and persistence is written).
+static bool LauncherLangPicker(int w)
+{
+    const char* label = LauncherLangName(LauncherLang());
+    int fontSize = 14;
+    int lw = MeasureText(label, fontSize) + 24;
+    Rectangle rect = {static_cast<float>(w - lw - 14), 12.0f, static_cast<float>(lw), 28.0f};
+    bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
+    DrawRectangleRounded(rect, 0.25f, 6, hover ? Color{52, 60, 72, 230} : Color{26, 30, 38, 200});
+    DrawRectangleRoundedLines(rect, 0.25f, 6, hover ? Color{150, 170, 190, 230} : Color{90, 100, 112, 180});
+    DrawText(label, static_cast<int>(rect.x) + 12, static_cast<int>(rect.y) + 7, fontSize, {226, 220, 205, 255});
+    if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+    {
+        LauncherLangCycle();
+        return true;
+    }
+    return false;
+}
+
 // Blocking auth workers — always run on a background thread.
 struct LauncherAuthResult
 {
@@ -926,7 +1263,7 @@ static void LauncherAuthLogin(const std::string& identity, const std::string& pa
     std::string email;
     for (char c : identity) email += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (identity.find('@') == std::string::npos) email += "@warchaos.com";
-    std::string body = "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}";
+    std::string body = "{\"email\":\"" + JsonEscape(email) + "\",\"password\":\"" + JsonEscape(password) + "\"}";
     std::string resp = LauncherAuthPost("/auth/v1/token?grant_type=password", body);
     if (resp.empty()) { out->error = "no response from server — check your connection"; out->done = true; return; }
     std::string refresh = AuthJsonString(resp, "refresh_token");
@@ -943,7 +1280,7 @@ static void LauncherAuthLogin(const std::string& identity, const std::string& pa
     std::string access = AuthJsonString(resp, "access_token");
     if (!access.empty())
     {
-        std::string user = CurlCapture("curl -s " + ShellQuote(std::string(kLauncherSupabaseUrl) + "/auth/v1/user") +
+        std::string user = CurlCapture("curl -s --connect-timeout 6 --max-time 15 " + ShellQuote(std::string(kLauncherSupabaseUrl) + "/auth/v1/user") +
             " -H \"apikey: " + kLauncherSupabaseKey + "\" -H \"Authorization: Bearer " + access + "\""
 #if defined(_WIN32)
             + " 2>NUL"
@@ -966,8 +1303,8 @@ static void LauncherAuthSignup(const std::string& callsign, const std::string& e
         if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') { out->error = "callsign: letters, numbers, _ or - only"; out->done = true; return; }
     if (email.find('@') == std::string::npos || email.size() < 5) { out->error = "a valid email is required"; out->done = true; return; }
     if (password.size() < 6) { out->error = "password needs at least 6 characters"; out->done = true; return; }
-    std::string body = "{\"email\":\"" + email + "\",\"password\":\"" + password +
-        "\",\"data\":{\"callsign\":\"" + callsign + "\"}}";
+    std::string body = "{\"email\":\"" + JsonEscape(email) + "\",\"password\":\"" + JsonEscape(password) +
+        "\",\"data\":{\"callsign\":\"" + JsonEscape(callsign) + "\"}}";
     std::string resp = LauncherAuthPost("/auth/v1/signup", body);
     if (resp.empty()) { out->error = "no response from server — check your connection"; out->done = true; return; }
     std::string refresh = AuthJsonString(resp, "refresh_token");
@@ -998,7 +1335,7 @@ static void LauncherAuthRecover(const std::string& email, LauncherAuthResult* ou
         out->done = true;
         return;
     }
-    std::string body = "{\"email\":\"" + email + "\"}";
+    std::string body = "{\"email\":\"" + JsonEscape(email) + "\"}";
     std::string resp = LauncherAuthPost("/auth/v1/recover", body);
     // Supabase answers {} whether or not the address exists — treat a clean
     // response as success and never leak which emails are registered.
@@ -1018,7 +1355,7 @@ static void LauncherAuthRefresh(const std::string& token, LauncherAuthResult* ou
     std::string access = AuthJsonString(resp, "access_token");
     if (!access.empty())
     {
-        std::string user = CurlCapture("curl -s " + ShellQuote(std::string(kLauncherSupabaseUrl) + "/auth/v1/user") +
+        std::string user = CurlCapture("curl -s --connect-timeout 6 --max-time 15 " + ShellQuote(std::string(kLauncherSupabaseUrl) + "/auth/v1/user") +
             " -H \"apikey: " + kLauncherSupabaseKey + "\" -H \"Authorization: Bearer " + access + "\""
 #if defined(_WIN32)
             + " 2>NUL"
@@ -1036,10 +1373,12 @@ int main(int argc, char** argv)
 {
     bool continueGameUpdate = false;
     bool selfTest = false;
+    std::string screenshotPath;
     for (int i = 1; i < argc; ++i)
     {
         if (std::string(argv[i]) == "--update-game") continueGameUpdate = true;
         if (std::string(argv[i]) == "--self-test") selfTest = true;
+        if (std::string(argv[i]).rfind("--screenshot=", 0) == 0) { selfTest = true; screenshotPath = std::string(argv[i]).substr(13); }
     }
 
     unsigned int launcherWindowFlags = FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE;
@@ -1271,8 +1610,8 @@ int main(int argc, char** argv)
         {
             state = AppState::UpdateAvailable;
             if (launcherUpdateAvailable && gameUpdateAvailable) updateStatus = "launcher and game updates available";
-            else if (launcherUpdateAvailable) updateStatus = "New Launcher v" + remoteLauncherVersion + " available";
-            else updateStatus = "Update v" + versionStr + " ready";
+            else if (launcherUpdateAvailable) updateStatus = std::string(TL("New Launcher v")) + remoteLauncherVersion + TL(" available");
+            else updateStatus = std::string(TL("Update v")) + versionStr + TL(" ready");
             // Updates are mandatory and automatic: the button remains as a
             // retry path, but the normal path starts without waiting for input.
             beginUpdate();
@@ -1540,7 +1879,9 @@ int main(int argc, char** argv)
                              static_cast<int>(swapBtn.y) + 44, 15, {235, 120, 100, 255});
             }
 
+            LauncherLangPicker(w);
             EndDrawing();
+            if (!screenshotPath.empty() && launcherFrame == 3) TakeScreenshot(screenshotPath.c_str());
             if (selfTest && launcherFrame >= 4) break;
             continue;
         }
@@ -1597,7 +1938,7 @@ int main(int argc, char** argv)
             downloadProgress = std::clamp(downloadProgress, 0.0f, 1.0f);
             if (dlComplete.load() && dlSuccess.load() && downloadProgress > 0.995f) downloadProgress = 1.0f;
             const char* downloadLabel = downloadKind == DownloadKind::Launcher ? "launcher update" : "game client";
-            updateStatus = TextFormat("downloading %s... %.0f%%", downloadLabel, downloadProgress * 100.0f);
+            updateStatus = TextFormat(TL("downloading %s... %.0f%%"), downloadLabel, downloadProgress * 100.0f);
         }
 
         // Download thread finished: transition to extraction.
@@ -2049,7 +2390,7 @@ int main(int argc, char** argv)
         // release channel offers — the pair is the only honest answer to
         // "did my update actually take?".
         const std::string installedDisplay = installed.empty() ? std::string("none") : installed;
-        DrawText(TextFormat("installed v%s    latest v%s    %s", installedDisplay.c_str(), versionStr.c_str(), updateStatus.c_str()),
+        DrawText(TextFormat(TL("installed v%s    latest v%s    %s"), installedDisplay.c_str(), versionStr.c_str(), LauncherTranslate(updateStatus.c_str())),
                  20, h - 30, 13, {110, 100, 88, 200});
 
         // Update choice, live download progress, extraction and restart states.
@@ -2058,14 +2399,14 @@ int main(int argc, char** argv)
             int badgeY = static_cast<int>(h * 0.43f);
             if (launcherUpdateAvailable)
             {
-                std::string badge = "New Launcher v" + remoteLauncherVersion + " available";
+                std::string badge = std::string(TL("New Launcher v")) + remoteLauncherVersion + TL(" available");
                 DrawText(badge.c_str(), w / 2 - MeasureText(badge.c_str(), 22) / 2,
                          badgeY, 22, {255, 170, 60, 255});
                 badgeY += 32;
             }
             if (gameUpdateAvailable)
             {
-                std::string badge = "Update v" + versionStr + " ready";
+                std::string badge = std::string(TL("Update v")) + versionStr + TL(" ready");
                 DrawText(badge.c_str(), w / 2 - MeasureText(badge.c_str(), launcherUpdateAvailable ? 17 : 22) / 2,
                          badgeY, launcherUpdateAvailable ? 17 : 22,
                          launcherUpdateAvailable ? Color{210, 190, 150, 235} : Color{255, 170, 60, 255});
@@ -2115,7 +2456,7 @@ int main(int argc, char** argv)
             int mbY = static_cast<int>(pb.y + pb.height / 2 - mbFont / 2);
             DrawText(mbText.c_str(), mbX + 1, mbY + 1, mbFont, {0, 0, 0, 190});
             DrawText(mbText.c_str(), mbX, mbY, mbFont, RAYWHITE);
-            DrawText(updateStatus.c_str(), w / 2 - MeasureText(updateStatus.c_str(), 14) / 2,
+            DrawText(LauncherTranslate(updateStatus.c_str()), w / 2 - MeasureText(LauncherTranslate(updateStatus.c_str()), 14) / 2,
                      pb.y + pbH + 10, 14, {217, 119, 6, 255});
         }
         else if (state == AppState::SelfUpdating)
@@ -2127,7 +2468,7 @@ int main(int argc, char** argv)
         }
         else if (state == AppState::Failed)
         {
-            DrawText(TextFormat("update failed: %s", updateError.c_str()),
+            DrawText(TextFormat(TL("update failed: %s"), updateError.c_str()),
                      w / 2 - MeasureText(TextFormat("update failed: %s", updateError.c_str()), 16) / 2,
                      h * 0.5f - 8, 16, {217, 80, 40, 255});
             DrawText("check your connection and restart the launcher", w / 2 - MeasureText("check your connection and restart the launcher", 13) / 2,
@@ -2148,8 +2489,8 @@ int main(int argc, char** argv)
             {
                 std::string realTarget = WindowsInstallDir();
                 detailStorage = realTarget.empty()
-                    ? "installs to your user Programs folder"
-                    : "installs to " + realTarget;
+                    ? TL("installs to your user Programs folder")
+                    : std::string(TL("installs to ")) + realTarget;
             }
             const char* targetDetail = detailStorage.c_str();
 #else
@@ -2161,7 +2502,7 @@ int main(int argc, char** argv)
             // Drag-to-install: the tank icon is the real install control.
             DrawText("INSTALL WAR CHAOS", w / 2 - MeasureText("INSTALL WAR CHAOS", 24) / 2,
                      h * 0.22f, 24, {217, 119, 6, 255});
-            std::string installPrompt = std::string("Drag the firing tank into the red ") + targetDisplay + " folder";
+            std::string installPrompt = std::string(TL("Drag the firing tank into the red ")) + targetDisplay + TL(" folder");
             DrawText(installPrompt.c_str(), w / 2 - MeasureText(installPrompt.c_str(), 16) / 2,
                      h * 0.34f, 16, {200, 210, 215, 240});
             if (*targetDetail)
@@ -2217,7 +2558,7 @@ int main(int argc, char** argv)
 
             if (dragCompleted)
             {
-                std::string successText = std::string("INSTALLED TO ") + targetLabel + "!";
+                std::string successText = std::string(TL("INSTALLED TO ")) + targetLabel + "!";
                 std::string launchingText = std::string("Launching from ") + targetDisplay + "…";
                 DrawText(successText.c_str(), w / 2 - MeasureText(successText.c_str(), 20) / 2,
                          h * 0.72f, 20, GREEN);
@@ -2296,12 +2637,18 @@ int main(int argc, char** argv)
         if (state == AppState::Ready) foot = "War Chaos Launcher  —  click PLAY  or press ENTER";
         else if (state == AppState::UpdateAvailable) foot = "War Chaos Launcher  —  click UPDATE  or press ENTER";
         DrawText(foot, w / 2 - MeasureText(foot, 15) / 2, h - 56, 15, {110, 100, 88, 200});
+        LauncherLangPicker(w);
         EndDrawing();
+        if (!screenshotPath.empty() && launcherFrame == 3) TakeScreenshot(screenshotPath.c_str());
         if (selfTest && launcherFrame >= 4) break;
     }
 
     if (dlThread.joinable()) dlThread.join();
     if (extractThread.joinable()) extractThread.join();
+    // An in-flight auth worker destructs joinable → std::terminate. This was
+    // a latent crash whenever the launcher closed mid-sign-in.
+    if (authThread.joinable()) authThread.join();
+    if (g_launcherFont.texture.id != 0) UnloadFont(g_launcherFont);
     if (musicLoaded) UnloadMusicStream(music);
     CloseAudioDevice();
     CloseWindow();

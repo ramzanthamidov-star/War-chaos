@@ -11,11 +11,12 @@
     <header class="header">
       <div class="rank-stripe"></div>
       <h1 class="title">WAR<span class="accent">CHAOS</span></h1>
-      <div class="tagline">FROM BIPLANES TO ORBITAL STATIONS &mdash; Tactical Air &amp; Armour Combat, 1937&ndash;2042</div>
+      <div class="tagline" data-i18n="tagline">FROM BIPLANES TO ORBITAL STATIONS &mdash; Tactical Air &amp; Armour Combat, 1937&ndash;2042</div>
+      <div id="lang-picker" style="margin-top:8px; font-size:13px; color:var(--muted); cursor:pointer; user-select:none;"><span data-i18n="language-label">Language</span>: <span id="lang-name" style="color:var(--accent);">English</span></div>
     </header>
 
     <section class="hero">
-      <p class="intro">Eighty fighters across a century of air warfare — Gladiator biplanes to 2040s stealth
+      <p class="intro" data-i18n="intro">Eighty fighters across a century of air warfare — Gladiator biplanes to 2040s stealth
       concepts — and eighty tanks up to the railgun era. Dogfight through four nations' tech trees, duel over the
       countryside, or climb to 100&nbsp;km and crack orbital stations among the stars. LAN multiplayer and free-for-all,
       per-part structural damage, deployable gear, flares against inbound missiles, energy shields, a Thunder Metal
@@ -23,19 +24,19 @@
     </section>
 
     <section class="hero" style="margin-bottom:18px;">
-      <div class="xattr-label" style="margin-bottom:8px;">What you fly and fight</div>
+      <div class="xattr-label" style="margin-bottom:8px;" data-i18n="what-you-fly">What you fly and fight</div>
       <ol class="xattr-steps">
-        <li><strong>80 aircraft, 1937&ndash;2042</strong> — four nations, research families, variants, Blender-modelled airframes with national insignia</li>
-        <li><strong>80 tanks to the railgun era</strong> — weak-spot armour anatomy, true-aim ballistic sight, third-person gunnery</li>
-        <li><strong>Orbital combat at 100 km</strong> — levitating station airfields, black sky, the earth below</li>
-        <li><strong>Honest systems</strong> — missile lock warnings, flares that genuinely seduce seekers, realistic crash physics, field recovery when you survive</li>
-        <li><strong>LAN multiplayer &amp; FFA</strong> — every machine for itself, scattered spawns, no allies</li>
-        <li><strong>English, Русский, Español</strong> — full interface translation, native crews</li>
+        <li data-i18n="li-aircraft"><strong>80 aircraft, 1937&ndash;2042</strong> — four nations, research families, variants, Blender-modelled airframes with national insignia</li>
+        <li data-i18n="li-tanks"><strong>80 tanks to the railgun era</strong> — weak-spot armour anatomy, true-aim ballistic sight, third-person gunnery</li>
+        <li data-i18n="li-orbital"><strong>Orbital combat at 100 km</strong> — levitating station airfields, black sky, the earth below</li>
+        <li data-i18n="li-honest"><strong>Honest systems</strong> — missile lock warnings, flares that genuinely seduce seekers, realistic crash physics, field recovery when you survive</li>
+        <li data-i18n="li-lan"><strong>LAN multiplayer &amp; FFA</strong> — every machine for itself, scattered spawns, no allies</li>
+        <li data-i18n="li-langs"><strong>English, Русский, Español</strong> — full interface translation, native crews</li>
       </ol>
     </section>
 
     <section class="downloads">
-      <h2 class="section-title">Deploy the Launcher</h2>
+      <h2 class="section-title" data-i18n="deploy">Deploy the Launcher</h2>
       <div class="btn-row">
         <a href="#" id="btn-mac" class="btn btn-mac">
           <span class="btn-icon">&#127969;</span> Download Launcher for macOS
@@ -45,18 +46,18 @@
         </a>
       </div>
       <div class="xattr-card">
-        <div class="xattr-label">First run on macOS — clear Gatekeeper quarantine</div>
+        <div class="xattr-label" data-i18n="first-run">First run on macOS — clear Gatekeeper quarantine</div>
         <ol class="xattr-steps">
-          <li>Download <strong>Launcher_Mac.zip</strong> (Safari auto-extracts it)</li>
-          <li>Open <strong>Terminal</strong></li>
-          <li>Paste and run the command below</li>
-          <li>Double-click <strong>War Chaos Launcher.app</strong> to play</li>
+          <li data-i18n="step-download">Download <strong>Launcher_Mac.zip</strong> (Safari auto-extracts it)</li>
+          <li data-i18n="step-terminal">Open <strong>Terminal</strong></li>
+          <li data-i18n="step-paste">Paste and run the command below</li>
+          <li data-i18n="step-play">Double-click <strong>War Chaos Launcher.app</strong> to play</li>
         </ol>
         <pre class="xattr-cmd">xattr -cr "$HOME/Downloads/War Chaos Launcher.app"</pre>
-        <button id="btn-copy" class="btn-copy">Copy command</button>
+        <button id="btn-copy" class="btn-copy" data-i18n="copy-cmd">Copy command</button>
         <span id="copy-hint" class="copy-hint">Copied!</span>
       </div>
-      <div style="margin-top:12px; font-size:12px; color:var(--muted);">
+      <div style="margin-top:12px; font-size:12px; color:var(--muted);" data-i18n="launcher-note">
         The launcher checks for updates on startup and downloads the matching
         game client automatically &mdash; just run it and click PLAY.
       </div>
@@ -79,7 +80,7 @@
         <input type="range" id="slider-volume" min="0" max="1" step="0.05" value="0.6">
         <span id="volume-label" class="volume-label">60%</span>
       </div>
-      <div class="audio-note">Epic CC0 orchestral score &mdash; starts on your first click</div>
+      <div class="audio-note" data-i18n="audio-note">Epic CC0 orchestral score &mdash; starts on your first click</div>
     </section>
   </div>
 

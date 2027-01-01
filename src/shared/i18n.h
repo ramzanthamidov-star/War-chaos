@@ -20,6 +20,14 @@ enum WcLanguage
 };
 
 void WcSetLanguage(int language);
+
+// Set the language and persist it to the shared ~/.war-chaos-language file
+// the launcher reads — one picker choice covers both programs.
+void WcSetLanguageAndShare(int language);
+
+// Apply the launcher's picker choice when the shared file exists.
+// Returns true when applied (callers treat it as newer than the save value).
+bool WcApplySharedLanguage();
 int WcGetLanguage();
 const char* WcLanguageName(int language);   // native endonym for the picker
 

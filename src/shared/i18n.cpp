@@ -4,6 +4,8 @@
 #include <unordered_map>
 #include <string>
 #include <vector>
+#include <fstream>
+#include <cstdlib>
 
 namespace
 {
@@ -58,9 +60,47 @@ void WcUnloadUiFont()
     g_fontTried = false;
 }
 
+// Shared language file — the launcher writes its picker choice here and the
+// client honours it, so Russian in the launcher means Russian in the hangar
+// without a second trip through a menu.
+static std::string SharedLanguagePath()
+{
+#if defined(_WIN32)
+    const char* home = std::getenv("USERPROFILE");
+    if (!home) home = std::getenv("HOMEDRIVE");
+#else
+    const char* home = std::getenv("HOME");
+#endif
+    return home ? std::string(home) + "/.war-chaos-language" : std::string();
+}
+
 void WcSetLanguage(int language)
 {
     g_language = (language >= 0 && language < WC_LANG_COUNT) ? language : WC_LANG_ENGLISH;
+}
+
+void WcSetLanguageAndShare(int language)
+{
+    WcSetLanguage(language);
+    std::string path = SharedLanguagePath();
+    if (path.empty()) return;
+    std::ofstream file(path, std::ios::trunc);
+    if (file) file << WcGetLanguage() << "\n";
+}
+
+// Apply the launcher's language choice when present. Returns true when the
+// shared file existed and was applied — callers use that to override the
+// save-file value, since the launcher is the first screen a pilot sees.
+bool WcApplySharedLanguage()
+{
+    std::string path = SharedLanguagePath();
+    if (path.empty()) return false;
+    std::ifstream file(path);
+    int value = -1;
+    if (!(file >> value)) return false;
+    if (value < 0 || value >= WC_LANG_COUNT) return false;
+    WcSetLanguage(value);
+    return true;
 }
 
 int WcGetLanguage()
@@ -302,6 +342,17 @@ const Dictionary& GetDictionary()
 
         // ---- Update/system ----
         {"checking latest version…", {"проверка версии…", "comprobando versión…"}},
+
+        // ---- Tank warfare HUD and academy ----
+        {"ARMOUR ANATOMY", {"УСТРОЙСТВО БРОНИ", "ANATOMÍA DEL BLINDAJE"}},
+        {"CLICK A STATION - ENTER GOES TO AIR COMBAT", {"ВЫБЕРИТЕ СТАНЦИЮ - ENTER: ВОЗДУШНЫЙ БОЙ", "ELIGE ESTACIÓN - ENTER: COMBATE AÉREO"}},
+        {"EJECT", {"КАТАПУЛЬТИРУЙТЕСЬ", "EYECTARSE"}},
+        {"FLANK / REAR", {"БОРТ / КОРМА", "FLANCO / TRASERA"}},
+        {"FRONT", {"ЛОБ", "FRONTAL"}},
+        {"LOCKED", {"ЗАКРЫТО", "BLOQUEADO"}},
+        {"engine spd  airframe turn+hp  weapons fire  tactics flares  shield +10%/lvl", {"двиг. скорость  планер поворот+прочн.  оружие огонь  тактика ловушки  щит +10%/ур.", "motor vel.  célula giro+hp  armas fuego  táctica bengalas  escudo +10%/niv."}},
+        {"green holds - amber gambles - red is a wound", {"зелёный держит - жёлтый риск - красный рана", "verde aguanta - ámbar arriesga - rojo es herida"}},
+        {"support: warchaossupport@duckduckgo.com", {"поддержка: warchaossupport@duckduckgo.com", "soporte: warchaossupport@duckduckgo.com"}},
     };
     return dict;
 }
@@ -333,9 +384,24 @@ constexpr PrefixRule kPrefixRules[] = {
     {"RESEARCH COST: ", {"СТОИМОСТЬ: ", "COSTE: "}},
     {"VARIANT - INCLUDED WITH ", {"ВАРИАНТ - ВКЛЮЧЁН С ", "VARIANTE - INCLUIDO CON "}},
     {"TIER ", {"УР. ", "NIV. "}},
-    {"FUEL ", {"ТОПЛИВО ", "COMBUSTIBLE "}},
+    {"FUEL ", {"ТОПЛ ", "COMB "}},
     {"Logged in as ", {"Вход выполнен: ", "Sesión iniciada como "}},
     {"WAVE ", {"ВОЛНА ", "OLEADA "}},
+    // ---- battle HUD instruments (air and armour share the panel) ----
+    {"SPD ", {"СКР ", "VEL "}},
+    {"ALT ", {"ВЫС ", "ALT "}},
+    {"THR ", {"ТЯГА ", "ACEL "}},
+    {"RKT ", {"РАК ", "COH "}},
+    {"SRM ", {"РБЛ ", "SRM "}},
+    {"LRM ", {"РДЛ ", "LRM "}},
+    {"FLR ", {"ЛОВ ", "BNG "}},
+    {"BMB ", {"БМБ ", "BOM "}},
+    {"ALLY ", {"СОЮЗНИК  ", "ALIADO  "}},
+    {"RADAR ", {"РАДАР ", "RADAR "}},
+    {"SHELL ", {"СНАРЯД ", "PROYECTIL "}},
+    {"ENEMY ARMOUR DESTROYED ", {"ВРАЖЕСКОЙ БРОНИ УНИЧТОЖЕНО ", "BLINDAJE ENEMIGO DESTRUIDO "}},
+    {"ENEMY AIRCRAFT DESTROYED ", {"ВРАЖЕСКИХ САМОЛЁТОВ СБИТО ", "AVIONES ENEMIGOS DESTRUIDOS "}},
+    {"STATION INTEGRITY ", {"ЦЕЛОСТНОСТЬ СТАНЦИИ ", "INTEGRIDAD DE ESTACIÓN "}},
 };
 
 const char* WcTranslate(const char* english)

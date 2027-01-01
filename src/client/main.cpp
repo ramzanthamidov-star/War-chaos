@@ -382,6 +382,15 @@ int main(int argc, char** argv)
     unsigned long long unlockedMask = 0;
     unsigned long long tankMask = 0;
     LoadProgress(thunderMetal, unlockedMask, tankMask);
+    // The launcher's language picker writes a shared file; it is newer than
+    // whatever the save carries because the launcher is always the first
+    // screen. An explicit --lang argument still wins over everything.
+    {
+        bool explicitLang = false;
+        for (int i = 1; i < argc; ++i)
+            if (std::string(argv[i]).rfind("--lang=", 0) == 0) explicitLang = true;
+        if (!explicitLang) WcApplySharedLanguage();
+    }
     bool armourMode = false;
     bool tankFirstPerson = false;
     bool tankCloseup = false;
@@ -2021,7 +2030,7 @@ int main(int argc, char** argv)
                 DrawText(langLabel, static_cast<int>(langRect.x) + 13, static_cast<int>(langRect.y) + 7, 16, RAYWHITE);
                 if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
                 {
-                    WcSetLanguage((WcGetLanguage() + 1)%WC_LANG_COUNT);
+                    WcSetLanguageAndShare((WcGetLanguage() + 1)%WC_LANG_COUNT);
                     progressDirty = true;
                 }
             }
