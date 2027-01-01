@@ -1,7 +1,7 @@
 {
   "name": "War Chaos",
-  "version": "1.0.4",
-  "launcher_version": "1.0.4",
+  "version": "1.0.6",
+  "launcher_version": "1.0.6",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
   "description": "WWII Tactical Air & Armour Combat",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v1.0.4 hotfix: sign-in now derives legacy account emails exactly the way the game client always has (lowercased callsign @warchaos.com) \u2014 correct credentials were being rejected for older accounts. Adds a forgot-password recovery link that emails a reset link for accounts registered with a real address, and the launcher now installs updates even before sign-in so a locked-out pilot still receives fixes."
+  "notes": "v1.0.6: the whole front door speaks your language — and Windows pilots can finally walk through it. Fixed a critical Windows sign-in bug: cmd.exe mangled the inline JSON credentials (the server answered 'invalid JSON character' for correct passwords); auth now posts through a temp-file payload exactly like the game client. The launcher is fully translated — Russian and Spanish sign-in, enlistment, download, update and install screens — with a language picker on every screen and automatic locale detection on first run. One picker drives everything: the choice is shared with the game client through ~/.war-chaos-language, so the hangar, tech trees, tank gunsights and battle HUD follow automatically. The website speaks Russian and Spanish too. Battle HUD instruments (speed, fuel, throttle, rockets, shells, allies, radar) now translate, and server-side auth errors like 'Invalid login credentials' render in your language. Also fixed: a latent crash when closing the launcher mid-sign-in."
 }
