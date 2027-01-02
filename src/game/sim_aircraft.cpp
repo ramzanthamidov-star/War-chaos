@@ -3202,16 +3202,16 @@ int PickEnemySpec(int playerSpecIndex, Nation playerNation, int noise)
 
 Rectangle GetStartButtonRect(int screenWidth, int screenHeight)
 {
-    Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
-    return {sidebar.x + 18.0f, screenHeight - 118.0f, sidebar.width - 36.0f, 46.0f};
+    (void)screenHeight;
+    return {screenWidth*0.5f - 150.0f, 8.0f, 300.0f, 48.0f};
 }
 
 
 
 Rectangle GetResearchButtonRect(int screenWidth, int screenHeight)
 {
-    Rectangle start = GetStartButtonRect(screenWidth, screenHeight);
-    return {start.x, start.y - 52.0f, start.width, 36.0f};
+    Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
+    return {sidebar.x + 18.0f, static_cast<float>(screenHeight) - 180.0f, sidebar.width - 36.0f, 40.0f};
 }
 
 

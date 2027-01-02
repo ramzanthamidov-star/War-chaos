@@ -1,83 +1,514 @@
 #include "../shared/gamedata.h"
 
+namespace
+{
+const Color kGlassFill = {16, 20, 26, 185};
+const Color kAmber = {242, 170, 62, 255};
+const Color kAmberBright = {255, 202, 104, 255};
+
+std::string FitText(const char* text, int fontSize, float maxWidth)
+{
+    if (!text) return "";
+    if (MeasureText(text, fontSize) <= maxWidth) return text;
+    std::string fit = text;
+    while (fit.size() > 1 && MeasureText((fit + "...").c_str(), fontSize) > maxWidth) fit.pop_back();
+    return fit + "...";
+}
+
+void DrawBattleRatingBadge(float x, float y, float br, int fontSize = 10, float width = 34.0f, float height = 16.0f)
+{
+    Color col = GetBattleRatingColor(br);
+    Rectangle badge = {x, y, width, height};
+    DrawRectangleRounded(badge, 0.28f, 6, col);
+    const char* text = TextFormat("%.1f", br);
+    DrawText(text, static_cast<int>(x + width*0.5f - MeasureText(text, fontSize)*0.5f),
+             static_cast<int>(y + (height - fontSize*1.25f)*0.5f), fontSize, Color{12, 16, 20, 255});
+}
+
+void DrawTooltipBox(int screenWidth, int screenHeight, Vector2 mouse, const char* name, float br,
+                    Color accent, const char* subLine, const char* line1, const char* line2, const char* action)
+{
+    const float boxW = 318.0f;
+    const float boxH = 146.0f;
+    float x = mouse.x + 20.0f;
+    float y = mouse.y + 20.0f;
+    if (x + boxW > screenWidth - 8.0f) x = mouse.x - boxW - 20.0f;
+    if (y + boxH > screenHeight - 8.0f) y = mouse.y - boxH - 20.0f;
+    x = std::clamp(x, 8.0f, std::max(8.0f, static_cast<float>(screenWidth) - boxW - 8.0f));
+    y = std::clamp(y, 8.0f, std::max(8.0f, static_cast<float>(screenHeight) - boxH - 8.0f));
+    Rectangle box = {x, y, boxW, boxH};
+    DrawRectangleRounded({x + 3.0f, y + 5.0f, boxW, boxH}, 0.07f, 8, {0, 0, 0, 130});
+    DrawRectangleRounded(box, 0.07f, 8, Color{13, 17, 23, 246});
+    DrawRectangleRoundedLinesEx(box, 0.07f, 8, 1.0f, accent);
+    DrawRectangleRounded({x + 1.0f, y + 1.0f, 4.0f, boxH - 2.0f}, 0.5f, 6, accent);
+    int tx = static_cast<int>(x) + 16;
+    std::string title = FitText(name, 17, boxW - 92.0f);
+    DrawText(title.c_str(), tx, static_cast<int>(y) + 12, 17, RAYWHITE);
+    Rectangle badge = {x + boxW - 62.0f, y + 11.0f, 48.0f, 21.0f};
+    Color brCol = GetBattleRatingColor(br);
+    DrawRectangleRounded(badge, 0.25f, 6, brCol);
+    const char* brText = TextFormat("%.1f", br);
+    DrawText(brText, static_cast<int>(badge.x + badge.width*0.5f - MeasureText(brText, 12)*0.5f),
+             static_cast<int>(badge.y) + 4, 12, Color{12, 16, 20, 255});
+    DrawText(FitText(subLine, 12, boxW - 32.0f).c_str(), tx, static_cast<int>(y) + 38, 12, accent);
+    DrawText(FitText(line1, 12, boxW - 32.0f).c_str(), tx, static_cast<int>(y) + 60, 12, Color{210, 220, 228, 238});
+    DrawText(FitText(line2, 12, boxW - 32.0f).c_str(), tx, static_cast<int>(y) + 80, 12, Color{184, 196, 208, 230});
+    DrawLine(static_cast<int>(x) + 14, static_cast<int>(y) + 102, static_cast<int>(x + boxW) - 14, static_cast<int>(y) + 102,
+             Color{255, 255, 255, 30});
+    DrawText(FitText(action, 12, boxW - 32.0f).c_str(), tx, static_cast<int>(y) + 114, 12, kAmberBright);
+}
+
+void DrawAircraftSilhouette(Rectangle r, const AircraftSpec& spec, Color color)
+{
+    float cx = r.x + r.width*0.5f;
+    float cy = r.y + r.height*0.5f;
+    float L = std::min(r.width*0.94f, 60.0f);
+    float halfH = std::min(r.height*0.46f, 11.0f);
+    float tail = cx - L*0.42f;
+    float nose = cx + L*0.44f;
+    DrawRectangleRounded({tail, cy - halfH*0.17f, L*0.84f, halfH*0.34f}, 0.5f, 6, color);
+    DrawTriangle({nose, cy}, {cx + L*0.28f, cy - halfH*0.22f}, {cx + L*0.28f, cy + halfH*0.22f}, color);
+    float rootX = cx + L*0.11f;
+    float tipX = cx - L*0.02f;
+    WingPlanform planform = spec.planform;
+    if (planform == WingPlanform::Delta)
+    {
+        float backX = cx - L*0.28f;
+        DrawTriangle({rootX, cy}, {backX, cy - halfH}, {backX, cy}, color);
+        DrawTriangle({rootX, cy}, {backX, cy}, {backX, cy + halfH}, color);
+    }
+    else if (planform == WingPlanform::Swept)
+    {
+        float sweep = L*0.16f;
+        DrawTriangle({rootX, cy}, {tipX - sweep, cy - halfH}, {tipX - sweep, cy - halfH*0.62f}, color);
+        DrawTriangle({rootX, cy}, {tipX - sweep, cy - halfH*0.62f}, {tipX, cy}, color);
+        DrawTriangle({rootX, cy}, {tipX - sweep, cy + halfH*0.62f}, {tipX - sweep, cy + halfH}, color);
+        DrawTriangle({rootX, cy}, {tipX, cy}, {tipX - sweep, cy + halfH*0.62f}, color);
+    }
+    else if (planform == WingPlanform::Elliptical)
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float sgn = static_cast<float>(s);
+            DrawRectangleRounded({rootX - L*0.20f, cy + (s < 0 ? -halfH : 0.0f), L*0.20f, halfH}, 0.65f, 6, color);
+            DrawTriangle({rootX, cy}, {rootX + L*0.10f, cy + sgn*halfH*0.85f}, {rootX - L*0.10f, cy + sgn*halfH*0.85f}, color);
+        }
+    }
+    else
+    {
+        float wingEnd = cx - L*0.06f;
+        DrawTriangle({rootX, cy}, {wingEnd, cy - halfH}, {wingEnd, cy - halfH*0.45f}, color);
+        DrawTriangle({rootX, cy}, {wingEnd, cy - halfH*0.45f}, {rootX - L*0.14f, cy}, color);
+        DrawTriangle({rootX, cy}, {rootX - L*0.14f, cy}, {wingEnd, cy + halfH*0.45f}, color);
+        DrawTriangle({rootX, cy}, {wingEnd, cy + halfH*0.45f}, {wingEnd, cy + halfH}, color);
+    }
+    float tailRoot = cx - L*0.36f;
+    float tailTip = cx - L*0.45f;
+    DrawTriangle({tailRoot, cy}, {tailTip, cy - halfH*0.46f}, {tailTip, cy}, color);
+    DrawTriangle({tailRoot, cy}, {tailTip, cy}, {tailTip, cy + halfH*0.46f}, color);
+    if (spec.propulsion == PropulsionType::Jet && spec.tier >= 7)
+        DrawCircleV({cx - L*0.15f, cy}, halfH*0.15f, Color{color.r, color.g, color.b, static_cast<unsigned char>(color.a*0.75f)});
+}
+
+void DrawTankSilhouette(Rectangle r, const TankSpec& spec, Color color)
+{
+    float w = std::min(r.width, 64.0f);
+    float h = std::min(r.height, 26.0f);
+    float x = r.x + (r.width - w)*0.5f;
+    float y = r.y + (r.height - h)*0.5f;
+    Color track = {static_cast<unsigned char>(color.r*0.55f), static_cast<unsigned char>(color.g*0.55f),
+                   static_cast<unsigned char>(color.b*0.55f), color.a};
+    DrawRectangleRounded({x, y + h*0.38f, w, h*0.30f}, 0.18f, 5, color);
+    DrawTriangle({x + w*0.80f, y + h*0.38f}, {x + w, y + h*0.56f}, {x + w*0.80f, y + h*0.68f}, color);
+    float turW = w*(spec.gun.penetration > 160.0f ? 0.40f : 0.34f);
+    float turX = x + w*0.20f;
+    DrawRectangleRounded({turX, y + h*0.12f, turW, h*0.29f}, 0.45f, 5, color);
+    float barrelY = y + h*0.22f;
+    float barrelX = turX + turW*0.85f;
+    float barrelLen = w*0.42f;
+    DrawRectangleRounded({barrelX, barrelY, barrelLen, std::max(1.5f, h*0.075f)}, 0.5f, 4, color);
+    DrawRectangleRounded({x, y + h*0.66f, w, h*0.24f}, 0.5f, 6, track);
+    for (int i = 0; i < 5; ++i)
+        DrawCircleV({x + w*(0.12f + i*0.19f), y + h*0.78f}, h*0.075f,
+                    Color{color.r, color.g, color.b, static_cast<unsigned char>(color.a*0.65f)});
+}
+
+void DrawCardFrame(Rectangle rect, bool unlocked, bool selected, bool hovered, bool researchable, bool premium, Color accent)
+{
+    Color fill;
+    if (premium)
+        fill = unlocked ? Color{44, 22, 27, 190} : (hovered ? Color{36, 20, 24, 210} : Color{24, 15, 19, 178});
+    else
+        fill = unlocked ? Color{20, 34, 50, 188} : (hovered ? Color{26, 34, 46, 208} : kGlassFill);
+    DrawRectangleRounded(rect, 0.10f, 8, fill);
+    Color border;
+    if (selected) border = Color{245, 190, 80, 255};
+    else if (premium) border = Color{206, 72, 84, 215};
+    else if (unlocked) border = accent;
+    else if (researchable) border = Color{78, 118, 168, 205};
+    else border = Color{64, 76, 92, 170};
+    DrawRectangleRoundedLinesEx(rect, 0.10f, 8, selected ? 1.8f : 1.0f, border);
+    if (selected)
+        DrawRectangleRoundedLinesEx({rect.x - 2.0f, rect.y - 2.0f, rect.width + 4.0f, rect.height + 4.0f},
+                                    0.10f, 8, 1.0f, Color{245, 190, 80, 190});
+    else if (hovered)
+        DrawRectangleRoundedLinesEx(rect, 0.10f, 8, 1.3f, Color{220, 230, 244, 230});
+}
+
+void DrawCostRow(float x, float y, const char* text, int iconKind, Color textColor)
+{
+    float tx = x;
+    if (iconKind == 1)
+    {
+        DrawThunderMetalIcon(x, y - 1.0f, 15.0f);
+        tx += 19.0f;
+    }
+    else if (iconKind == 2)
+    {
+        DrawRedDiamondIcon(x, y - 1.0f, 15.0f);
+        tx += 19.0f;
+    }
+    DrawText(text, static_cast<int>(tx), static_cast<int>(y), 11, textColor);
+}
+
+void DrawPreviewToggle(int screenWidth, bool previewMode)
+{
+    Vector2 mouse = GetMousePosition();
+    Rectangle toggle = GetPreviewToggleRect(screenWidth);
+    bool hover = CheckCollisionPointRec(mouse, toggle);
+    DrawRectangleRounded(toggle, 0.25f, 8, previewMode ? Color{74, 50, 20, 235}
+                                                       : (hover ? Color{36, 46, 58, 235} : Color{16, 20, 26, 200}));
+    DrawRectangleRoundedLinesEx(toggle, 0.25f, 8, previewMode ? 1.8f : 1.0f,
+                                previewMode ? kAmberBright : (hover ? kAmber : Color{96, 112, 130, 190}));
+    float ex = toggle.x + toggle.width*0.5f;
+    float ey = toggle.y + toggle.height*0.5f;
+    DrawEllipse(static_cast<int>(ex), static_cast<int>(ey), 9.0f, 5.5f, previewMode ? Color{255, 228, 176, 240} : Color{205, 220, 236, 230});
+    DrawEllipse(static_cast<int>(ex), static_cast<int>(ey), 6.2f, 3.6f, Color{20, 26, 34, 255});
+    DrawCircleV({ex, ey}, 2.2f, previewMode ? Color{255, 194, 96, 255} : Color{130, 205, 240, 255});
+    DrawCircleV({ex - 0.8f, ey - 0.8f}, 0.8f, Color{240, 250, 255, 255});
+    if (hover && !previewMode)
+    {
+        const char* tip = "PREVIEW MODE";
+        Rectangle tipRect = {toggle.x - MeasureText(tip, 10) - 22.0f, toggle.y + 7.0f,
+                             static_cast<float>(MeasureText(tip, 10)) + 16.0f, 22.0f};
+        DrawRectangleRounded(tipRect, 0.3f, 6, Color{10, 14, 20, 232});
+        DrawRectangleRoundedLinesEx(tipRect, 0.3f, 6, 1.0f, kAmber);
+        DrawText(tip, static_cast<int>(tipRect.x) + 8, static_cast<int>(tipRect.y) + 5, 10, RAYWHITE);
+    }
+}
+
+void DrawPreviewModeOverlay(int screenWidth, int screenHeight, const char* name, float br)
+{
+    Rectangle plate = {16.0f, 16.0f, 320.0f, 46.0f};
+    DrawGlassPanel(plate, 0.16f, Color{96, 112, 130, 180});
+    DrawText(FitText(name, 15, 230.0f).c_str(), 30, 26, 15, RAYWHITE);
+    DrawBattleRatingBadge(plate.x + plate.width - 48.0f, plate.y + 14.0f, br, 10);
+    const char* hint = "PREVIEW MODE  -  DRAG TO ORBIT  -  WHEEL TO ZOOM  -  ESC OR EYE TO EXIT";
+    int hw = MeasureText(hint, 13);
+    Rectangle bar = {screenWidth*0.5f - hw*0.5f - 20.0f, static_cast<float>(screenHeight) - 48.0f, hw + 40.0f, 32.0f};
+    DrawGlassPanel(bar, 0.5f, Color{150, 120, 70, 190});
+    DrawText(hint, static_cast<int>(bar.x) + 20, static_cast<int>(bar.y) + 9, 13, Color{238, 226, 200, 240});
+    DrawPreviewToggle(screenWidth, true);
+    DrawText("LIVE HANGAR PREVIEW", 18, 68, 10, Color{200, 212, 224, 190});
+}
+
+void DrawTopBar(int screenWidth, int screenHeight, int activeNation, bool armourMode, int thunderMetal, bool startEnabled)
+{
+    Vector2 mouse = GetMousePosition();
+    DrawRectangle(0, 0, screenWidth, 64, Color{16, 20, 26, 205});
+    DrawLine(0, 64, screenWidth, 64, Color{86, 100, 118, 130});
+    static const char* shortNations[4] = {"BRITAIN", "USA", "USSR", "AXIS"};
+    for (int nation = 0; nation < 4; ++nation)
+    {
+        Rectangle tab = GetTechNationTabRect(nation, screenWidth);
+        bool active = nation == activeNation;
+        bool hover = CheckCollisionPointRec(mouse, tab);
+        Color nationCol = GetNationInterfaceColor(static_cast<Nation>(nation));
+        Color fill = active ? Color{30, 40, 52, 235} : (hover ? Color{26, 34, 44, 225} : Color{16, 20, 26, kGlassFill.a});
+        DrawRectangleRounded(tab, 0.16f, 6, fill);
+        DrawRectangleRoundedLinesEx(tab, 0.16f, 6, active ? 1.6f : 1.0f, active ? nationCol : Color{74, 88, 104, 170});
+        if (active) DrawRectangleRounded({tab.x + 8.0f, tab.y + tab.height - 5.0f, tab.width - 16.0f, 3.0f}, 0.5f, 4, nationCol);
+        const char* label = shortNations[nation];
+        DrawText(label, static_cast<int>(tab.x + tab.width*0.5f - MeasureText(label, 11)*0.5f),
+                 static_cast<int>(tab.y + 14.0f), 11, active ? RAYWHITE : Color{176, 186, 198, 230});
+    }
+    for (int tab = 0; tab < 2; ++tab)
+    {
+        Rectangle rect = GetTechTypeTabRect(tab, screenWidth);
+        bool active = (tab == 1) == armourMode;
+        bool hover = CheckCollisionPointRec(mouse, rect);
+        if (active)
+        {
+            DrawRectangleRounded(rect, 0.16f, 6, {86, 58, 22, 235});
+            DrawRectangleRoundedLinesEx(rect, 0.16f, 6, 1.6f, kAmber);
+        }
+        else
+        {
+            DrawRectangleRounded(rect, 0.16f, 6, hover ? Color{26, 34, 44, 225} : Color{16, 20, 26, kGlassFill.a});
+            DrawRectangleRoundedLinesEx(rect, 0.16f, 6, 1.0f, {74, 88, 104, 170});
+        }
+        const char* label = tab == 0 ? "AIR" : "GROUND";
+        int fs = tab == 0 ? 12 : 10;
+        DrawText(label, static_cast<int>(rect.x + rect.width*0.5f - MeasureText(label, fs)*0.5f),
+                 static_cast<int>(rect.y + (tab == 0 ? 13.0f : 15.0f)), fs,
+                 active ? Color{255, 235, 200, 255} : Color{176, 186, 198, 230});
+    }
+    Rectangle battle = GetStartButtonRect(screenWidth, screenHeight);
+    bool battleHover = CheckCollisionPointRec(mouse, battle) && startEnabled;
+    Color topCol = startEnabled ? (battleHover ? Color{255, 190, 76, 255} : Color{232, 142, 42, 255}) : Color{62, 66, 70, 235};
+    Color bottomCol = startEnabled ? (battleHover ? Color{236, 132, 34, 255} : Color{188, 96, 24, 255}) : Color{44, 48, 54, 235};
+    DrawRectangleRounded({battle.x, battle.y, battle.width, battle.height}, 0.16f, 8, bottomCol);
+    DrawRectangleRounded({battle.x + 2.0f, battle.y + 2.0f, battle.width - 4.0f, battle.height*0.48f}, 0.16f, 8, topCol);
+    DrawRectangleRoundedLinesEx(battle, 0.16f, 8, 1.4f, startEnabled ? Color{255, 214, 130, 235} : Color{96, 100, 108, 200});
+    const char* battleText = "TO BATTLE!";
+    int btW = MeasureText(battleText, 20);
+    DrawText(battleText, static_cast<int>(battle.x + battle.width*0.5f - btW*0.5f) + 1,
+             static_cast<int>(battle.y + battle.height*0.5f - 11.0f) + 1, 20, Color{50, 24, 4, 180});
+    DrawText(battleText, static_cast<int>(battle.x + battle.width*0.5f - btW*0.5f),
+             static_cast<int>(battle.y + battle.height*0.5f - 11.0f), 20,
+             startEnabled ? Color{38, 20, 4, 255} : Color{140, 144, 150, 255});
+
+    float rdX = static_cast<float>(screenWidth) - 56.0f - 112.0f;
+    float tmX = rdX - 8.0f - 156.0f;
+    Rectangle tmPanel = {tmX, 14.0f, 156.0f, 36.0f};
+    Rectangle rdPanel = {rdX, 14.0f, 112.0f, 36.0f};
+    DrawRectangleRounded(tmPanel, 0.5f, 8, Color{16, 20, 26, 200});
+    DrawRectangleRoundedLinesEx(tmPanel, 0.5f, 8, 1.0f, {108, 142, 176, 190});
+    DrawThunderMetalIcon(tmPanel.x + 9.0f, tmPanel.y + 7.0f, 22.0f);
+    DrawText(TextFormat("%d", thunderMetal), static_cast<int>(tmPanel.x) + 38,
+             static_cast<int>(tmPanel.y) + 8, 17, Color{214, 232, 246, 255});
+    DrawRectangleRounded(rdPanel, 0.5f, 8, Color{16, 20, 26, 200});
+    DrawRectangleRoundedLinesEx(rdPanel, 0.5f, 8, 1.0f, {186, 62, 78, 190});
+    DrawRedDiamondIcon(rdPanel.x + 8.0f, rdPanel.y + 6.0f, 24.0f);
+    DrawText(TextFormat("%d", g_redDiamonds), static_cast<int>(rdPanel.x) + 38,
+             static_cast<int>(rdPanel.y) + 8, 17, Color{255, 176, 186, 255});
+    DrawPreviewToggle(screenWidth, false);
+}
+
+void DrawCrewLineupBar(int screenWidth, int screenHeight, const char* vehicleName, float br, Color nationColor,
+                       bool unlocked, bool armourMode)
+{
+    float barH = 74.0f;
+    float barY = static_cast<float>(screenHeight) - barH;
+    DrawRectangle(0, static_cast<int>(barY), screenWidth, static_cast<int>(barH), Color{16, 20, 26, 205});
+    DrawLine(0, static_cast<int>(barY), screenWidth, static_cast<int>(barY), Color{86, 100, 118, 130});
+    DrawText("CREW LINEUP", 16, static_cast<int>(barY) + 10, 12, kAmber);
+    DrawText("5 SLOTS", 16, static_cast<int>(barY) + 28, 10, Color{140, 152, 166, 220});
+    float hintW = 196.0f;
+    float avail = static_cast<float>(screenWidth) - 150.0f - 16.0f - hintW - 16.0f - 4*8.0f;
+    float slotW = std::clamp(avail/5.0f, 108.0f, 190.0f);
+    float slotH = 50.0f;
+    float slotY = barY + 12.0f;
+    for (int slot = 0; slot < 5; ++slot)
+    {
+        Rectangle r = {150.0f + slot*(slotW + 8.0f), slotY, slotW, slotH};
+        if (slot == 0)
+        {
+            DrawRectangleRounded(r, 0.14f, 8, Color{20, 28, 38, 225});
+            DrawRectangleRoundedLinesEx(r, 0.14f, 8, 1.4f, nationColor);
+            DrawRectangleRounded({r.x + 2.0f, r.y + 2.0f, 4.0f, r.height - 4.0f}, 0.5f, 4, nationColor);
+            DrawText(FitText(vehicleName, 12, slotW - 66.0f).c_str(), static_cast<int>(r.x) + 12,
+                     static_cast<int>(r.y) + 8, 12, unlocked ? RAYWHITE : Color{176, 186, 198, 255});
+            DrawText(armourMode ? "GROUND CREW" : "AIR CREW", static_cast<int>(r.x) + 12,
+                     static_cast<int>(r.y) + 26, 10, Color{142, 156, 172, 230});
+            DrawBattleRatingBadge(r.x + r.width - 42.0f, r.y + 8.0f, br, 9, 34.0f, 15.0f);
+            const char* state = unlocked ? "READY" : "LOCKED";
+            DrawText(state, static_cast<int>(r.x + r.width) - MeasureText(state, 9) - 8,
+                     static_cast<int>(r.y + r.height) - 15, 9,
+                     unlocked ? Color{116, 224, 140, 255} : Color{150, 132, 112, 230});
+        }
+        else
+        {
+            DrawRectangleRounded(r, 0.14f, 8, Color{16, 20, 26, 165});
+            DrawRectangleRoundedLinesEx(r, 0.14f, 8, 1.0f, Color{66, 78, 94, 155});
+            const char* plus = "+";
+            DrawText(plus, static_cast<int>(r.x + r.width*0.5f - MeasureText(plus, 18)*0.5f),
+                     static_cast<int>(r.y) + 9, 18, Color{86, 100, 116, 220});
+            const char* empty = "EMPTY SLOT";
+            DrawText(empty, static_cast<int>(r.x + r.width*0.5f - MeasureText(empty, 9)*0.5f),
+                     static_cast<int>(r.y) + 32, 9, Color{100, 114, 130, 210});
+        }
+    }
+    int hx = screenWidth - 16;
+    DrawText("R  RESEARCH", hx - MeasureText("R  RESEARCH", 10), static_cast<int>(barY) + 20, 10, Color{176, 188, 200, 230});
+    DrawText("ENTER  DEPLOY", hx - MeasureText("ENTER  DEPLOY", 10), static_cast<int>(barY) + 37, 10, Color{176, 188, 200, 230});
+}
+} // namespace
+
+float GetAircraftBattleRating(int specIndex)
+{
+    const AircraftSpec& spec = GetAircraftSpec(std::clamp(specIndex, 0, kAircraftSpecCount - 1));
+    float br = 1.0f + (spec.tier - 1)*0.45f
+        + (spec.firepowerFactor - 1.2f)*0.35f
+        + (spec.speedFactor - 1.4f)*0.18f
+        + (spec.toughnessFactor - 1.0f)*0.12f;
+    if (spec.armament.missileCount > 0) br += 0.3f;
+    br = std::clamp(br, 1.0f, 10.0f);
+    return roundf(br*10.0f)/10.0f;
+}
+
+float GetTankBattleRating(int specIndex)
+{
+    const TankSpec& spec = GetTankSpec(std::clamp(specIndex, 0, kTankSpecCount - 1));
+    float br = 1.0f + (spec.tier - 1)*0.42f
+        + (spec.gun.penetration/300.0f)*0.55f
+        + (spec.armor.hullFront/300.0f)*0.45f
+        + (spec.maxSpeed/40.0f)*0.12f;
+    br = std::clamp(br, 1.0f, 10.0f);
+    return roundf(br*10.0f)/10.0f;
+}
+
+Color GetBattleRatingColor(float br)
+{
+    if (br < 2.0f) return Color{104, 202, 124, 255};
+    if (br < 3.3f) return Color{172, 214, 92, 255};
+    if (br < 4.7f) return Color{240, 196, 78, 255};
+    if (br < 6.0f) return Color{240, 146, 62, 255};
+    if (br < 7.5f) return Color{226, 88, 76, 255};
+    if (br < 9.0f) return Color{206, 78, 196, 255};
+    return Color{236, 96, 150, 255};
+}
+
+void DrawGlassPanel(Rectangle rect, float roundness, Color border)
+{
+    DrawRectangleRounded(rect, roundness, 8, kGlassFill);
+    DrawRectangleRoundedLinesEx(rect, roundness, 8, 1.0f, border);
+}
+
+void DrawThunderMetalIcon(float x, float y, float size)
+{
+    float cx = x + size*0.5f;
+    float cy = y + size*0.5f;
+    DrawPoly({cx, cy}, 8, size*0.47f, 22.5f, Color{112, 146, 180, 255});
+    DrawPoly({cx, cy}, 8, size*0.35f, 22.5f, Color{190, 216, 238, 255});
+    DrawPoly({cx - size*0.05f, cy - size*0.07f}, 8, size*0.21f, 22.5f, Color{232, 244, 252, 235});
+    DrawCircleV({cx, cy}, size*0.115f, Color{22, 34, 48, 255});
+    DrawLineEx({cx - size*0.38f, cy - size*0.10f}, {cx - size*0.22f, cy - size*0.30f}, std::max(1.0f, size*0.05f),
+               Color{244, 251, 255, 220});
+}
+
+void DrawRedDiamondIcon(float x, float y, float size)
+{
+    float cx = x + size*0.5f;
+    float top = y + size*0.04f;
+    float bottom = y + size*0.96f;
+    float midY = y + size*0.50f;
+    float left = x + size*0.07f;
+    float right = x + size*0.93f;
+    DrawCircleGradient({cx, midY}, size*0.62f, Color{255, 70, 90, 72}, Color{255, 70, 90, 0});
+    Vector2 pTop = {cx, top};
+    Vector2 pRight = {right, midY};
+    Vector2 pBottom = {cx, bottom};
+    Vector2 pLeft = {left, midY};
+    Vector2 pCenter = {cx, midY};
+    DrawTriangle(pTop, pLeft, pCenter, Color{255, 142, 152, 255});
+    DrawTriangle(pTop, pCenter, pRight, Color{228, 62, 84, 255});
+    DrawTriangle(pLeft, pBottom, pCenter, Color{176, 30, 54, 255});
+    DrawTriangle(pCenter, pBottom, pRight, Color{122, 16, 36, 255});
+    DrawLineEx(pTop, pRight, 1.1f, Color{255, 184, 192, 220});
+    DrawLineEx(pTop, pLeft, 1.1f, Color{255, 220, 224, 235});
+    DrawLineEx(pLeft, pBottom, 1.1f, Color{196, 48, 68, 220});
+    DrawLineEx(pBottom, pRight, 1.1f, Color{150, 28, 48, 220});
+    DrawLineEx(pTop, pBottom, 0.9f, Color{255, 170, 180, 110});
+    DrawCircleV({cx - size*0.12f, y + size*0.25f}, std::max(0.8f, size*0.045f), Color{255, 238, 240, 230});
+}
 
 float GetTechTreeTop(int screenHeight)
 {
-    return std::max(106.0f, screenHeight*0.15f);
+    (void)screenHeight;
+    return 78.0f;
 }
-
-
 
 float GetTechTreeViewportBottom(int screenHeight)
 {
-    return static_cast<float>(screenHeight) - 42.0f;
+    return static_cast<float>(screenHeight) - 86.0f;
 }
-
-
 
 float GetTechTreeWidth(int screenWidth)
 {
     return screenWidth*0.655f;
 }
 
-
-
 Rectangle GetTechSidebarRect(int screenWidth, int screenHeight)
 {
     float x = GetTechTreeWidth(screenWidth) + 12.0f;
-    float top = std::max(100.0f, screenHeight*0.142f);
-    return {x, top, screenWidth - x - 14.0f, screenHeight - top - 14.0f};
+    float top = GetTechTreeTop(screenHeight);
+    return {x, top, screenWidth - x - 14.0f, GetTechTreeViewportBottom(screenHeight) - top};
 }
-
-
 
 float GetTechNodeStep(int screenHeight)
 {
-    return std::max(82.0f, screenHeight*0.096f);
+    return std::max(76.0f, screenHeight*0.092f);
 }
-
-
 
 float GetTechNodeHeight(int screenHeight)
 {
     return GetTechNodeStep(screenHeight) - 9.0f;
 }
 
-
-
 float GetTechTreeMaxScroll(int screenWidth, int screenHeight)
 {
     (void)screenWidth;
     float viewportHeight = GetTechTreeViewportBottom(screenHeight) - GetTechTreeTop(screenHeight);
-    // Content runs past the nation rows: five rows of gap, then the custom line.
     float contentHeight = 8.6f*GetTechNodeStep(screenHeight);
     return std::max(0.0f, contentHeight - viewportHeight + 8.0f);
 }
 
-// Width of the red premium strip reserved at the right edge of the tree area.
 float GetPremiumStripWidth(int screenWidth)
 {
     return std::max(128.0f, screenWidth*0.088f);
 }
 
-// The premium strip: red diamond machines form a vertical column at the
-// right edge of the tree area, War Thunder gift-line style.
 Rectangle GetCustomNodeRect(int customIndex, int screenWidth, int screenHeight, float scroll)
 {
     float stripW = GetPremiumStripWidth(screenWidth);
     float stripX = GetTechTreeWidth(screenWidth) - stripW - 4.0f;
     float top = GetTechTreeTop(screenHeight);
-    float cardHeight = 66.0f;
+    float cardHeight = 70.0f;
     float spacing = 8.0f;
     return {
         stripX + 4.0f,
-        top + 24.0f + customIndex*(cardHeight + spacing) - scroll,
+        top + 28.0f + customIndex*(cardHeight + spacing) - scroll,
         stripW - 8.0f,
         cardHeight
     };
 }
 
+Rectangle GetPreviewToggleRect(int screenWidth)
+{
+    return {static_cast<float>(screenWidth) - 48.0f, 16.0f, 34.0f, 34.0f};
+}
 
+Rectangle GetTechNationTabRect(int nation, int screenWidth)
+{
+    (void)screenWidth;
+    return {14.0f + nation*82.0f, 12.0f, 78.0f, 40.0f};
+}
+
+Rectangle GetTechTypeTabRect(int tab, int screenWidth)
+{
+    (void)screenWidth;
+    return {14.0f + 4*82.0f + 10.0f + tab*68.0f, 12.0f, 64.0f, 40.0f};
+}
+
+Rectangle GetTankPremiumRect(int premiumIndex, int screenWidth, int screenHeight, float scroll)
+{
+    float stripW = GetPremiumStripWidth(screenWidth);
+    float stripX = GetTechTreeWidth(screenWidth) - stripW - 4.0f;
+    float top = GetTechTreeTop(screenHeight);
+    return {
+        stripX + 4.0f,
+        top + 28.0f + premiumIndex*78.0f - scroll,
+        stripW - 8.0f,
+        70.0f
+    };
+}
+
+Rectangle GetTankMultiplayerButtonRect(int screenWidth, int screenHeight)
+{
+    Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
+    return {sidebar.x + 18.0f, static_cast<float>(screenHeight) - 132.0f, sidebar.width - 36.0f, 42.0f};
+}
 
 Rectangle GetNationCardRect(int nation, int screenWidth, int screenHeight)
 {
@@ -89,101 +520,74 @@ Rectangle GetNationCardRect(int nation, int screenWidth, int screenHeight)
     return {marginX + nation*(cardWidth + gutter), top, cardWidth, cardHeight};
 }
 
-
-
-
-// Armour picker: a linear year-ordered list per nation. Tanks are short trees
-// (five or six machines), so a list serves better than the aircraft graph.
-// Tank tree lanes: consecutive rows cross between three lanes so the tree
-// reads as intertwining development branches, like the aircraft tree.
 int GetTankNodeLane(int row)
 {
     constexpr int lanes[] = {1, 0, 2, 1, 2, 0, 1, 2, 0, 1, 2, 1, 0, 2, 1, 0};
     return lanes[row%16];
 }
 
-
-
-// Tank DAG layout: the same six converging lanes as the aircraft tree.
 Rectangle GetTankNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll)
 {
-    float treeWidth = screenWidth - 360.0f;
-    float marginX = 24.0f;
-    float nodeWidth = std::max(120.0f, (treeWidth - marginX*2.0f)/5.0f*0.86f);
-    float laneSpan = (treeWidth - marginX*2.0f - nodeWidth)/5.0f;
-    float lane = kTankTreeLane[std::clamp(specIndex, 0, kTankSpecCount - 1)];
-    int rank = kTankTreeRank[std::clamp(specIndex, 0, kTankSpecCount - 1)];
+    float treeWidth = GetTechTreeWidth(screenWidth);
+    float marginX = 20.0f;
+    float mainWidth = treeWidth - GetPremiumStripWidth(screenWidth) - 14.0f;
+    float laneSpan = std::max(92.0f, (mainWidth - marginX*2.0f)/6.0f);
+    float nodeWidth = laneSpan*0.90f;
+    int clamped = std::clamp(specIndex, 0, kTankSpecCount - 1);
+    float lane = kTankTreeLane[clamped];
+    int rank = std::max(0, static_cast<int>(kTankTreeRank[clamped]));
     float nodeHeight = 74.0f;
-    float step = 88.0f;
-    return {marginX + lane*laneSpan, 128.0f + rank*step - scroll, nodeWidth, nodeHeight};
+    float step = 86.0f;
+    return {marginX + lane*laneSpan, GetTechTreeTop(screenHeight) + rank*step - scroll, nodeWidth, nodeHeight};
 }
-
-
 
 Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight, float scroll)
 {
-    (void)screenHeight;
-    float width = 430.0f;
-    float height = 76.0f;
-    float gap = 13.0f;
-    float treeWidth = screenWidth - 360.0f;
-    float marginX = 30.0f;
-    float laneSpacing = (treeWidth - marginX*2.0f - width)/2.0f;
-    int lane = GetTankNodeLane(row);
-    return {marginX + lane*laneSpacing, 104.0f + row*(height + gap) - scroll, width, height};
+    return GetTankNodeRect(row, screenWidth, screenHeight, scroll);
 }
-
-
 
 float GetTankTreeMaxScroll(int screenWidth, int screenHeight)
 {
     (void)screenWidth;
-    float contentBottom = 128.0f + 8.0f*88.0f;
-    float viewportBottom = static_cast<float>(screenHeight) - 96.0f;
-    return std::max(0.0f, contentBottom - viewportBottom + 18.0f);
+    float contentBottom = GetTechTreeTop(screenHeight) + 7.0f*86.0f + 74.0f;
+    return std::max(0.0f, contentBottom - GetTechTreeViewportBottom(screenHeight) + 12.0f);
 }
-
-
 
 Rectangle GetClassTabRect(int tab, int screenWidth)
 {
     return {screenWidth*0.5f - 218.0f + tab*224.0f, 108.0f, 212.0f, 40.0f};
 }
 
-
-
-void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask, float scroll)
+void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal,
+                        unsigned long long tankMask, float scroll, bool previewMode)
 {
+    int treeSpecs[kNationTankTreeSize];
+    GetNationTankTreeIndices(nation, treeSpecs);
+    bool premiumSelected = selectedRow >= kNationTankTreeSize;
+    int selectedSpecIndex = premiumSelected
+        ? kPremiumTankBase + (selectedRow - kNationTankTreeSize)%kPremiumTankCount
+        : treeSpecs[selectedRow%kNationTankTreeSize];
+
+    if (previewMode)
+    {
+        const TankSpec& selected = GetTankSpec(selectedSpecIndex);
+        DrawPreviewModeOverlay(screenWidth, screenHeight, selected.name, GetTankBattleRating(selectedSpecIndex));
+        return;
+    }
+
     Vector2 mouse = GetMousePosition();
-    DrawRectangleGradientV(0, 0, screenWidth, screenHeight, Color{14, 18, 12, 255}, Color{30, 34, 22, 255});
-    DrawRectangle(0, 0, screenWidth, 96, Color{8, 10, 6, 190});
-
-    const char* title = TextFormat("%s TANK FORCES", GetNationName(nation));
-    DrawText(title, screenWidth/2 - MeasureText(title, 34)/2, 16, 34, RAYWHITE);
-    DrawText(TextFormat("THUNDER METAL: %d", thunderMetal), screenWidth - 265, 32, 18, GOLD);
-    const char* subtitle = "The armour tech tree, interwar to the future — six lines converging. Armour in mm front/side/rear, gun penetration at 500m. Front is not side is not rear.";
-    DrawText(subtitle, screenWidth/2 - MeasureText(subtitle, 15)/2, 62, 15, Color{205, 210, 195, 220});
-
-    int base = GetTankNationBase(nation);
-    int count = GetTankNationCount(nation);
     Color nationColor = GetNationInterfaceColor(nation);
+    bool selUnlocked = IsTankUnlocked(selectedSpecIndex, tankMask);
+    DrawTopBar(screenWidth, screenHeight, static_cast<int>(nation), true, thunderMetal, selUnlocked);
 
-    // The tree: intertwined development branches across three lanes, earliest
-    // at the top, each machine linked to its successor by a research line that
-    // visibly crosses the lanes — the same braided structure as the aircraft tree.
-    float cardHeight = 76.0f;
+    float treeTop = GetTechTreeTop(screenHeight);
+    float viewportBottom = GetTechTreeViewportBottom(screenHeight);
+    float viewportHeight = viewportBottom - treeTop;
+    BeginScissorMode(0, static_cast<int>(treeTop), static_cast<int>(GetTechTreeWidth(screenWidth)), static_cast<int>(viewportHeight));
 
-    int clipY = 98;
-    int clipHeight = std::max(0, screenHeight - clipY - 88);
-    BeginScissorMode(0, clipY, screenWidth, clipHeight);
-
-    // ---- Parentage edges first: six converging lines of armour development,
-    // exactly the aircraft tree's structure cast in steel. ----
-    int tankTree[kNationTankTreeSize];
-    GetNationTankTreeIndices(nation, tankTree);
     for (int n = 0; n < kNationTankTreeSize; ++n)
     {
-        int specIndex = tankTree[n];
+        int specIndex = treeSpecs[n];
         Rectangle rb = GetTankNodeRect(specIndex, screenWidth, screenHeight, scroll);
         int parents[2] = {kTankTreeParent1[specIndex], kTankTreeParent2[specIndex]};
         for (int p = 0; p < 2; ++p)
@@ -198,130 +602,266 @@ void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int se
         }
     }
 
-    const Color blueEdge = {96, 158, 235, 255};
+    bool tooltipShown = false;
+    const TankSpec* tipSpec = nullptr;
+    int tipIndex = 0;
+    bool tipUnlocked = false, tipResearchable = false, tipPremium = false;
+
     for (int n = 0; n < kNationTankTreeSize; ++n)
     {
-        int specIndex = tankTree[n];
+        int specIndex = treeSpecs[n];
         const TankSpec& spec = GetTankSpec(specIndex);
         Rectangle card = GetTankNodeRect(specIndex, screenWidth, screenHeight, scroll);
-        if (card.y + card.height < 100.0f || card.y > static_cast<float>(screenHeight) - 90.0f) continue;
-        bool hovered = CheckCollisionPointRec(mouse, card);
-        bool selected = tankTree[selectedRow%kNationTankTreeSize] == specIndex;
+        if (card.y + card.height < treeTop || card.y > viewportBottom) continue;
+        bool selected = specIndex == selectedSpecIndex;
         bool unlocked = IsTankUnlocked(specIndex, tankMask);
         bool researchable = CanResearchTank(specIndex, tankMask);
+        bool hovered = CheckCollisionPointRec(mouse, card);
+        float br = GetTankBattleRating(specIndex);
 
-        Color fill = unlocked ? Color{22, 38, 56, 235} : Color{14, 20, 30, 235};
-        if (hovered) fill = unlocked ? Color{32, 54, 78, 245} : Color{22, 30, 44, 245};
-        DrawRectangleRounded(card, 0.08f, 8, fill);
-        Color border = selected ? GOLD : (unlocked ? blueEdge : (researchable ? Color{70, 112, 172, 235} : Color{52, 62, 80, 255}));
-        DrawRectangleRoundedLines(card, 0.08f, 8, border);
-        if (selected) DrawRectangleRoundedLines({card.x - 2.0f, card.y - 2.0f, card.width + 4.0f, card.height + 4.0f}, 0.08f, 8, GOLD);
+        DrawCardFrame(card, unlocked, selected, hovered, researchable, false, Color{104, 176, 250, 235});
+        int cardX = static_cast<int>(card.x);
+        Color silColor = unlocked ? Color{206, 224, 242, 225} : Color{156, 174, 194, 170};
+        DrawTankSilhouette({card.x + 6.0f, card.y + 20.0f, card.width - 12.0f, 25.0f}, spec, silColor);
+        int nameFont = MeasureText(spec.name, 10) > static_cast<int>(card.width) - 38 ? 9 : 10;
+        DrawText(FitText(spec.name, nameFont, card.width - 38.0f).c_str(), cardX + 7,
+                 static_cast<int>(card.y) + 4, nameFont, unlocked ? RAYWHITE : Color{190, 202, 216, 255});
+        DrawBattleRatingBadge(card.x + card.width - 32.0f, card.y + 4.0f, br, 9, 29.0f, 15.0f);
 
-        int x = static_cast<int>(card.x) + 8;
-        int y = static_cast<int>(card.y) + 6;
-        Color nameColor = unlocked ? RAYWHITE : Color{125, 140, 158, 255};
-        int nameFont = MeasureText(spec.name, 13) > static_cast<int>(card.width) - 14 ? 10 : 13;
-        DrawText(spec.name, x, y, nameFont, nameColor);
-        DrawText(TextFormat("%d", spec.year), x, y + 19, 10, Color{120, 156, 205, 220});
-
-        // Armour and gun in one compressed line — the tanker's vital statistics.
-        DrawText(TextFormat("%.0f/%.0fmm %.0fpen", spec.armor.hullFront, spec.armor.hullSide, spec.gun.penetration),
-                 x, y + 34, 9, Color{170, 200, 190, 220});
-
+        float costY = card.y + card.height - 18.0f;
         if (unlocked)
         {
-            DrawText("READY", x, static_cast<int>(card.y + card.height) - 15, 9, Color{95, 215, 120, 255});
+            DrawText("OWNED", cardX + 7, static_cast<int>(costY), 10, Color{116, 226, 140, 255});
         }
         else if (!researchable)
         {
-            DrawText("LOCKED", x, static_cast<int>(card.y + card.height) - 15, 9, Color{110, 116, 128, 255});
+            DrawText("LOCKED", cardX + 7, static_cast<int>(costY), 10, Color{142, 152, 164, 220});
         }
         else
         {
             int cost = GetTankUnlockCost(spec);
-            DrawText(TextFormat("%d TM", cost), x, static_cast<int>(card.y + card.height) - 15, 9,
-                     thunderMetal >= cost ? GOLD : Color{150, 120, 90, 255});
+            Color costCol = thunderMetal >= cost ? Color{232, 212, 154, 255} : Color{176, 142, 110, 230};
+            DrawCostRow(card.x + 7.0f, costY, TextFormat("%d", cost), 1, costCol);
+        }
+        if (hovered)
+        {
+            tooltipShown = true;
+            tipSpec = &spec;
+            tipIndex = specIndex;
+            tipUnlocked = unlocked;
+            tipResearchable = researchable;
+            tipPremium = false;
         }
     }
 
-    // ---- Premium armour strip: the red column, Red Diamonds only. ----
+    // Premium tank strip
     {
         float stripW = GetPremiumStripWidth(screenWidth);
-        float stripX = static_cast<float>(screenWidth) - stripW - 30.0f;
+        float stripX = GetTechTreeWidth(screenWidth) - stripW - 4.0f;
         const char* header = "PREMIUM";
-        DrawText(header, static_cast<int>(stripX + stripW*0.5f - MeasureText(header, 13)*0.5f),
-                 static_cast<int>(128 + 188 - scroll) - 2, 13, Color{235, 100, 110, 255});
+        DrawText(header, static_cast<int>(stripX + stripW*0.5f - MeasureText(header, 12)*0.5f),
+                 static_cast<int>(treeTop) + 4, 12, Color{235, 100, 112, 240});
+        DrawLine(static_cast<int>(stripX) + 4, static_cast<int>(treeTop) + 22, static_cast<int>(stripX + stripW) - 4,
+                 static_cast<int>(treeTop) + 22, Color{160, 60, 70, 150});
         for (int pi = 0; pi < kPremiumTankCount; ++pi)
         {
             int specIndex = kPremiumTankBase + pi;
             const TankSpec& spec = GetTankSpec(specIndex);
-            Rectangle rect = {stripX + 4.0f, 128.0f + 210.0f + pi*74.0f - scroll, stripW - 8.0f, 66.0f};
+            Rectangle rect = GetTankPremiumRect(pi, screenWidth, screenHeight, scroll);
+            if (rect.y + rect.height < treeTop || rect.y > viewportBottom) continue;
             bool unlocked = IsTankUnlocked(specIndex, tankMask);
+            bool selected = specIndex == selectedSpecIndex;
             bool hovered = CheckCollisionPointRec(mouse, rect);
-            Color fill = unlocked ? Color{56, 24, 28, 235} : Color{26, 14, 17, 235};
-            if (hovered) fill = unlocked ? Color{74, 34, 38, 245} : Color{40, 22, 26, 245};
-            DrawRectangleRounded(rect, 0.12f, 8, fill);
-            DrawRectangleRoundedLines(rect, 0.12f, 8, Color{220, 70, 82, 230});
-            int x = static_cast<int>(rect.x) + 7;
-            int y = static_cast<int>(rect.y) + 5;
-            int nameFont = MeasureText(spec.name, 11) > static_cast<int>(rect.width) - 14 ? 9 : 11;
-            DrawText(spec.name, x, y, nameFont, unlocked ? RAYWHITE : Color{190, 140, 145, 255});
-            DrawText(TextFormat("%d premium", spec.year), x, y + 15, 8, Color{170, 120, 125, 200});
+            float br = GetTankBattleRating(specIndex);
+            DrawCardFrame(rect, unlocked, selected, hovered, true, true, Color{226, 92, 104, 235});
+            int x = static_cast<int>(rect.x);
+            Color nameCol = unlocked ? RAYWHITE : Color{230, 186, 192, 255};
+            int nameFont = MeasureText(spec.name, 10) > static_cast<int>(rect.width) - 38 ? 9 : 10;
+            DrawText(FitText(spec.name, nameFont, rect.width - 38.0f).c_str(), x + 6,
+                     static_cast<int>(rect.y) + 5, nameFont, nameCol);
+            DrawBattleRatingBadge(rect.x + rect.width - 32.0f, rect.y + 4.0f, br, 9, 29.0f, 15.0f);
+            DrawTankSilhouette({rect.x + 8.0f, rect.y + 20.0f, rect.width - 16.0f, 24.0f}, spec,
+                               Color{236, 168, 176, static_cast<unsigned char>(unlocked ? 225 : 160)});
             if (unlocked)
-                DrawText("READY", x, static_cast<int>(rect.y + rect.height) - 14, 9, Color{95, 215, 120, 255});
+                DrawText("OWNED", x + 7, static_cast<int>(rect.y + rect.height) - 18, 10, Color{116, 226, 140, 255});
             else
-                DrawText(TextFormat("%d RD", kPremiumTankCost[pi]), x, static_cast<int>(rect.y + rect.height) - 14, 9, Color{240, 90, 100, 255});
+                DrawCostRow(rect.x + 7.0f, rect.y + rect.height - 18.0f, TextFormat("%d", kPremiumTankCost[pi]), 2,
+                            Color{255, 150, 162, 255});
+            if (hovered)
+            {
+                tooltipShown = true;
+                tipSpec = &spec;
+                tipIndex = specIndex;
+                tipUnlocked = unlocked;
+                tipResearchable = true;
+                tipPremium = true;
+            }
         }
     }
-
     EndScissorMode();
 
     float maxScroll = GetTankTreeMaxScroll(screenWidth, screenHeight);
     if (maxScroll > 1.0f)
     {
-        Rectangle track = {static_cast<float>(screenWidth) - 22.0f, 104.0f, 5.0f, static_cast<float>(clipHeight)};
-        DrawRectangleRec(track, {70, 74, 68, 170});
-        float thumbHeight = std::max(28.0f, track.height*track.height/(track.height + maxScroll));
-        float thumbY = track.y + (track.height - thumbHeight)*(scroll/maxScroll);
-        DrawRectangleRec({track.x, thumbY, track.width, thumbHeight}, {190, 164, 108, 230});
+        float trackX = GetTechTreeWidth(screenWidth) - 9.0f;
+        DrawRectangle(static_cast<int>(trackX), static_cast<int>(treeTop), 5, static_cast<int>(viewportHeight), Color{255, 255, 255, 26});
+        float thumbHeight = std::max(32.0f, viewportHeight*viewportHeight/(viewportHeight + maxScroll));
+        float thumbY = treeTop + (viewportHeight - thumbHeight)*(scroll/maxScroll);
+        DrawRectangle(static_cast<int>(trackX), static_cast<int>(thumbY), 5, static_cast<int>(thumbHeight), Color{198, 170, 82, 210});
     }
 
-    // Big clickable deploy button — the obvious way into battle, no hotkey knowledge needed.
-    int selTree[kNationTankTreeSize];
-    GetNationTankTreeIndices(nation, selTree);
-    int selSpecIndex = selTree[selectedRow%kNationTankTreeSize];
-    bool selUnlocked = IsTankUnlocked(selSpecIndex, tankMask);
-    if (selUnlocked)
+    // ---- Right sidebar: selected tank card ----
+    const TankSpec& sel = GetTankSpec(selectedSpecIndex);
+    Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
+    DrawGlassPanel(sidebar, 0.045f, Color{nationColor.r, nationColor.g, nationColor.b, 185});
+    DrawRectangle(static_cast<int>(sidebar.x) + 1, static_cast<int>(sidebar.y) + 1, 4, static_cast<int>(sidebar.height) - 2,
+                  selUnlocked ? nationColor : Color{88, 93, 96, 255});
+    int sideX = static_cast<int>(sidebar.x) + 18;
+    int sideY = static_cast<int>(sidebar.y) + 12;
+    int sideWidth = static_cast<int>(sidebar.width) - 36;
+    float selBr = GetTankBattleRating(selectedSpecIndex);
+    DrawText(FitText(sel.name, 22, sidebar.width - 92.0f).c_str(), sideX, sideY, 22,
+             selUnlocked ? RAYWHITE : Color{158, 166, 176, 255});
+    DrawBattleRatingBadge(sidebar.x + sidebar.width - 62.0f, sidebar.y + 14.0f, selBr, 11, 46.0f, 20.0f);
+    DrawText(FitText(TextFormat("%s  |  %d  |  TIER %d", GetNationName(sel.nation), sel.year, sel.tier), 12, sidebar.width - 36.0f).c_str(),
+             sideX, sideY + 26, 12, nationColor);
+    DrawText("HISTORICAL ARMOUR", sideX, sideY + 42, 11, Color{164, 176, 190, 220});
+
+    DrawText("PERFORMANCE", sideX, sideY + 64, 11, kAmber);
+    DrawMenuStatBar("FIREPOWER", sel.gun.penetration, sideX, sideY + 82, sideWidth, 30.0f, 450.0f);
+    DrawMenuStatBar("PROTECTION", sel.armor.hullFront, sideX, sideY + 102, sideWidth, 10.0f, 350.0f);
+    DrawMenuStatBar("MOBILITY", sel.maxSpeed, sideX, sideY + 122, sideWidth, 5.0f, 22.0f);
+    DrawMenuStatBar("CREW", static_cast<float>(sel.rrw), sideX, sideY + 142, sideWidth, 1.0f, 5.0f);
+
+    DrawText("DETAILS", sideX, sideY + 162, 11, kAmber);
+    DrawText(TextFormat("Gun: %.0f mm AP  |  %.1f s reload  |  %.0f m/s", sel.gun.penetration, sel.gun.reloadTime, sel.gun.muzzleVelocity),
+             sideX, sideY + 180, 12, Color{210, 220, 228, 235});
+    DrawText(TextFormat("Hull armour: %.0f / %.0f / %.0f mm (front/side/rear)", sel.armor.hullFront, sel.armor.hullSide, sel.armor.hullRear),
+             sideX, sideY + 198, 12, Color{204, 214, 222, 230});
+    DrawText(TextFormat("Turret: %.0f / %.0f mm  |  Speed: %.0f km/h  |  HP %.0f", sel.armor.turretFront, sel.armor.turretSide,
+                        sel.maxSpeed*3.6f, sel.hitpoints),
+             sideX, sideY + 216, 12, Color{204, 214, 222, 230});
+    DrawText(TextFormat("Weak glacis x%.2f  |  Weak mantlet x%.2f", sel.weakGlacis, sel.weakMantlet),
+             sideX, sideY + 234, 12, Color{178, 190, 204, 220});
+
+    DrawText("OPPOSITION", sideX, sideY + 258, 11, kAmber);
+    Rectangle opp = {sidebar.x + 14.0f, sidebar.y + 286.0f, sidebar.width - 28.0f, 108.0f};
+    DrawRectangleRounded(opp, 0.08f, 8, Color{10, 14, 20, 190});
+    DrawRectangleRoundedLinesEx(opp, 0.08f, 8, 1.0f, Color{86, 98, 114, 170});
+    int ox = static_cast<int>(opp.x) + 12;
+    int oy = static_cast<int>(opp.y) + 10;
+    DrawText(g_ffaMode ? "FREE-FOR-ALL" : "OPPOSITION", ox, oy, 14,
+             g_ffaMode ? Color{255, 96, 78, 255} : kAmber);
+    const char* enemyNationName = g_enemyNationPick < 0 ? "HISTORICAL (AUTO)" : GetNationName(static_cast<Nation>(g_enemyNationPick));
+    const char* strengthName = g_enemyTierOffset == 0 ? "EQUAL TIER" : (g_enemyTierOffset == -1 ? "WEAKER (-1)" : "MUCH WEAKER (-2)");
+    DrawText(TextFormat("nation:   %s", enemyNationName), ox, oy + 24, 12, RAYWHITE);
+    DrawText(TextFormat("strength: %s", strengthName), ox, oy + 42, 12, RAYWHITE);
+    DrawText("N nation  |  M strength  |  F free-for-all", ox, oy + 70, 10, Color{164, 176, 190, 220});
+    DrawText("W/S drive  A/D steer  LMB cannon  SPACE mg", ox, oy + 86, 10, Color{142, 154, 168, 210});
+
+    Rectangle researchButton = GetResearchButtonRect(screenWidth, screenHeight);
+    bool researchHovered = CheckCollisionPointRec(mouse, researchButton);
+    if (!selUnlocked)
     {
-        Rectangle deployBtn = {screenWidth*0.5f - 170.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
-        bool btnHover = CheckCollisionPointRec(mouse, deployBtn);
-        DrawRectangleRec(deployBtn, btnHover ? Color{96, 130, 62, 255} : Color{70, 98, 46, 255});
-        DrawRectangleLinesEx(deployBtn, 2.0f, {170, 200, 120, 255});
-        const char* dt2 = "DEPLOY  [ENTER]";
-        DrawText(dt2, static_cast<int>(deployBtn.x) + 170 - MeasureText(dt2, 22)/2, static_cast<int>(deployBtn.y) + 15, 22, Color{240, 245, 225, 255});
+        bool affordable = false;
+        bool parentReady = true;
+        const char* actionText = "RESEARCH";
+        const char* statusText = "";
+        Color statusColor = GOLD;
+        Color fill = Color{96, 74, 28, 235};
+        Color border = kAmber;
+        Color textColor = RAYWHITE;
+        if (premiumSelected)
+        {
+            int rdCost = kPremiumTankCost[(selectedRow - kNationTankTreeSize)%kPremiumTankCount];
+            affordable = g_redDiamonds >= rdCost;
+            statusText = TextFormat("CUSTOM PRICE: %d RED DIAMONDS", rdCost);
+            statusColor = affordable ? Color{250, 130, 140, 255} : Color{224, 118, 92, 255};
+            actionText = affordable ? "BUY CUSTOM" : "NOT ENOUGH RD";
+            fill = affordable ? Color{118, 40, 48, 235} : Color{54, 58, 62, 225};
+            border = affordable ? Color{236, 96, 110, 255} : Color{98, 102, 108, 200};
+            textColor = affordable ? RAYWHITE : Color{150, 154, 158, 255};
+        }
+        else
+        {
+            parentReady = CanResearchTank(selectedSpecIndex, tankMask);
+            int cost = GetTankUnlockCost(sel);
+            affordable = thunderMetal >= cost;
+            if (!parentReady)
+            {
+                int pa = kTankTreeParent1[selectedSpecIndex];
+                int pb = kTankTreeParent2[selectedSpecIndex];
+                int needed = pa >= 0 ? pa : pb;
+                const char* parentName = needed >= 0 ? GetTankSpec(needed).name : "the parent";
+                statusText = TextFormat("REQUIRES: %s", parentName);
+                statusColor = Color{224, 112, 86, 255};
+                actionText = "PARENT FIRST";
+                fill = Color{48, 50, 54, 225};
+                border = Color{92, 96, 100, 200};
+                textColor = Color{144, 148, 152, 255};
+            }
+            else
+            {
+                statusText = TextFormat("RESEARCH COST: %d TM", cost);
+                statusColor = affordable ? GOLD : Color{224, 112, 86, 255};
+                actionText = affordable ? "RESEARCH" : "NOT ENOUGH TM";
+                fill = affordable ? (researchHovered ? Color{152, 122, 46, 255} : Color{112, 88, 32, 255}) : Color{54, 58, 62, 225};
+                border = affordable ? kAmber : Color{98, 102, 108, 200};
+                textColor = affordable ? RAYWHITE : Color{150, 154, 158, 255};
+            }
+        }
+        DrawText(FitText(statusText, 12, sidebar.width - 36.0f).c_str(), sideX, static_cast<int>(researchButton.y) - 22, 12, statusColor);
+        DrawRectangleRounded(researchButton, 0.16f, 8, fill);
+        DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.2f, border);
+        DrawText(actionText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(actionText, 15)*0.5f),
+                 static_cast<int>(researchButton.y) + 10, 15, textColor);
     }
     else
     {
-        const char* lockText = "RESEARCH this machine first  [R]";
-        DrawText(lockText, screenWidth/2 - MeasureText(lockText, 18)/2, screenHeight - 64, 18, Color{200, 160, 110, 255});
+        DrawText("MACHINE READY - OWNED", sideX, static_cast<int>(researchButton.y) - 22, 12, Color{116, 226, 140, 255});
+        DrawRectangleRounded(researchButton, 0.16f, 8, Color{34, 48, 38, 235});
+        DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.0f, Color{92, 132, 100, 200});
+        const char* ownedText = "OWNED - READY TO DEPLOY";
+        DrawText(ownedText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(ownedText, 13)*0.5f),
+                 static_cast<int>(researchButton.y) + 11, 13, Color{150, 196, 160, 255});
     }
 
-    DrawText("UP/DOWN choose | ENTER deploy | R research | N enemy nation | M enemy strength | F free-for-all | ESC back", 24, screenHeight - 34, 15, Color{200, 205, 195, 200});
+    Rectangle mpButton = GetTankMultiplayerButtonRect(screenWidth, screenHeight);
+    bool mpHover = CheckCollisionPointRec(mouse, mpButton) && selUnlocked;
+    DrawRectangleRounded(mpButton, 0.16f, 8, selUnlocked ? (mpHover ? Color{58, 42, 22, 250} : Color{34, 26, 16, 235}) : Color{34, 36, 40, 220});
+    DrawRectangleRoundedLinesEx(mpButton, 0.16f, 8, 1.2f, selUnlocked ? (mpHover ? Color{255, 170, 60, 255} : Color{150, 100, 44, 220}) : Color{84, 88, 94, 200});
+    const char* mpText = "INTO MULTIPLAYER BATTLE";
+    DrawText(mpText, static_cast<int>(mpButton.x + mpButton.width*0.5f - MeasureText(mpText, 15)*0.5f),
+             static_cast<int>(mpButton.y) + 12, 15, selUnlocked ? Color{235, 210, 165, 255} : Color{134, 138, 144, 230});
 
-    // Opposition matchup panel, right edge.
-    int px = screenWidth - 320;
-    int py = 120;
-    DrawRectangleRounded({static_cast<float>(px), static_cast<float>(py), 290.0f, 104.0f}, 0.08f, 8, Color{20, 24, 16, 230});
-    DrawRectangleRoundedLines({static_cast<float>(px), static_cast<float>(py), 290.0f, 104.0f}, 0.08f, 8, Color{120, 110, 90, 200});
-    DrawText(g_ffaMode ? "FREE-FOR-ALL" : "OPPOSITION", px + 16, py + 10, 17, g_ffaMode ? Color{255, 90, 70, 255} : GOLD);
-    const char* enemyNationName = g_enemyNationPick < 0 ? "HISTORICAL (AUTO)" : GetNationName(static_cast<Nation>(g_enemyNationPick));
-    const char* strengthName = g_enemyTierOffset == 0 ? "EQUAL TIER" : (g_enemyTierOffset == -1 ? "WEAKER (-1)" : "MUCH WEAKER (-2)");
-    DrawText(TextFormat("nation:   %s", enemyNationName), px + 16, py + 36, 14, RAYWHITE);
-    DrawText(TextFormat("strength: %s", strengthName), px + 16, py + 56, 14, RAYWHITE);
-    DrawText("N nation  M strength  F FFA   M cycle strength", px + 16, py + 80, 12, Color{170, 175, 160, 200});
+    DrawCrewLineupBar(screenWidth, screenHeight, sel.name, selBr, nationColor, selUnlocked, true);
+
+    if (tooltipShown && tipSpec)
+    {
+        float br = GetTankBattleRating(tipIndex);
+        const char* action = "LOCKED";
+        if (tipUnlocked) action = "OWNED - ENTER TO DEPLOY";
+        else if (tipPremium)
+        {
+            int rdCost = kPremiumTankCost[tipIndex - kPremiumTankBase];
+            action = g_redDiamonds >= rdCost ? TextFormat("BUY - R  |  %d RD", rdCost) : TextFormat("NEED %d RD", rdCost);
+        }
+        else if (!tipResearchable) action = "LOCKED - RESEARCH PARENT FIRST";
+        else
+        {
+            int cost = GetTankUnlockCost(*tipSpec);
+            action = thunderMetal >= cost ? TextFormat("RESEARCH - R  |  %d TM", cost) : TextFormat("NEED %d TM", cost);
+        }
+        const char* subLine = TextFormat("%s  |  %d  |  TIER %d", GetNationName(tipSpec->nation), tipSpec->year, tipSpec->tier);
+        const char* line1 = TextFormat("Gun %.0f mm AP  |  %.1f s reload  |  %.0f m/s",
+                                       tipSpec->gun.penetration, tipSpec->gun.reloadTime, tipSpec->gun.muzzleVelocity);
+        const char* line2 = TextFormat("Armour %.0f/%.0f/%.0f mm  |  Speed %.0f km/h  |  HP %.0f",
+                                       tipSpec->armor.hullFront, tipSpec->armor.hullSide, tipSpec->armor.hullRear,
+                                       tipSpec->maxSpeed*3.6f, tipSpec->hitpoints);
+        DrawTooltipBox(screenWidth, screenHeight, mouse, tipSpec->name, br,
+                       tipPremium ? Color{230, 92, 104, 255} : nationColor, subLine, line1, line2, action);
+    }
 }
-
-
 
 // Drifting battlefield embers — the dark warm identity shared with the
 // launcher. Static field, respawning sparks, cheap enough for every menu.
@@ -513,23 +1053,17 @@ void DrawNationSelectMenu(int screenWidth, int screenHeight, int selectedNation,
 
 int GetTechNodeLane(int row)
 {
-    // Deliberately non-monotone: consecutive connectors cross one another,
-    // visually intertwining the aircraft line instead of a straight ladder.
     constexpr int lanes[] = {1, 0, 2, 1, 0, 2, 0, 1, 2, 1};
     return lanes[row%10];
 }
 
-
-
-// DAG layout: six converging lanes across, ranks running down. Lane is a
-// fractional column 0..5 so merged machines sit between their parent lines.
 Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, float scroll)
 {
     float treeWidth = GetTechTreeWidth(screenWidth);
     float marginX = std::max(14.0f, treeWidth*0.018f);
     float mainWidth = treeWidth - GetPremiumStripWidth(screenWidth) - 14.0f;
-    float nodeWidth = std::max(118.0f, (mainWidth - marginX*2.0f)/5.0f*0.86f);
-    float laneSpan = (mainWidth - marginX*2.0f - nodeWidth)/5.0f;
+    float laneSpan = std::max(92.0f, (mainWidth - marginX*2.0f)/6.0f);
+    float nodeWidth = laneSpan*0.90f;
     float lane = kAircraftTreeLane[std::clamp(specIndex, 0, kAircraftSpecCount - 1)];
     int rank = kAircraftTreeRank[std::clamp(specIndex, 0, kAircraftSpecCount - 1)];
     float top = GetTechTreeTop(screenHeight);
@@ -544,65 +1078,47 @@ Rectangle GetTechNodeRect(int specIndex, int screenWidth, int screenHeight, floa
     };
 }
 
-
-
 Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight)
 {
     Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
-    return {sidebar.x + 18.0f, screenHeight - 62.0f, sidebar.width - 36.0f, 40.0f};
+    return {sidebar.x + 18.0f, static_cast<float>(screenHeight) - 132.0f, sidebar.width - 36.0f, 42.0f};
 }
-
-
 
 // Workshop rects are captured as the sidebar draws itself every frame: the
 // content flows top-down with variable height, so the only positions that are
 // guaranteed to match the pixels are the ones the draw pass itself used.
-// Clicks therefore hit-test against last frame's capture — exact in practice,
-// because the layout only moves when the selection changes.
 static Rectangle s_fighterRects[5] = {};
 static Rectangle s_ordnanceRects[2] = {};
 
-void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation)
+void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, int menuNation, bool previewMode)
 {
+    int safeSelected = std::clamp(selectedSpecIndex, 0, kAircraftSpecCount - 1);
+    const AircraftSpec& selected = GetAircraftSpec(safeSelected);
+    float selectedBr = GetAircraftBattleRating(safeSelected);
+
+    if (previewMode)
+    {
+        DrawPreviewModeOverlay(screenWidth, screenHeight, selected.name, selectedBr);
+        return;
+    }
+
     Vector2 mouse = GetMousePosition();
-    Nation nation = static_cast<Nation>(menuNation);
-    Color treeNationColor = GetNationInterfaceColor(nation);
     bool axisTree = menuNation == static_cast<int>(Nation::Axis);
-    DrawRectangleGradientV(0, 0, screenWidth, screenHeight, Color{12, 22, 34, 255}, Color{25, 43, 49, 255});
-    DrawRectangle(0, 0, screenWidth, 78, Color{5, 11, 18, 190});
+    bool selectedUnlocked = IsAircraftUnlocked(safeSelected, unlockedMask);
 
-    // Back-to-nations button.
-    Rectangle backButton = GetTechBackButtonRect();
-    bool backHovered = CheckCollisionPointRec(mouse, backButton);
-    DrawRectangleRounded(backButton, 0.18f, 8, backHovered ? Color{52, 74, 82, 255} : Color{28, 42, 50, 255});
-    DrawRectangleRoundedLines(backButton, 0.18f, 8, Color{120, 138, 142, 220});
-    const char* backText = "<  NATIONS";
-    DrawText(backText, static_cast<int>(backButton.x + backButton.width*0.5f - MeasureText(backText, 17)*0.5f),
-             static_cast<int>(backButton.y) + 12, 17, RAYWHITE);
-
-    const char* nationTitle = axisTree ? "AXIS / ALT-HISTORY" : GetNationName(nation);
-    const char* title = TextFormat("%s  -  AIRCRAFT TECH TREE", nationTitle);
-    DrawText(title, screenWidth/2 - MeasureText(title, 27)/2, 24, 27, treeNationColor);
-    DrawText(TextFormat("THUNDER METAL: %d", thunderMetal), screenWidth - 265, 31, 18, GOLD);
-    DrawText(TextFormat("RED DIAMONDS: %d", g_redDiamonds), screenWidth - 265, 54, 15, Color{230, 90, 100, 255});
-    DrawText(axisTree
-        ? "Real Axis aircraft through 1944, then fictional alternate-history designs blending captured foreign technology."
-        : "Progression through real service aircraft, from interwar machines to the present day.",
-             24, 84, 14, Color{205, 218, 220, 205});
+    (void)axisTree;
+    DrawTopBar(screenWidth, screenHeight, menuNation, false, thunderMetal, selectedUnlocked);
 
     float treeTop = GetTechTreeTop(screenHeight);
     float viewportBottom = GetTechTreeViewportBottom(screenHeight);
     float viewportHeight = viewportBottom - treeTop;
 
-    BeginScissorMode(0, static_cast<int>(treeTop) - 4, static_cast<int>(GetTechTreeWidth(screenWidth)), static_cast<int>(viewportHeight) + 8);
-
-    int nationBase = menuNation*kAircraftsPerNation;
+    BeginScissorMode(0, static_cast<int>(treeTop), static_cast<int>(GetTechTreeWidth(screenWidth)), static_cast<int>(viewportHeight));
 
     int treeIdx[kNationTreeSize];
     GetNationTreeIndices(menuNation, treeIdx);
 
-    // ---- Parentage edges first, so cards paint over the web. A link turns
-    // gold once both ends are yours; dual-parent merges draw both branches. ----
+    // ---- Parentage edges first, so cards paint over the web. ----
     for (int n = 0; n < kNationTreeSize; ++n)
     {
         int index = treeIdx[n];
@@ -620,252 +1136,239 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
         }
     }
 
+    bool tooltipShown = false;
+    const AircraftSpec* tipSpec = nullptr;
+    int tipIndex = -1;
+    bool tipUnlocked = false;
+    bool tipResearchable = false;
+    bool tipCustom = false;
+    int tipVariantOwner = -1;
+
     // ---- The tree proper: blue machines, researchable with Thunder Metal. ----
-    const Color blueEdge = {96, 158, 235, 255};
     for (int n = 0; n < kNationTreeSize; ++n)
     {
         int index = treeIdx[n];
         const AircraftSpec& spec = GetAircraftSpec(index);
         Rectangle rect = GetTechNodeRect(index, screenWidth, screenHeight, treeScroll);
-        if (rect.y + rect.height < treeTop - 4.0f || rect.y > viewportBottom + 4.0f) continue;
+        if (rect.y + rect.height < treeTop || rect.y > viewportBottom) continue;
 
         bool unlocked = IsAircraftUnlocked(index, unlockedMask);
-        bool selected = index == selectedSpecIndex;
+        bool isSelected = index == safeSelected;
         bool hovered = CheckCollisionPointRec(mouse, rect);
         bool researchable = CanResearchAircraft(index, unlockedMask);
+        int variantOwner = AircraftVariantOwner(index);
+        float br = GetAircraftBattleRating(index);
 
-        Color fill = unlocked ? Color{22, 38, 56, 235} : Color{14, 20, 30, 235};
-        if (hovered) fill = unlocked ? Color{32, 54, 78, 245} : Color{22, 30, 44, 245};
-        DrawRectangleRounded(rect, 0.12f, 8, fill);
+        DrawCardFrame(rect, unlocked, isSelected, hovered, researchable, false, Color{104, 176, 250, 235});
+        DrawAircraftSilhouette({rect.x + 6.0f, rect.y + 19.0f, rect.width - 12.0f, 27.0f}, spec,
+                               unlocked ? Color{208, 226, 244, 228} : Color{154, 174, 196, 172});
+        int x = static_cast<int>(rect.x) + 7;
+        int nameFont = MeasureText(spec.name, 10) > static_cast<int>(rect.width) - 38 ? 9 : 10;
+        DrawText(FitText(spec.name, nameFont, rect.width - 38.0f).c_str(), x, static_cast<int>(rect.y) + 4, nameFont,
+                 unlocked ? RAYWHITE : Color{190, 202, 216, 255});
+        DrawBattleRatingBadge(rect.x + rect.width - 32.0f, rect.y + 4.0f, br, 9, 29.0f, 15.0f);
 
-        Color border = selected ? GOLD : (unlocked ? blueEdge : (researchable ? Color{70, 112, 172, 235} : Color{52, 62, 80, 255}));
-        DrawRectangleRoundedLines(rect, 0.12f, 8, border);
-        if (selected) DrawRectangleRoundedLines({rect.x - 2.0f, rect.y - 2.0f, rect.width + 4.0f, rect.height + 4.0f}, 0.12f, 8, GOLD);
-
-        int x = static_cast<int>(rect.x) + 8;
-        int y = static_cast<int>(rect.y) + 6;
-        Color nameColor = unlocked ? RAYWHITE : Color{125, 140, 158, 255};
-        // Long designations shrink to fit the compact card.
-        int nameFont = MeasureText(spec.name, 13) > static_cast<int>(rect.width) - 16 ? 10 : 13;
-        DrawText(spec.name, x, y, nameFont, nameColor);
-
-        const char* yearText = spec.fictional ? TextFormat("%d ALT", spec.year) : TextFormat("%d", spec.year);
-        DrawText(yearText, x, y + 20, 10, spec.fictional ? Color{230, 129, 59, 255} : Color{120, 156, 205, 220});
-
+        float costY = rect.y + rect.height - 18.0f;
         if (unlocked)
         {
-            DrawText("READY", x, static_cast<int>(rect.y + rect.height) - 18, 10, Color{95, 215, 120, 255});
+            DrawText("OWNED", x, static_cast<int>(costY), 10, Color{116, 226, 140, 255});
         }
-        else if (AircraftVariantOwner(index) >= 0)
+        else if (variantOwner >= 0)
         {
-            DrawText("FAMILY", x, static_cast<int>(rect.y + rect.height) - 18, 10, Color{150, 170, 200, 255});
+            DrawText("FAMILY", x, static_cast<int>(costY), 10, Color{152, 174, 204, 235});
         }
         else if (!researchable)
         {
-            DrawText("LOCKED", x, static_cast<int>(rect.y + rect.height) - 18, 10, Color{110, 116, 128, 255});
+            DrawText("LOCKED", x, static_cast<int>(costY), 10, Color{142, 152, 164, 220});
         }
         else
         {
-            DrawText(TextFormat("%d TM", GetAircraftUnlockCost(spec)), x, static_cast<int>(rect.y + rect.height) - 18, 10, Color{198, 170, 82, 255});
+            int cost = GetAircraftUnlockCost(spec);
+            Color costCol = thunderMetal >= cost ? Color{232, 212, 154, 255} : Color{176, 142, 110, 230};
+            DrawCostRow(rect.x + 7.0f, costY, TextFormat("%d", cost), 1, costCol);
         }
-
+        if (hovered)
+        {
+            tooltipShown = true;
+            tipSpec = &spec;
+            tipIndex = index;
+            tipUnlocked = unlocked;
+            tipResearchable = researchable;
+            tipCustom = false;
+            tipVariantOwner = variantOwner;
+        }
     }
 
-    // ---- The premium strip: a red column down the right edge, Red Diamonds
-    // only, in the War Thunder gift-machine style. ----
+    // ---- Premium strip: red diamond machines down the right edge of the tree. ----
     {
         float stripW = GetPremiumStripWidth(screenWidth);
         float stripX = GetTechTreeWidth(screenWidth) - stripW - 4.0f;
         const char* header = "PREMIUM";
-        DrawText(header, static_cast<int>(stripX + stripW*0.5f - MeasureText(header, 13)*0.5f),
-                 static_cast<int>(treeTop - treeScroll) - 2, 13, Color{235, 100, 110, 255});
-        DrawLine(static_cast<int>(stripX), static_cast<int>(treeTop - treeScroll) + 16, static_cast<int>(stripX + stripW), static_cast<int>(treeTop - treeScroll) + 16, Color{160, 60, 70, 160});
+        DrawText(header, static_cast<int>(stripX + stripW*0.5f - MeasureText(header, 12)*0.5f),
+                 static_cast<int>(treeTop) + 4, 12, Color{235, 100, 112, 240});
+        DrawLine(static_cast<int>(stripX) + 4, static_cast<int>(treeTop) + 22,
+                 static_cast<int>(stripX + stripW) - 4, static_cast<int>(treeTop) + 22, Color{160, 60, 70, 150});
     }
     for (int ci = 0; ci < kCustomSpecCount; ++ci)
     {
         int index = kCustomSpecBase + ci;
         const AircraftSpec& spec = GetAircraftSpec(index);
         Rectangle rect = GetCustomNodeRect(ci, screenWidth, screenHeight, treeScroll);
-        if (rect.y + rect.height < treeTop - 4.0f || rect.y > viewportBottom + 4.0f) continue;
+        if (rect.y + rect.height < treeTop || rect.y > viewportBottom) continue;
 
         bool unlocked = IsAircraftUnlocked(index, unlockedMask);
-        bool selected = index == selectedSpecIndex;
+        bool isSelected = index == safeSelected;
         bool hovered = CheckCollisionPointRec(mouse, rect);
-        Color fill = unlocked ? Color{56, 24, 28, 235} : Color{26, 14, 17, 235};
-        if (hovered) fill = unlocked ? Color{74, 34, 38, 245} : Color{40, 22, 26, 245};
-        DrawRectangleRounded(rect, 0.12f, 8, fill);
-        Color border = selected ? GOLD : Color{220, 70, 82, 230};
-        DrawRectangleRoundedLines(rect, 0.12f, 8, border);
-        if (selected) DrawRectangleRoundedLines({rect.x - 2.0f, rect.y - 2.0f, rect.width + 4.0f, rect.height + 4.0f}, 0.12f, 8, GOLD);
+        float br = GetAircraftBattleRating(index);
 
-        int x = static_cast<int>(rect.x) + 7;
-        int y = static_cast<int>(rect.y) + 5;
-        int nameFont = MeasureText(spec.name, 11) > static_cast<int>(rect.width) - 14 ? 9 : 11;
-        DrawText(spec.name, x, y, nameFont, unlocked ? RAYWHITE : Color{190, 140, 145, 255});
-        const AircraftSpec& base = GetAircraftSpec(kCustomVehicleBase[ci]);
-        DrawText(TextFormat("%s custom", base.name), x, y + 15, 8, Color{170, 120, 125, 200});
+        DrawCardFrame(rect, unlocked, isSelected, hovered, true, true, Color{226, 92, 104, 235});
+        DrawAircraftSilhouette({rect.x + 6.0f, rect.y + 19.0f, rect.width - 12.0f, 27.0f}, spec,
+                               Color{240, 190, 198, static_cast<unsigned char>(unlocked ? 225 : 165)});
+        int x = static_cast<int>(rect.x) + 6;
+        int nameFont = MeasureText(spec.name, 10) > static_cast<int>(rect.width) - 38 ? 9 : 10;
+        DrawText(FitText(spec.name, nameFont, rect.width - 38.0f).c_str(), x, static_cast<int>(rect.y) + 5, nameFont,
+                 unlocked ? RAYWHITE : Color{230, 186, 192, 255});
+        DrawBattleRatingBadge(rect.x + rect.width - 32.0f, rect.y + 4.0f, br, 9, 29.0f, 15.0f);
         if (unlocked)
-            DrawText("READY", x, static_cast<int>(rect.y + rect.height) - 15, 9, Color{95, 215, 120, 255});
+            DrawText("OWNED", x, static_cast<int>(rect.y + rect.height) - 18, 10, Color{116, 226, 140, 255});
         else
-            DrawText(TextFormat("%d RD", kCustomVehicleCost[ci]), x, static_cast<int>(rect.y + rect.height) - 15, 9, Color{240, 90, 100, 255});
+            DrawCostRow(rect.x + 7.0f, rect.y + rect.height - 18.0f, TextFormat("%d", kCustomVehicleCost[ci]), 2,
+                        Color{255, 150, 162, 255});
+        if (hovered)
+        {
+            tooltipShown = true;
+            tipSpec = &spec;
+            tipIndex = index;
+            tipUnlocked = unlocked;
+            tipResearchable = true;
+            tipCustom = true;
+            tipVariantOwner = -1;
+        }
     }
 
     EndScissorMode();
 
-    // Scrollbar for the much longer 1940s-1980s tree.
+    // Scrollbar
     float maxScroll = GetTechTreeMaxScroll(screenWidth, screenHeight);
     if (maxScroll > 1.0f)
     {
         float trackX = GetTechTreeWidth(screenWidth) - 9.0f;
-        DrawRectangle(static_cast<int>(trackX), static_cast<int>(treeTop), 5, static_cast<int>(viewportHeight), Color{255, 255, 255, 24});
-        float thumbHeight = std::max(34.0f, viewportHeight*viewportHeight/(viewportHeight + maxScroll));
+        DrawRectangle(static_cast<int>(trackX), static_cast<int>(treeTop), 5, static_cast<int>(viewportHeight), Color{255, 255, 255, 26});
+        float thumbHeight = std::max(32.0f, viewportHeight*viewportHeight/(viewportHeight + maxScroll));
         float thumbY = treeTop + (viewportHeight - thumbHeight)*(treeScroll/maxScroll);
         DrawRectangle(static_cast<int>(trackX), static_cast<int>(thumbY), 5, static_cast<int>(thumbHeight), Color{198, 170, 82, 210});
     }
 
-    // Selected aircraft sidebar: rotating hangar preview, statistics, and a
-    // proper armament breakdown instead of the old cramped bottom strip.
-    const AircraftSpec& selected = GetAircraftSpec(selectedSpecIndex);
-    bool selectedUnlocked = IsAircraftUnlocked(selectedSpecIndex, unlockedMask);
+    // ---- Selected aircraft sidebar: stats, armament, upgrades, ordnance. ----
     const ArmamentSpec& armament = selected.armament;
     Color nationColor = GetNationInterfaceColor(selected.nation);
     Rectangle sidebar = GetTechSidebarRect(screenWidth, screenHeight);
 
-    DrawRectangleRounded(sidebar, 0.045f, 8, Color{9, 16, 23, 235});
-    DrawRectangleRoundedLines(sidebar, 0.045f, 8, nationColor);
-    DrawRectangle(static_cast<int>(sidebar.x) + 1, static_cast<int>(sidebar.y) + 1, 5, static_cast<int>(sidebar.height) - 2,
+    DrawGlassPanel(sidebar, 0.045f, Color{nationColor.r, nationColor.g, nationColor.b, 185});
+    DrawRectangle(static_cast<int>(sidebar.x) + 1, static_cast<int>(sidebar.y) + 1, 4, static_cast<int>(sidebar.height) - 2,
                   selectedUnlocked ? nationColor : Color{88, 93, 96, 255});
 
-    int sideX = static_cast<int>(sidebar.x) + 22;
-    int sideY = static_cast<int>(sidebar.y) + 16;
-    int sideWidth = static_cast<int>(sidebar.width) - 38;
+    int sideX = static_cast<int>(sidebar.x) + 18;
+    int sideY = static_cast<int>(sidebar.y) + 12;
+    int sideWidth = static_cast<int>(sidebar.width) - 36;
 
-    DrawText(selected.name, sideX, sideY, 26, selectedUnlocked ? RAYWHITE : Color{145, 150, 152, 255});
+    DrawText(FitText(selected.name, 22, sidebar.width - 92.0f).c_str(), sideX, sideY, 22,
+             selectedUnlocked ? RAYWHITE : Color{158, 166, 176, 255});
+    DrawBattleRatingBadge(sidebar.x + sidebar.width - 62.0f, sidebar.y + 14.0f, selectedBr, 11, 46.0f, 20.0f);
+    const char* identity = TextFormat("%s  |  %d  |  %s", GetNationName(selected.nation), selected.year, selected.role);
+    DrawText(FitText(identity, 12, sidebar.width - 36.0f).c_str(), sideX, sideY + 26, 12, nationColor);
     const char* authenticity = selected.fictional ? "FICTIONAL ALT-HISTORY" : "HISTORICAL";
-    DrawText(TextFormat("%s  |  %d  |  %s", GetNationName(selected.nation), selected.year, authenticity),
-             sideX, sideY + 34, 14, selected.fictional ? Color{230, 129, 59, 255} : nationColor);
-    DrawText(TextFormat("%s  |  %s", selected.role, selected.propulsion == PropulsionType::Jet ? "JET" : "PISTON"),
-             sideX, sideY + 56, 13, Color{190, 198, 200, 215});
+    DrawText(TextFormat("%s  |  %s  |  TIER %d", authenticity, selected.propulsion == PropulsionType::Jet ? "JET" : "PISTON", selected.tier),
+             sideX, sideY + 42, 11, selected.fictional ? Color{230, 129, 59, 255} : Color{164, 176, 190, 220});
 
-    // Hangar preview viewport: the rotating aircraft is rendered offscreen in
-    // the menu loop because BeginMode3D always resets the viewport to the full
-    // window, which would escape any scissored sub-rectangle.
-    float previewHeight = std::min(sidebar.height*0.25f, 210.0f);
-    Rectangle previewRect = {sidebar.x + 14.0f, sidebar.y + 92.0f, sidebar.width - 28.0f, previewHeight};
-    Rectangle previewSource = {0.0f, 0.0f, static_cast<float>(previewTexture.width), -static_cast<float>(previewTexture.height)};
-    DrawTexturePro(previewTexture, previewSource, previewRect, {0.0f, 0.0f}, 0.0f, WHITE);
-    DrawRectangleLines(static_cast<int>(previewRect.x), static_cast<int>(previewRect.y),
-                       static_cast<int>(previewRect.width), static_cast<int>(previewRect.height), Color{120, 138, 142, 170});
-    DrawText("HANGAR PREVIEW", static_cast<int>(previewRect.x) + 8, static_cast<int>(previewRect.y) + 6, 11, Color{225, 232, 234, 200});
+    DrawText("PERFORMANCE", sideX, sideY + 64, 11, kAmber);
+    DrawMenuStatBar("SPEED", selected.speedFactor, sideX, sideY + 82, sideWidth, 0.75f, 2.45f);
+    DrawMenuStatBar("AGILITY", selected.agilityFactor, sideX, sideY + 102, sideWidth, 0.78f, 1.25f);
+    DrawMenuStatBar("ARMOR", selected.toughnessFactor, sideX, sideY + 122, sideWidth, 0.72f, 1.35f);
+    DrawMenuStatBar("FIREPOWER", selected.firepowerFactor, sideX, sideY + 142, sideWidth, 0.6f, 1.9f);
 
-    // Performance statistics.
-    int statsY = static_cast<int>(previewRect.y + previewRect.height) + 16;
-    DrawText("PERFORMANCE", sideX, statsY, 13, GOLD);
-    DrawMenuStatBar("SPEED", selected.speedFactor, sideX, statsY + 22, sideWidth, 0.75f, 2.45f);
-    DrawMenuStatBar("AGILITY", selected.agilityFactor, sideX, statsY + 46, sideWidth, 0.78f, 1.25f);
-    DrawMenuStatBar("ARMOR", selected.toughnessFactor, sideX, statsY + 70, sideWidth, 0.72f, 1.35f);
-    DrawMenuStatBar("FIREPOWER", selected.firepowerFactor, sideX, statsY + 94, sideWidth, 0.6f, 1.9f);
-
-    // Armament breakdown with gun and missile counts drawn as small icons.
-    int weaponsY = statsY + 128;
-    DrawText("ARMAMENT", sideX, weaponsY, 13, GOLD);
-    DrawText(armament.description, sideX, weaponsY + 22, 13, Color{220, 205, 155, 240});
-
-    int lineY = weaponsY + 48;
+    DrawText("ARMAMENT", sideX, sideY + 162, 11, kAmber);
+    DrawText(FitText(armament.description, 12, static_cast<float>(sideWidth)).c_str(), sideX, sideY + 180, 12,
+             Color{226, 212, 166, 240});
+    int lineY = sideY + 198;
     if (armament.machineGunCount > 0)
     {
-        for (int i = 0; i < std::min(armament.machineGunCount, 10); ++i)
-        {
-            DrawRectangle(sideX + 8 + i*7, lineY + 3, 3, 9, Color{235, 205, 120, 255});
-        }
-        DrawText(TextFormat("MACHINE GUNS   %dx   %.0f rpm   %.0f m/s", armament.machineGunCount,
-                            armament.machineGunRpm, armament.machineGunSpeed),
-                 sideX + 86, lineY, 12, Color{200, 208, 210, 225});
-        lineY += 20;
+        DrawRectangle(sideX, lineY + 2, 4, 9, Color{235, 205, 120, 255});
+        DrawText(TextFormat("MACHINE GUNS  %dx  %.0f rpm  %.0f m/s", armament.machineGunCount, armament.machineGunRpm, armament.machineGunSpeed),
+                 sideX + 11, lineY, 11, Color{200, 210, 218, 232});
+        lineY += 16;
     }
     if (armament.cannonCount > 0)
     {
-        for (int i = 0; i < std::min(armament.cannonCount, 10); ++i)
-        {
-            DrawRectangle(sideX + 8 + i*10, lineY + 2, 5, 11, Color{235, 150, 82, 255});
-        }
-        DrawText(TextFormat("CANNON   %dx   %.0f rpm   %.0f m/s", armament.cannonCount,
-                            armament.cannonRpm, armament.cannonSpeed),
-                 sideX + 86, lineY, 12, Color{200, 208, 210, 225});
-        lineY += 20;
+        DrawRectangle(sideX, lineY + 2, 5, 9, Color{235, 150, 82, 255});
+        DrawText(TextFormat("CANNON  %dx  %.0f rpm  %.0f m/s", armament.cannonCount, armament.cannonRpm, armament.cannonSpeed),
+                 sideX + 11, lineY, 11, Color{200, 210, 218, 232});
+        lineY += 16;
     }
     if (armament.missileCount > 0)
     {
-        for (int i = 0; i < std::min(armament.missileCount, 8); ++i)
-        {
-            int iconX = sideX + 8 + i*11;
-            DrawRectangle(iconX, lineY + 3, 4, 10, Color{144, 205, 235, 255});
-            DrawTriangle({static_cast<float>(iconX), static_cast<float>(lineY + 3)},
-                         {static_cast<float>(iconX + 4), static_cast<float>(lineY + 3)},
-                         {static_cast<float>(iconX + 2), static_cast<float>(lineY - 1)}, Color{144, 205, 235, 255});
-        }
-        DrawText(TextFormat("MISSILES   %dx   range %.1f km   %.0f m/s", armament.missileCount,
-                            armament.missileRange/1000.0f, armament.missileSpeed),
-                 sideX + 100, lineY, 12, Color{144, 205, 235, 235});
-        lineY += 20;
+        DrawRectangle(sideX, lineY + 3, 3, 8, Color{144, 205, 235, 255});
+        DrawTriangle({static_cast<float>(sideX), static_cast<float>(lineY + 3)},
+                     {static_cast<float>(sideX + 3), static_cast<float>(lineY + 3)},
+                     {static_cast<float>(sideX + 1.5f), static_cast<float>(lineY)}, Color{144, 205, 235, 255});
+        DrawText(TextFormat("MISSILES  %dx  range %.1f km  %.0f m/s", armament.missileCount, armament.missileRange/1000.0f, armament.missileSpeed),
+                 sideX + 11, lineY, 11, Color{154, 212, 240, 238});
+        lineY += 16;
     }
     if (armament.machineGunCount == 0 && armament.cannonCount == 0)
     {
-        DrawText("No fixed guns - external gun pod only", sideX, lineY, 12, Color{200, 208, 210, 200});
-        lineY += 20;
+        DrawText("No fixed guns - external gun pod only", sideX, lineY, 11, Color{200, 210, 218, 210});
     }
 
-    // ---- Fighter Upgrades workshop (fighter_upgrades column) ----
+    // ---- Fighter upgrades workshop ----
+    int upgradeY = sideY + 248;
+    DrawText("FIGHTER UPGRADES", sideX, upgradeY, 11, kAmber);
     if (selectedUnlocked)
     {
         static const char* fighterNames[5] = {"ENGINE", "AIRFRAME", "WEAPONS", "TACTICS", "SHIELD"};
-        Vector2 mpos = GetMousePosition();
-        // 2x2 grid flowing directly under the armament list: the sidebar has
-        // no room for four full-width rows, and caching the cells as they are
-        // drawn keeps the click handling in exact agreement with the pixels.
-        int upgradeY = lineY + 8;
-        DrawText("FIGHTER UPGRADES", sideX, upgradeY, 13, GOLD);
-        DrawText("engine spd  airframe turn+hp  weapons fire  tactics flares  shield +10%/lvl", sideX + 128, upgradeY + 2, 9, Color{130, 128, 116, 255});
-        upgradeY += 20;
+        int upgradeMask = AircraftUnlockBit(safeSelected);
         float cellWidth = (sideWidth - 8.0f)*0.5f;
         for (int line = 0; line < 5; ++line)
         {
             int gridX = line%2;
             int gridY = line/2;
             Rectangle cell = {static_cast<float>(sideX) + gridX*(cellWidth + 8.0f),
-                              static_cast<float>(upgradeY) + gridY*30.0f, cellWidth, 26.0f};
-            if (line == 4) cell.width = cellWidth*2.0f + 8.0f;  // shield row spans the full width: it is the headline upgrade
+                              static_cast<float>(upgradeY + 18) + gridY*27.0f, cellWidth, 24.0f};
+            if (line == 4) cell.width = sideWidth;
             s_fighterRects[line] = cell;
             int rx = static_cast<int>(cell.x);
             int ry = static_cast<int>(cell.y);
             int rw = static_cast<int>(cell.width);
-            int fLevel = g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
-            int fCost = GetFighterUpgradeCost(selectedSpecIndex, line);
+            int fLevel = g_fighterUpgrades[upgradeMask][line];
+            int fCost = GetFighterUpgradeCost(safeSelected, line);
             bool fMaxed = fLevel >= 3;
             bool fAffordable = !fMaxed && thunderMetal >= fCost;
-            bool fHover = CheckCollisionPointRec(mpos, cell);
-            DrawRectangle(rx, ry, rw, 26, fHover && fAffordable ? Color{52, 58, 38, 255} : Color{30, 34, 26, 255});
-            DrawRectangleLines(rx, ry, rw, 26, fAffordable ? Color{150, 170, 100, 255} : Color{80, 84, 70, 255});
-            DrawText(fighterNames[line], rx + 7, ry + 3, 11, fAffordable ? Color{230, 230, 205, 255} : Color{150, 150, 140, 255});
+            bool fHover = CheckCollisionPointRec(mouse, cell);
+            DrawRectangleRounded(cell, 0.14f, 6, fHover && fAffordable ? Color{48, 58, 38, 240} : Color{26, 32, 34, 225});
+            DrawRectangleRoundedLinesEx(cell, 0.14f, 6, 1.0f, fAffordable ? Color{142, 168, 100, 230} : Color{74, 84, 88, 190});
+            DrawText(fighterNames[line], rx + 7, ry + 5, 10, fAffordable ? Color{232, 234, 212, 255} : Color{154, 160, 158, 240});
             for (int p = 0; p < 3; ++p)
-                DrawRectangle(rx + 7 + p*12, ry + 16, 9, 6, p < fLevel ? Color{255, 200, 90, 255} : Color{64, 64, 58, 255});
+                DrawRectangle(rx + 7 + p*11, ry + 16, 8, 4, p < fLevel ? Color{255, 200, 90, 255} : Color{58, 64, 66, 255});
             const char* fCostText = fMaxed ? "MAX" : TextFormat("%d", fCost);
-            DrawText(fCostText, rx + rw - MeasureText(fCostText, 12) - 7, ry + 7, 12,
-                     fMaxed ? Color{255, 200, 90, 255} : (fAffordable ? GOLD : Color{150, 110, 80, 255}));
+            DrawText(fCostText, rx + rw - MeasureText(fCostText, 11) - 7, ry + 6, 11,
+                     fMaxed ? Color{255, 200, 90, 255} : (fAffordable ? GOLD : Color{150, 118, 92, 235}));
         }
-        lineY = upgradeY + 92;
+    }
+    else
+    {
+        DrawText("UNLOCK THIS VEHICLE TO ACCESS UPGRADES", sideX, upgradeY + 22, 11, Color{142, 154, 168, 220});
+        for (int line = 0; line < 5; ++line) s_fighterRects[line] = {};
     }
 
     // ---- Ordnance shop (account-wide stockpile, cloud-persisted) ----
-    // Flows directly under the workshop content, cells cached for the clicks.
+    int ordnanceY = sideY + 356;
+    DrawText("ORDNANCE", sideX, ordnanceY, 11, kAmber);
     {
-        Vector2 mpos = GetMousePosition();
-        DrawText("ORDNANCE", sideX, lineY + 4, 13, GOLD);
         float cellWidth = (sideWidth - 8.0f)*0.5f;
         for (int line = 0; line < 2; ++line)
         {
             Rectangle cell = {static_cast<float>(sideX) + line*(cellWidth + 8.0f),
-                              static_cast<float>(lineY) + 24.0f, cellWidth, 26.0f};
+                              static_cast<float>(ordnanceY + 18), cellWidth, 26.0f};
             s_ordnanceRects[line] = cell;
             int rx = static_cast<int>(cell.x);
             int ry = static_cast<int>(cell.y);
@@ -875,103 +1378,127 @@ void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, 
             int packSize = bombs ? kBombPackSize : kRocketPackSize;
             int cost = bombs ? kBombPackCost : kRocketPackCost;
             bool affordable = thunderMetal >= cost;
-            bool hover = CheckCollisionPointRec(mpos, cell);
-            DrawRectangle(rx, ry, rw, 26, hover && affordable ? Color{58, 48, 30, 255} : Color{34, 30, 24, 255});
-            DrawRectangleLines(rx, ry, rw, 26, affordable ? Color{190, 150, 90, 255} : Color{86, 78, 66, 255});
-            const char* ordnanceName = bombs ? "BOMB x" : "RKT x";
-            DrawText(TextFormat("%s%d", ordnanceName, stock), rx + 7, ry + 3, 11,
-                     stock > 0 ? Color{255, 200, 110, 255} : Color{150, 142, 128, 255});
-            const char* costText = TextFormat("+%d/%dTM", packSize, cost);
-            DrawText(costText, rx + 7, ry + 15, 10, affordable ? GOLD : Color{150, 110, 80, 255});
+            bool hover = CheckCollisionPointRec(mouse, cell);
+            DrawRectangleRounded(cell, 0.14f, 6, hover && affordable ? Color{56, 46, 30, 240} : Color{30, 28, 26, 225});
+            DrawRectangleRoundedLinesEx(cell, 0.14f, 6, 1.0f, affordable ? Color{186, 148, 90, 230} : Color{84, 78, 68, 190});
+            DrawText(TextFormat("%s x%d", bombs ? "BOMB" : "ROCKET", stock), rx + 7, ry + 4, 10,
+                     stock > 0 ? Color{255, 202, 112, 255} : Color{152, 146, 134, 235});
+            const char* costText = TextFormat("+%d / %d TM", packSize, cost);
+            DrawText(costText, rx + rw - MeasureText(costText, 10) - 7, ry + 5, 10,
+                     affordable ? GOLD : Color{150, 118, 88, 235});
         }
     }
 
-    // Status line just above the start button.
-    Rectangle startButton = GetStartButtonRect(screenWidth, screenHeight);
-    int variantOwner = AircraftVariantOwner(selectedSpecIndex);
-    if (!selectedUnlocked && variantOwner >= 0)
+    // ---- Research / status / LAN buttons near the bottom of the sidebar ----
+    int variantOwner = AircraftVariantOwner(safeSelected);
+    Rectangle researchButton = GetResearchButtonRect(screenWidth, screenHeight);
+    bool researchHovered = CheckCollisionPointRec(mouse, researchButton);
+    if (selectedUnlocked)
     {
-        // Family variants are never purchased directly: they unlock together
-        // with their primary. Point the player at the primary instead.
-        const char* ownerName = GetAircraftSpec(variantOwner).name;
-        DrawText(TextFormat("VARIANT - INCLUDED WITH %s", ownerName),
-                 sideX, static_cast<int>(startButton.y) - 74, 14, Color{150, 170, 200, 255});
+        DrawText("MACHINE READY - OWNED", sideX, static_cast<int>(researchButton.y) - 22, 12, Color{116, 226, 140, 255});
+        DrawRectangleRounded(researchButton, 0.16f, 8, Color{34, 48, 38, 235});
+        DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.0f, Color{92, 132, 100, 200});
+        const char* ownedText = "OWNED - READY TO BATTLE";
+        DrawText(ownedText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(ownedText, 13)*0.5f),
+                 static_cast<int>(researchButton.y) + 11, 13, Color{150, 196, 160, 255});
     }
-    else if (!selectedUnlocked && IsCustomVehicle(selectedSpecIndex))
+    else if (variantOwner >= 0)
     {
-        int rdCost = kCustomVehicleCost[selectedSpecIndex - kCustomSpecBase];
+        const char* ownerName = GetAircraftSpec(variantOwner).name;
+        DrawText(FitText(TextFormat("VARIANT - INCLUDED WITH %s", ownerName), 12, sidebar.width - 36.0f).c_str(),
+                 sideX, static_cast<int>(researchButton.y) - 22, 12, Color{156, 176, 206, 255});
+        DrawRectangleRounded(researchButton, 0.16f, 8, Color{34, 40, 50, 230});
+        DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.0f, Color{92, 104, 120, 200});
+        const char* familyText = "FAMILY VARIANT";
+        DrawText(familyText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(familyText, 13)*0.5f),
+                 static_cast<int>(researchButton.y) + 11, 13, Color{156, 170, 190, 235});
+    }
+    else if (IsCustomVehicle(safeSelected))
+    {
+        int rdCost = kCustomVehicleCost[safeSelected - kCustomSpecBase];
         bool affordable = g_redDiamonds >= rdCost;
         DrawText(TextFormat("CUSTOM PRICE: %d RED DIAMONDS", rdCost),
-                 sideX, static_cast<int>(startButton.y) - 74, 14, affordable ? Color{230, 90, 100, 255} : Color{220, 105, 76, 255});
-        Rectangle researchButton = GetResearchButtonRect(screenWidth, screenHeight);
-        bool researchHovered = CheckCollisionPointRec(mouse, researchButton);
-        Color researchFill = affordable ? (researchHovered ? Color{150, 52, 60, 255} : Color{112, 36, 42, 255}) : Color{58, 62, 64, 255};
+                 sideX, static_cast<int>(researchButton.y) - 22, 12,
+                 affordable ? Color{250, 130, 140, 255} : Color{224, 112, 86, 255});
+        Color researchFill = affordable ? (researchHovered ? Color{150, 52, 60, 255} : Color{112, 36, 42, 255}) : Color{54, 58, 62, 225};
         DrawRectangleRounded(researchButton, 0.16f, 8, researchFill);
-        DrawRectangleRoundedLines(researchButton, 0.16f, 8, affordable ? Color{230, 90, 100, 255} : Color{100, 104, 105, 255});
+        DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.2f, affordable ? Color{236, 96, 110, 255} : Color{98, 102, 108, 200});
         const char* researchText = affordable ? "BUY CUSTOM" : "NOT ENOUGH RD";
-        DrawText(researchText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(researchText, 16)*0.5f),
-                 static_cast<int>(researchButton.y) + 8, 16, affordable ? RAYWHITE : Color{145, 148, 150, 255});
+        DrawText(researchText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(researchText, 15)*0.5f),
+                 static_cast<int>(researchButton.y) + 10, 15, affordable ? RAYWHITE : Color{150, 154, 158, 255});
     }
-    else if (!selectedUnlocked)
+    else
     {
         int cost = GetAircraftUnlockCost(selected);
         bool affordable = thunderMetal >= cost;
-        bool parentReady = CanResearchAircraft(selectedSpecIndex, unlockedMask);
-        Rectangle researchButton = GetResearchButtonRect(screenWidth, screenHeight);
-        bool researchHovered = CheckCollisionPointRec(mouse, researchButton);
+        bool parentReady = CanResearchAircraft(safeSelected, unlockedMask);
         if (!parentReady)
         {
-            // War Thunder line rule: the machine feeding this one comes first.
-            int pa = kAircraftTreeParent1[selectedSpecIndex];
-            int pb = kAircraftTreeParent2[selectedSpecIndex];
+            int pa = kAircraftTreeParent1[safeSelected];
+            int pb = kAircraftTreeParent2[safeSelected];
             int needed = pa >= 0 ? pa : pb;
             const char* parentName = needed >= 0 ? GetAircraftSpec(needed).name : "the parent";
-            DrawText(TextFormat("REQUIRES: %s", parentName),
-                     sideX, static_cast<int>(startButton.y) - 74, 14, Color{220, 105, 76, 255});
-            DrawRectangleRounded(researchButton, 0.16f, 8, Color{48, 50, 54, 255});
-            DrawRectangleRoundedLines(researchButton, 0.16f, 8, Color{90, 94, 98, 255});
+            DrawText(FitText(TextFormat("REQUIRES: %s", parentName), 12, sidebar.width - 36.0f).c_str(),
+                     sideX, static_cast<int>(researchButton.y) - 22, 12, Color{224, 112, 86, 255});
+            DrawRectangleRounded(researchButton, 0.16f, 8, Color{48, 50, 54, 225});
+            DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.0f, Color{92, 96, 100, 200});
             const char* lockedText = "PARENT FIRST";
-            DrawText(lockedText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(lockedText, 16)*0.5f),
-                     static_cast<int>(researchButton.y) + 8, 16, Color{140, 144, 148, 255});
+            DrawText(lockedText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(lockedText, 15)*0.5f),
+                     static_cast<int>(researchButton.y) + 10, 15, Color{144, 148, 152, 255});
         }
         else
         {
             DrawText(TextFormat("RESEARCH COST: %d TM", cost),
-                     sideX, static_cast<int>(startButton.y) - 74, 14, affordable ? GOLD : Color{220, 105, 76, 255});
-            Color researchFill = affordable ? (researchHovered ? Color{150, 122, 48, 255} : Color{112, 90, 34, 255}) : Color{58, 62, 64, 255};
+                     sideX, static_cast<int>(researchButton.y) - 22, 12,
+                     affordable ? GOLD : Color{224, 112, 86, 255});
+            Color researchFill = affordable ? (researchHovered ? Color{152, 122, 46, 255} : Color{112, 88, 32, 255}) : Color{54, 58, 62, 225};
             DrawRectangleRounded(researchButton, 0.16f, 8, researchFill);
-            DrawRectangleRoundedLines(researchButton, 0.16f, 8, affordable ? GOLD : Color{100, 104, 105, 255});
+            DrawRectangleRoundedLinesEx(researchButton, 0.16f, 8, 1.2f, affordable ? kAmber : Color{98, 102, 108, 200});
             const char* researchText = affordable ? "RESEARCH" : "NOT ENOUGH TM";
-            DrawText(researchText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(researchText, 16)*0.5f),
-                     static_cast<int>(researchButton.y) + 8, 16, affordable ? RAYWHITE : Color{145, 148, 150, 255});
+            DrawText(researchText, static_cast<int>(researchButton.x + researchButton.width*0.5f - MeasureText(researchText, 15)*0.5f),
+                     static_cast<int>(researchButton.y) + 10, 15, affordable ? RAYWHITE : Color{150, 154, 158, 255});
         }
     }
-
-    bool startHovered = CheckCollisionPointRec(mouse, startButton);
-    Color buttonColor = selectedUnlocked ? (startHovered ? Color{74, 139, 83, 255} : Color{48, 103, 62, 255}) : Color{58, 62, 64, 255};
-    DrawRectangleRounded(startButton, 0.16f, 8, buttonColor);
-    DrawRectangleRoundedLines(startButton, 0.16f, 8, selectedUnlocked ? Color{125, 224, 133, 255} : Color{100, 104, 105, 255});
-    const char* startText = selectedUnlocked ? "START SORTIE" : "AIRCRAFT LOCKED";
-    DrawText(startText, static_cast<int>(startButton.x + startButton.width*0.5f - MeasureText(startText, 20)*0.5f),
-             static_cast<int>(startButton.y) + 13, 20, selectedUnlocked ? RAYWHITE : Color{145, 148, 150, 255});
 
     if (selectedUnlocked)
     {
         Rectangle lanButton = GetLanTreeButtonRect(screenWidth, screenHeight);
         bool lanHovered = CheckCollisionPointRec(mouse, lanButton);
-        DrawRectangleRounded(lanButton, 0.16f, 8, lanHovered ? Color{58, 96, 128, 255} : Color{34, 62, 90, 255});
-        DrawRectangleRoundedLines(lanButton, 0.16f, 8, Color{110, 170, 225, 255});
+        DrawRectangleRounded(lanButton, 0.16f, 8, lanHovered ? Color{58, 96, 128, 240} : Color{34, 62, 90, 225});
+        DrawRectangleRoundedLinesEx(lanButton, 0.16f, 8, 1.2f, Color{110, 170, 225, 230});
         const char* lanText = "LAN LOBBY";
-        DrawText(lanText, static_cast<int>(lanButton.x + lanButton.width*0.5f - MeasureText(lanText, 16)*0.5f),
-                 static_cast<int>(lanButton.y) + 9, 16, RAYWHITE);
+        DrawText(lanText, static_cast<int>(lanButton.x + lanButton.width*0.5f - MeasureText(lanText, 15)*0.5f),
+                 static_cast<int>(lanButton.y) + 11, 15, RAYWHITE);
     }
 
-    // Browsing hints in the tree footer area.
-    DrawText("Arrows / mouse: browse   |   R or RESEARCH button: unlock   |   Enter: start sortie   |   Esc: back to nations",
-             24, screenHeight - 22, 12, Color{150, 160, 162, 200});
+    DrawCrewLineupBar(screenWidth, screenHeight, selected.name, selectedBr, nationColor, selectedUnlocked, false);
+
+    if (tooltipShown && tipSpec && tipIndex >= 0)
+    {
+        const char* action = "LOCKED";
+        if (tipUnlocked) action = "OWNED - ENTER TO BATTLE";
+        else if (tipVariantOwner >= 0) action = TextFormat("INCLUDED WITH %s", GetAircraftSpec(tipVariantOwner).name);
+        else if (tipCustom)
+        {
+            int rdCost = kCustomVehicleCost[tipIndex - kCustomSpecBase];
+            action = g_redDiamonds >= rdCost ? TextFormat("BUY CUSTOM - R  |  %d RD", rdCost) : TextFormat("NEED %d RD", rdCost);
+        }
+        else if (!tipResearchable) action = "LOCKED - RESEARCH PARENT FIRST";
+        else
+        {
+            int cost = GetAircraftUnlockCost(*tipSpec);
+            action = thunderMetal >= cost ? TextFormat("RESEARCH - R  |  %d TM", cost) : TextFormat("NEED %d TM", cost);
+        }
+        Color tipAccent = tipCustom ? Color{230, 92, 104, 255} : GetNationInterfaceColor(tipSpec->nation);
+        const char* subLine = TextFormat("%s  |  %d  |  %s", GetNationName(tipSpec->nation), tipSpec->year, tipSpec->role);
+        const char* line1 = TextFormat("Armament: %s", tipSpec->armament.description);
+        const char* line2 = TextFormat("Speed %.0f km/h  |  Armour %d%%  |  Agility %.2f",
+                                       tipSpec->speedFactor*320.0f, static_cast<int>(tipSpec->toughnessFactor*100.0f),
+                                       tipSpec->agilityFactor);
+        DrawTooltipBox(screenWidth, screenHeight, mouse, tipSpec->name, GetAircraftBattleRating(tipIndex),
+                       tipAccent, subLine, line1, line2, action);
+    }
 }
-
-
 
 void DrawLanLobby(int screenWidth, int screenHeight, const LanSession& lan, int selectedSpecIndex, bool choosingRole)
 {
@@ -1238,7 +1765,7 @@ Rectangle GetFighterUpgradeButtonRect(int screenWidth, int screenHeight, int lin
 {
     (void)screenWidth;
     (void)screenHeight;
-    if (line < 0 || line > 3) return {};
+    if (line < 0 || line > 4) return {};
     return s_fighterRects[line];
 }
 

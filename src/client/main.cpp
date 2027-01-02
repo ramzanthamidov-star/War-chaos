@@ -8,6 +8,7 @@
 #endif
 
 float g_rescueFade = 0.0f;
+bool g_wcHangarShadowSkip = false;
 
 #if defined(__APPLE__)
 extern "C" void MacForceActivation();
@@ -100,6 +101,7 @@ int main(int argc, char** argv)
     bool takeoffTestMode = false;
     bool lanHostTestMode = false;
     bool lanJoinTestMode = false;
+    bool previewArgument = false;
     std::string lanJoinTestAddress = "127.0.0.1";
     bool aircraftArgumentGiven = false;
     int initialSpecIndex = 0;
@@ -211,6 +213,7 @@ int main(int argc, char** argv)
             screenshotMode = true;
             menuTestMode = true;
         }
+        if (argument == "--preview-mode") previewArgument = true;
         if (argument == "--login-test")
         {
             screenshotMode = true;
@@ -400,6 +403,26 @@ int main(int argc, char** argv)
         if (std::string(argv[i]) == "--closeup") tankCloseup = true;
     }
     int selectedTankRow = 0;
+    if (tankSpecOverride >= 0)
+    {
+        // `--tank-spec=N` doubles as a menu test selector: open the menu on
+        // the requested vehicle's nation and highlight its card.
+        const TankSpec& overrideSpec = GetTankSpec(tankSpecOverride);
+        menuNation = static_cast<int>(overrideSpec.nation);
+        if (IsCustomVehicle(tankSpecOverride) && tankSpecOverride >= kPremiumTankBase)
+        {
+            selectedTankRow = kNationTankTreeSize + (tankSpecOverride - kPremiumTankBase);
+        }
+        else
+        {
+            int tree[kNationTankTreeSize];
+            GetNationTankTreeIndices(overrideSpec.nation, tree);
+            for (int i = 0; i < kNationTankTreeSize; ++i)
+            {
+                if (tree[i] == tankSpecOverride) { selectedTankRow = i; break; }
+            }
+        }
+    }
     int lobbySpecIndex = 0;
     Nation lobbyNation = Nation::Britain;
     std::vector<Tank> tanks;
@@ -1052,8 +1075,6 @@ int main(int argc, char** argv)
         });
     }
 
-    RenderTexture2D previewTarget = LoadRenderTexture(560, 330);
-
     // The pixel-art logo doubles as the window icon and the menu emblem.
     // Logo: the painted artwork (tank firing a missile at a fighter, WAR
     // CHAOS stencilled on the missile body — tools/generate_logo.py) when it
@@ -1093,10 +1114,294 @@ int main(int argc, char** argv)
     float tankTreeScroll = 0.0f;
     int score = 0;
 
-    // Rotating hangar-preview aircraft shown in the menu sidebar.
+    // Live full-screen hangar vehicle shown behind the tech-tree / tank-select UI.
     Aircraft previewCraft;
     int previewSpecIndex = -1;
-    float previewYaw = 0.6f;
+    Tank previewTank;
+    int previewTankSpecIndex = -1;
+    bool previewMode = previewArgument;
+    float previewOrbitYaw = 0.55f;
+    float previewOrbitPitch = 0.30f;
+    float previewOrbitZoom = 1.0f;
+    int locDynLightCount = GetShaderLocation(worldShader, "dynLightCount");
+    int locHangarTankCamo = GetShaderLocation(worldShader, "tankCamo");
+    int locHangarDetail = GetShaderLocation(worldShader, "detailAmount");
+    int locHangarTread = GetShaderLocation(worldShader, "treadActive");
+
+    // Full-screen lit hangar backdrop: a runway apron with a circular display
+    // pad, perimeter floodlights, distant hangars and the selected vehicle.
+    // It renders straight to the default framebuffer behind the glass UI.
+    auto renderHangarBackdrop = [&](bool armourScene)
+    {
+        int sw = GetScreenWidth();
+        int sh = GetScreenHeight();
+        float now = static_cast<float>(GetTime());
+
+        rlDrawRenderBatchActive();
+        rlSetTexture(0);
+        ClearBackground({8, 10, 16, 255});
+        DrawRectangleGradientV(0, 0, sw, sh*0.46f, Color{9, 14, 27, 255}, Color{48, 41, 54, 255});
+        DrawRectangleGradientV(0, static_cast<int>(sh*0.24f), sw, static_cast<int>(sh*0.16f),
+                               Color{214, 126, 66, 0}, Color{214, 126, 66, 30});
+        DrawRectangleGradientV(0, static_cast<int>(sh*0.40f), sw, static_cast<int>(sh*0.20f),
+                               Color{214, 126, 66, 26}, Color{214, 126, 66, 0});
+        DrawRectangleGradientV(0, static_cast<int>(sh*0.46f), sw, sh - static_cast<int>(sh*0.46f),
+                               Color{36, 32, 40, 255}, Color{8, 10, 15, 255});
+
+        float baseDist = armourScene ? 16.4f : 17.4f;
+        float targetY = armourScene ? 1.15f : 1.55f;
+        float dist = baseDist*previewOrbitZoom*(previewMode ? 1.0f : 1.08f);
+        float cosPitch = cosf(previewOrbitPitch);
+        Camera3D cam = {};
+        cam.position = {
+            sinf(previewOrbitYaw)*cosPitch*dist,
+            targetY + sinf(previewOrbitPitch)*dist,
+            cosf(previewOrbitYaw)*cosPitch*dist
+        };
+        cam.target = {0.0f, targetY, 0.0f};
+        cam.up = {0.0f, 1.0f, 0.0f};
+        cam.fovy = 38.0f;
+        cam.projection = CAMERA_PERSPECTIVE;
+
+        Vector3 hSunDir = {-0.38f, 0.46f, 0.80f};
+        hSunDir = SafeNormalize(hSunDir, {0.0f, 1.0f, 0.0f});
+        Vector3 hSunCol = {1.00f, 0.83f, 0.64f};
+        Vector3 hSkyAmb = {0.44f, 0.50f, 0.66f};
+        Vector3 hGroundAmb = {0.28f, 0.24f, 0.21f};
+        Vector3 hFogCol = {0.11f, 0.11f, 0.15f};
+        float hFogDensity = 0.0060f;
+        float hSpec = 0.60f;
+        float hGroundAdjust = 0.0f;
+        SetShaderValue(worldShader, locSunDir, &hSunDir, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locSunColor, &hSunCol, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locSkyAmb, &hSkyAmb, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locGroundAmb, &hGroundAmb, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locFogColor, &hFogCol, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locFogDensity, &hFogDensity, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, locSpec, &hSpec, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, locGroundAdjust, &hGroundAdjust, SHADER_UNIFORM_FLOAT);
+        if (locDynLightCount >= 0)
+        {
+            int zeroLights = 0;
+            SetShaderValue(worldShader, locDynLightCount, &zeroLights, SHADER_UNIFORM_INT);
+        }
+        // Tank passes leave these per-draw uniforms dirty; clear them so the
+        // pad and hangars don't inherit armour paint or tread detail.
+        if (locHangarTankCamo >= 0)
+        {
+            float tzero = 0.0f;
+            SetShaderValue(worldShader, locHangarTankCamo, &tzero, SHADER_UNIFORM_FLOAT);
+            if (locHangarDetail >= 0) SetShaderValue(worldShader, locHangarDetail, &tzero, SHADER_UNIFORM_FLOAT);
+            if (locHangarTread >= 0) SetShaderValue(worldShader, locHangarTread, &tzero, SHADER_UNIFORM_FLOAT);
+        }
+        SetShaderValue(worldShader, locViewPos, &cam.position, SHADER_UNIFORM_VEC3);
+        SunShadowsClearActive(worldShader);
+        if (g_locRimBoost >= 0)
+        {
+            float rimPad = 0.10f;
+            SetShaderValue(worldShader, g_locRimBoost, &rimPad, SHADER_UNIFORM_FLOAT);
+        }
+
+        g_wcHangarShadowSkip = true;
+        BeginShaderMode(worldShader);
+        g_cameraPosition = cam.position;
+        BeginMode3D(cam);
+
+        // ---- Airfield apron, runway and circular display pad ----
+        DrawCubeV({0.0f, -0.56f, 0.0f}, {420.0f, 0.30f, 420.0f}, {34, 36, 42, 255});
+        DrawCubeV({0.0f, -0.38f, -88.0f}, {27.0f, 0.04f, 186.0f}, {45, 48, 55, 255});
+        DrawCubeV({-12.8f, -0.345f, -88.0f}, {0.55f, 0.02f, 186.0f}, {120, 122, 126, 255});
+        DrawCubeV({12.8f, -0.345f, -88.0f}, {0.55f, 0.02f, 186.0f}, {120, 122, 126, 255});
+        for (int d = 0; d < 21; ++d)
+            DrawCubeV({0.0f, -0.345f, -170.0f + d*10.0f}, {0.58f, 0.02f, 4.4f}, {178, 174, 158, 255});
+
+        DrawCylinder({0.0f, -0.42f, 0.0f}, 13.0f, 13.0f, 0.38f, 48, {47, 50, 57, 255});
+        DrawCylinder({0.0f, -0.045f, 0.0f}, 8.40f, 8.40f, 0.05f, 48, {170, 126, 52, 255});
+        DrawCylinder({0.0f, 0.0f, 0.0f}, 8.05f, 8.05f, 0.055f, 48, {56, 59, 66, 255});
+        DrawCylinder({0.0f, 0.05f, 0.0f}, 3.10f, 3.10f, 0.03f, 40, {172, 128, 52, 255});
+        DrawCylinder({0.0f, 0.065f, 0.0f}, 2.76f, 2.76f, 0.03f, 40, {48, 51, 58, 255});
+        for (int h = 0; h < 18; ++h)
+        {
+            float ang = h*2.0f*PI/18.0f;
+            rlPushMatrix();
+            rlTranslatef(sinf(ang)*7.25f, 0.065f, cosf(ang)*7.25f);
+            rlRotatef(ang*RAD2DEG, 0.0f, 1.0f, 0.0f);
+            DrawCubeV({0.0f, 0.0f, 0.0f}, {1.35f, 0.035f, 0.24f}, {188, 138, 56, 255});
+            rlPopMatrix();
+        }
+
+        // ---- Distant hangars and control tower around the perimeter ----
+        auto drawHangar = [&](Vector3 pos, float width, float height, float depth)
+        {
+            float yaw = atan2f(-pos.x, -pos.z)*RAD2DEG;
+            rlPushMatrix();
+            rlTranslatef(pos.x, 0.0f, pos.z);
+            rlRotatef(yaw, 0.0f, 1.0f, 0.0f);
+            DrawCubeV({0.0f, height*0.5f - 0.4f, 0.0f}, {width, height, depth}, {41, 45, 55, 255});
+            DrawCubeV({0.0f, height*0.92f, 0.0f}, {width*0.90f, height*0.20f, depth*0.90f}, {52, 57, 70, 255});
+            DrawCubeV({0.0f, height*0.36f, depth*0.503f}, {width*0.72f, height*0.46f, 0.15f}, {72, 58, 38, 255});
+            DrawCubeV({0.0f, height*0.56f, depth*0.515f}, {width*0.68f, height*0.035f, 0.10f}, {226, 176, 96, 255});
+            DrawCubeV({0.0f, height*0.24f, depth*0.515f}, {width*0.68f, height*0.035f, 0.10f}, {226, 176, 96, 255});
+            rlPopMatrix();
+        };
+        drawHangar({-45.0f, 0.0f, -52.0f}, 38.0f, 9.5f, 22.0f);
+        drawHangar({48.0f, 0.0f, -60.0f}, 32.0f, 8.2f, 20.0f);
+        drawHangar({-64.0f, 0.0f, 35.0f}, 30.0f, 8.0f, 20.0f);
+        drawHangar({66.0f, 0.0f, 46.0f}, 34.0f, 8.6f, 20.0f);
+        // Control tower
+        {
+            float tx = 15.0f, tz = -66.0f;
+            DrawCubeV({tx, 5.6f, tz}, {5.0f, 12.0f, 5.0f}, {44, 48, 58, 255});
+            DrawCubeV({tx, 12.4f, tz}, {8.0f, 2.6f, 8.0f}, {56, 62, 76, 255});
+            DrawCubeV({tx, 12.4f, tz + 4.06f}, {7.0f, 1.15f, 0.12f}, {232, 190, 118, 255});
+            DrawCubeV({tx, 17.8f, tz}, {0.42f, 6.0f, 0.42f}, {54, 58, 68, 255});
+        }
+        // Fuel farm tanks
+        for (int tankI = 0; tankI < 3; ++tankI)
+        {
+            float bx = -28.0f + tankI*9.0f;
+            float bz = -66.0f;
+            DrawCylinder({bx, 0.0f, bz}, 4.0f, 4.0f, 5.2f, 20, {49, 53, 62, 255});
+            DrawCylinder({bx, 5.2f, bz}, 4.0f, 2.4f, 0.9f, 20, {58, 63, 74, 255});
+        }
+        // Floodlight masts
+        for (int mast = 0; mast < 4; ++mast)
+        {
+            float ang = 0.62f + mast*(PI*0.5f);
+            Vector3 base = {sinf(ang)*21.0f, 0.0f, cosf(ang)*21.0f};
+            Vector3 head = {sinf(ang)*19.8f, 8.6f, cosf(ang)*19.8f};
+            DrawCylinder({base.x, -0.35f, base.z}, 0.16f, 0.10f, 8.9f, 8, {38, 41, 49, 255});
+            DrawCubeV({head.x, head.y, head.z}, {1.5f, 0.28f, 0.55f}, {64, 68, 78, 255});
+        }
+
+        // ---- The selected machine ----
+        // Flush the pad/hangar geometry first: rim boost and tank per-draw
+        // camo uniforms are set per object and would otherwise bleed into the
+        // queued backdrop batch.
+        rlDrawRenderBatchActive();
+        if (g_locRimBoost >= 0)
+        {
+            float rimVehicle = 0.42f;
+            SetShaderValue(worldShader, g_locRimBoost, &rimVehicle, SHADER_UNIFORM_FLOAT);
+        }
+        if (armourScene)
+        {
+            DrawTankVehicle(previewTank);
+        }
+        else
+        {
+            DrawAircraft(previewCraft);
+        }
+        rlDrawRenderBatchActive();
+        if (g_locRimBoost >= 0)
+        {
+            float rimLow = 0.25f;
+            SetShaderValue(worldShader, g_locRimBoost, &rimLow, SHADER_UNIFORM_FLOAT);
+        }
+        EndMode3D();
+        EndShaderMode();
+        g_wcHangarShadowSkip = false;
+        if (locHangarTankCamo >= 0)
+        {
+            float tzero = 0.0f;
+            SetShaderValue(worldShader, locHangarTankCamo, &tzero, SHADER_UNIFORM_FLOAT);
+            if (locHangarDetail >= 0) SetShaderValue(worldShader, locHangarDetail, &tzero, SHADER_UNIFORM_FLOAT);
+            if (locHangarTread >= 0) SetShaderValue(worldShader, locHangarTread, &tzero, SHADER_UNIFORM_FLOAT);
+        }
+
+        // Soft contact shadow in the default shader (the world shader's
+        // lighting turns the alpha disc opaque).
+        auto drawSoftShadow = [&](Vector3 pos, float sw, float sl, float yawRad, float density)
+        {
+            rlDrawRenderBatchActive();
+            rlPushMatrix();
+            rlTranslatef(pos.x, pos.y, pos.z);
+            rlRotatef(yawRad*RAD2DEG, 0.0f, 1.0f, 0.0f);
+            rlScalef(sw, 1.0f, sl);
+            for (int layer = 0; layer < 24; ++layer)
+            {
+                float t = static_cast<float>(layer)/23.0f;
+                float rad = 0.60f - t*0.50f;
+                unsigned char a = static_cast<unsigned char>(6.5f*density);
+                DrawCylinder({0.0f, 0.0004f*layer, 0.0f}, rad, rad, 0.002f, 32, Color{4, 5, 8, a});
+            }
+            rlPopMatrix();
+        };
+        BeginMode3D(cam);
+        if (armourScene)
+        {
+            const TankSpec& tspec = GetTankSpec(previewTank.specIndex);
+            drawSoftShadow({previewTank.position.x, 0.085f, previewTank.position.z},
+                           tspec.width*1.25f, tspec.length*1.08f, previewTank.hullYaw, 1.0f);
+        }
+        else
+        {
+            drawSoftShadow({0.0f, 0.075f, 0.0f}, 13.2f, 11.4f, PI + 0.22f, 0.9f);
+        }
+        EndMode3D();
+        // Models bind their own material textures; restore the default white
+        // shape texture so the unlit pass and next frame's 2D UI stay clean.
+        rlDrawRenderBatchActive();
+        rlSetTexture(0);
+
+        // ---- Emissive pads and runway lights (unlit pass) ----
+        BeginMode3D(cam);
+        for (int mast = 0; mast < 4; ++mast)
+        {
+            float ang = 0.62f + mast*(PI*0.5f);
+            float pulse = 0.88f + 0.12f*sinf(now*1.3f + mast*1.7f);
+            Color lamp = {255, static_cast<unsigned char>(212*pulse), static_cast<unsigned char>(138*pulse), 255};
+            DrawCubeV({sinf(ang)*19.8f, 8.40f, cosf(ang)*19.8f}, {1.25f, 0.14f, 0.42f}, lamp);
+            DrawCubeV({sinf(ang)*19.8f, 8.28f, cosf(ang)*19.8f}, {0.8f, 0.04f, 0.26f}, {255, 240, 214, 255});
+        }
+        for (int h = 0; h < 24; ++h)
+        {
+            float ang = h*2.0f*PI/24.0f;
+            float flick = 0.80f + 0.20f*sinf(now*2.0f + h*0.9f);
+            bool amberLight = (h%3) != 0;
+            Color light = amberLight
+                ? Color{255, static_cast<unsigned char>(178*flick), static_cast<unsigned char>(72*flick), 255}
+                : Color{150, 214, 255, 255};
+            DrawSphere({sinf(ang)*8.55f, 0.115f, cosf(ang)*8.55f}, 0.085f, light);
+        }
+        for (int row = 0; row < 20; ++row)
+        {
+            float z = -168.0f + row*9.0f;
+            float flick = 0.78f + 0.22f*sinf(now*2.4f + row*0.7f);
+            Color edge = {255, static_cast<unsigned char>(184*flick), static_cast<unsigned char>(88*flick), 255};
+            DrawCubeV({-13.4f, 0.02f, z}, {0.34f, 0.20f, 0.34f}, edge);
+            DrawCubeV({13.4f, 0.02f, z}, {0.34f, 0.20f, 0.34f}, edge);
+        }
+        // Warm centreline lead-in lights
+        for (int row = 0; row < 10; ++row)
+        {
+            float z = 4.5f - row*8.0f;
+            DrawSphere({0.0f, 0.11f, z}, 0.07f, {255, 214, 148, 255});
+        }
+        // Tower beacon
+        {
+            float blink = 0.45f + 0.55f*fmodf(now*0.8f, 1.0f);
+            DrawSphere({15.0f, 21.1f, -66.0f}, 0.24f, {255, static_cast<unsigned char>(96*blink), static_cast<unsigned char>(68*blink), 255});
+        }
+        EndMode3D();
+
+        // Restore the daylight world lighting used by the combat scenes.
+        SetShaderValue(worldShader, locSunDir, &sunDirection, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locSunColor, &sunCol, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locSkyAmb, &skyAmb, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locGroundAmb, &groundAmb, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locFogColor, &fogCol, SHADER_UNIFORM_VEC3);
+        SetShaderValue(worldShader, locFogDensity, &fogDensity, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(worldShader, locSpec, &specStrength, SHADER_UNIFORM_FLOAT);
+        float groundOne = 1.0f;
+        SetShaderValue(worldShader, locGroundAdjust, &groundOne, SHADER_UNIFORM_FLOAT);
+        if (g_locRimBoost >= 0)
+        {
+            float rimDefault = 0.30f;
+            SetShaderValue(worldShader, g_locRimBoost, &rimDefault, SHADER_UNIFORM_FLOAT);
+        }
+        DrawVignette(sw, sh, 0.55f);
+    };
 
     auto startSortie = [&]()
     {
@@ -2312,215 +2617,228 @@ int main(int argc, char** argv)
 
         if (screen == GameScreen::TechTree)
         {
-            int row = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
-            bool keyboardNav = false;
-            if (IsKeyPressed(KEY_LEFT)) { menuNation = (menuNation + 3)%4; keyboardNav = true; }
-            if (IsKeyPressed(KEY_RIGHT)) { menuNation = (menuNation + 1)%4; keyboardNav = true; }
-            if (IsKeyPressed(KEY_UP)) { row = (row + kAircraftsPerNation - 1)%kAircraftsPerNation; keyboardNav = true; }
-            if (IsKeyPressed(KEY_DOWN)) { row = (row + 1)%kAircraftsPerNation; keyboardNav = true; }
-            selectedSpecIndex = menuNation*kAircraftsPerNation + row;
-
-            // Back to the nation-select page.
-            bool backRequested = IsKeyPressed(KEY_ESCAPE);
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), GetTechBackButtonRect())) backRequested = true;
-            if (backRequested)
-            {
-                screen = GameScreen::NationSelect;
-                continue;
-            }
-
-            float maxScroll = GetTechTreeMaxScroll(screenWidth, screenHeight);
-            float treeTop = GetTechTreeTop(screenHeight);
-            float viewportBottom = GetTechTreeViewportBottom(screenHeight);
-            treeScroll -= GetMouseWheelMove()*64.0f;
-            if (IsKeyDown(KEY_PAGE_UP)) treeScroll -= 260.0f*dt;
-            if (IsKeyDown(KEY_PAGE_DOWN)) treeScroll += 260.0f*dt;
-            treeScroll = std::clamp(treeScroll, 0.0f, maxScroll);
-
-            // Keep the selection visible only when keyboard navigation moved it;
-            // doing this every frame would fight the mouse wheel.
-            if (keyboardNav)
-            {
-                Rectangle selectedRect = GetTechNodeRect(selectedSpecIndex, screenWidth, screenHeight, treeScroll);
-                if (selectedRect.y < treeTop) treeScroll -= treeTop - selectedRect.y;
-                if (selectedRect.y + selectedRect.height > viewportBottom)
-                    treeScroll += selectedRect.y + selectedRect.height - viewportBottom;
-                treeScroll = std::clamp(treeScroll, 0.0f, maxScroll);
-            }
-
             Vector2 menuMouse = GetMousePosition();
-            bool startRequested = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-            bool researchRequested = false;
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+
+            // Preview mode: drag to orbit, wheel to zoom, Esc / eye button exits.
+            if (previewMode)
             {
-                int treeClickIdx[kNationTreeSize];
-                GetNationTreeIndices(menuNation, treeClickIdx);
-                for (int n = 0; n < kNationTreeSize; ++n)
+                if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
                 {
-                    int index = treeClickIdx[n];
-                    Rectangle nodeRect = GetTechNodeRect(index, screenWidth, screenHeight, treeScroll);
-                    bool nodeVisible = nodeRect.y + nodeRect.height > treeTop && nodeRect.y < viewportBottom;
-                    if (nodeVisible && CheckCollisionPointRec(menuMouse, nodeRect))
+                    Vector2 md = GetMouseDelta();
+                    if (md.x != 0.0f || md.y != 0.0f)
                     {
-                        selectedSpecIndex = index;
+                        previewOrbitYaw -= md.x*0.008f;
+                        previewOrbitPitch = std::clamp(previewOrbitPitch + md.y*0.005f, 0.05f, 1.15f);
                     }
                 }
-                for (int ci = 0; ci < kCustomSpecCount; ++ci)
+                float wheel = GetMouseWheelMove();
+                if (wheel != 0.0f)
+                    previewOrbitZoom = std::clamp(previewOrbitZoom - wheel*0.09f, 0.55f, 1.8f);
+            }
+
+            if (IsKeyPressed(KEY_ESCAPE))
+            {
+                if (previewMode) previewMode = false;
+                else
                 {
-                    Rectangle customRect = GetCustomNodeRect(ci, screenWidth, screenHeight, treeScroll);
-                    bool customVisible = customRect.y + customRect.height > treeTop && customRect.y < viewportBottom;
-                    if (customVisible && CheckCollisionPointRec(menuMouse, customRect))
-                        selectedSpecIndex = kCustomSpecBase + ci;
-                }
-                if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
-                if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
-                // Fighter upgrade workshop: buy the next level of a line for the
-                // selected aircraft. The purchase is permanent progression, so it
-                // saves to the cloud immediately like a research unlock.
-                if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
-                {
-                    for (int line = 0; line < 5; ++line)
-                    {
-                        if (!CheckCollisionPointRec(menuMouse, GetFighterUpgradeButtonRect(screenWidth, screenHeight, line))) continue;
-                        int level = g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
-                        int cost = GetFighterUpgradeCost(selectedSpecIndex, line);
-                        if (level < 3 && thunderMetal >= cost)
-                        {
-                            thunderMetal -= cost;
-                            ++g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
-                            SaveProgress(thunderMetal, unlockedMask, tankMask);
-                        }
-                    }
-                }
-                // Ordnance shop: bombs and rockets join the account stockpile
-                // and are drawn down as sorties load them onto the wings.
-                for (int line = 0; line < 2; ++line)
-                {
-                    if (!CheckCollisionPointRec(menuMouse, GetOrdnanceButtonRect(screenWidth, screenHeight, line))) continue;
-                    int cost = line == 0 ? kBombPackCost : kRocketPackCost;
-                    int packSize = line == 0 ? kBombPackSize : kRocketPackSize;
-                    if (thunderMetal >= cost)
-                    {
-                        thunderMetal -= cost;
-                        if (line == 0) g_ordnanceBombs = std::min(999, g_ordnanceBombs + packSize);
-                        else g_ordnanceRockets = std::min(999, g_ordnanceRockets + packSize);
-                        SaveProgress(thunderMetal, unlockedMask, tankMask);
-                    }
-                }
-                if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
-                    && CheckCollisionPointRec(menuMouse, GetLanTreeButtonRect(screenWidth, screenHeight)))
-                {
-                    lan = LanSession{};
-                    lanChoosingRole = true;
-                    screen = GameScreen::LanLobby;
+                    previewMode = false;
+                    screen = GameScreen::NationSelect;
                     continue;
                 }
             }
 
-            // Researching spends Thunder Metal once and unlocks the aircraft permanently.
-            // Custom vehicles instead spend Red Diamonds on the ladder price.
-            if (IsKeyPressed(KEY_R)) researchRequested = true;
-            if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
-                && IsCustomVehicle(selectedSpecIndex))
+            bool toggleRequested = IsMouseButtonPressed(MOUSE_BUTTON_LEFT)
+                && CheckCollisionPointRec(menuMouse, GetPreviewToggleRect(screenWidth));
+            if (toggleRequested)
             {
-                int rdCost = kCustomVehicleCost[selectedSpecIndex - kCustomSpecBase];
-                if (g_redDiamonds >= rdCost)
+                previewMode = !previewMode;
+                if (previewMode)
                 {
-                    g_redDiamonds -= rdCost;
-                    g_customMask |= (1ULL << (selectedSpecIndex - kCustomSpecBase));
-                    SaveProgress(thunderMetal, unlockedMask, tankMask);
-                }
-            }
-            else if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
-                && !IsCustomVehicle(selectedSpecIndex)
-                && AircraftVariantOwner(selectedSpecIndex) < 0
-                && CanResearchAircraft(selectedSpecIndex, unlockedMask))
-            {
-                int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
-                if (thunderMetal >= cost)
-                {
-                    thunderMetal -= cost;
-                    unlockedMask |= (1ULL << AircraftUnlockBit(selectedSpecIndex));
-                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    previewOrbitPitch = 0.30f;
+                    previewOrbitZoom = 1.0f;
                 }
             }
 
+            bool keyboardNav = false;
+            bool startRequested = !previewMode && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER));
+            bool researchRequested = false;
+
+            if (!previewMode)
+            {
+                if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT))
+                {
+                    int row = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
+                    menuNation = (menuNation + (IsKeyPressed(KEY_LEFT) ? 3 : 1))%4;
+                    selectedSpecIndex = menuNation*kAircraftsPerNation + row;
+                    keyboardNav = true;
+                }
+                if (IsKeyPressed(KEY_UP))
+                {
+                    int row = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
+                    row = (row + kAircraftsPerNation - 1)%kAircraftsPerNation;
+                    selectedSpecIndex = menuNation*kAircraftsPerNation + row;
+                    keyboardNav = true;
+                }
+                if (IsKeyPressed(KEY_DOWN))
+                {
+                    int row = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
+                    row = (row + 1)%kAircraftsPerNation;
+                    selectedSpecIndex = menuNation*kAircraftsPerNation + row;
+                    keyboardNav = true;
+                }
+
+                float maxScroll = GetTechTreeMaxScroll(screenWidth, screenHeight);
+                float treeTop = GetTechTreeTop(screenHeight);
+                float viewportBottom = GetTechTreeViewportBottom(screenHeight);
+                treeScroll -= GetMouseWheelMove()*64.0f;
+                if (IsKeyDown(KEY_PAGE_UP)) treeScroll -= 260.0f*dt;
+                if (IsKeyDown(KEY_PAGE_DOWN)) treeScroll += 260.0f*dt;
+                treeScroll = std::clamp(treeScroll, 0.0f, maxScroll);
+                if (keyboardNav)
+                {
+                    Rectangle selectedRect = IsCustomVehicle(selectedSpecIndex)
+                        ? GetCustomNodeRect(selectedSpecIndex - kCustomSpecBase, screenWidth, screenHeight, treeScroll)
+                        : GetTechNodeRect(selectedSpecIndex, screenWidth, screenHeight, treeScroll);
+                    if (selectedRect.y < treeTop) treeScroll -= treeTop - selectedRect.y;
+                    if (selectedRect.y + selectedRect.height > viewportBottom)
+                        treeScroll += selectedRect.y + selectedRect.height - viewportBottom;
+                    treeScroll = std::clamp(treeScroll, 0.0f, maxScroll);
+                }
+
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !toggleRequested)
+                {
+                    bool switchedNation = false;
+                    for (int n = 0; n < 4; ++n)
+                    {
+                        if (!CheckCollisionPointRec(menuMouse, GetTechNationTabRect(n, screenWidth))) continue;
+                        if (menuNation != n)
+                        {
+                            int keepRow = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
+                            menuNation = n;
+                            selectedSpecIndex = menuNation*kAircraftsPerNation + keepRow;
+                            keyboardNav = true;
+                        }
+                        switchedNation = true;
+                    }
+                    if (CheckCollisionPointRec(menuMouse, GetTechTypeTabRect(1, screenWidth)))
+                    {
+                        armourMode = true;
+                        previewMode = false;
+                        selectedTankRow = 0;
+                        tankTreeScroll = 0.0f;
+                        screen = GameScreen::TankSelect;
+                        continue;
+                    }
+                    if (!switchedNation)
+                    {
+                        int treeClickIdx[kNationTreeSize];
+                        GetNationTreeIndices(menuNation, treeClickIdx);
+                        for (int n = 0; n < kNationTreeSize; ++n)
+                        {
+                            int index = treeClickIdx[n];
+                            Rectangle nodeRect = GetTechNodeRect(index, screenWidth, screenHeight, treeScroll);
+                            bool nodeVisible = nodeRect.y + nodeRect.height > treeTop && nodeRect.y < viewportBottom;
+                            if (nodeVisible && CheckCollisionPointRec(menuMouse, nodeRect))
+                                selectedSpecIndex = index;
+                        }
+                        for (int ci = 0; ci < kCustomSpecCount; ++ci)
+                        {
+                            Rectangle customRect = GetCustomNodeRect(ci, screenWidth, screenHeight, treeScroll);
+                            bool customVisible = customRect.y + customRect.height > treeTop && customRect.y < viewportBottom;
+                            if (customVisible && CheckCollisionPointRec(menuMouse, customRect))
+                                selectedSpecIndex = kCustomSpecBase + ci;
+                        }
+                        if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) startRequested = true;
+                        if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
+                        if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+                        {
+                            for (int line = 0; line < 5; ++line)
+                            {
+                                if (!CheckCollisionPointRec(menuMouse, GetFighterUpgradeButtonRect(screenWidth, screenHeight, line))) continue;
+                                int level = g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
+                                int cost = GetFighterUpgradeCost(selectedSpecIndex, line);
+                                if (level < 3 && thunderMetal >= cost)
+                                {
+                                    thunderMetal -= cost;
+                                    ++g_fighterUpgrades[AircraftUnlockBit(selectedSpecIndex)][line];
+                                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                                }
+                            }
+                        }
+                        for (int line = 0; line < 2; ++line)
+                        {
+                            if (!CheckCollisionPointRec(menuMouse, GetOrdnanceButtonRect(screenWidth, screenHeight, line))) continue;
+                            int cost = line == 0 ? kBombPackCost : kRocketPackCost;
+                            int packSize = line == 0 ? kBombPackSize : kRocketPackSize;
+                            if (thunderMetal >= cost)
+                            {
+                                thunderMetal -= cost;
+                                if (line == 0) g_ordnanceBombs = std::min(999, g_ordnanceBombs + packSize);
+                                else g_ordnanceRockets = std::min(999, g_ordnanceRockets + packSize);
+                                SaveProgress(thunderMetal, unlockedMask, tankMask);
+                            }
+                        }
+                        if (IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                            && CheckCollisionPointRec(menuMouse, GetLanTreeButtonRect(screenWidth, screenHeight)))
+                        {
+                            lan = LanSession{};
+                            lanChoosingRole = true;
+                            previewMode = false;
+                            screen = GameScreen::LanLobby;
+                            continue;
+                        }
+                    }
+                }
+
+                if (IsKeyPressed(KEY_R)) researchRequested = true;
+                if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                    && IsCustomVehicle(selectedSpecIndex))
+                {
+                    int rdCost = kCustomVehicleCost[selectedSpecIndex - kCustomSpecBase];
+                    if (g_redDiamonds >= rdCost)
+                    {
+                        g_redDiamonds -= rdCost;
+                        g_customMask |= (1ULL << (selectedSpecIndex - kCustomSpecBase));
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    }
+                }
+                else if (researchRequested && !IsAircraftUnlocked(selectedSpecIndex, unlockedMask)
+                    && !IsCustomVehicle(selectedSpecIndex)
+                    && AircraftVariantOwner(selectedSpecIndex) < 0
+                    && CanResearchAircraft(selectedSpecIndex, unlockedMask))
+                {
+                    int cost = GetAircraftUnlockCost(GetAircraftSpec(selectedSpecIndex));
+                    if (thunderMetal >= cost)
+                    {
+                        thunderMetal -= cost;
+                        unlockedMask |= (1ULL << AircraftUnlockBit(selectedSpecIndex));
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    }
+                }
+            }
 
             if (previewSpecIndex != selectedSpecIndex)
             {
-                ResetAircraft(previewCraft, {0.0f, 0.0f, 0.0f}, 0.0f, false, 90, 0, selectedSpecIndex);
+                ResetAircraft(previewCraft, {0.0f, 1.13f, 0.0f}, 0.0f, false, 90, 0, selectedSpecIndex);
                 previewSpecIndex = selectedSpecIndex;
             }
-            previewYaw += dt*0.5f;
-            previewCraft.orientation = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, previewYaw);
-            previewCraft.propellerAngle += dt*22.0f;
-
-            BeginTextureMode(previewTarget);
-            // The hangar: a moody indoor space in the War Thunder spirit —
-            // deep blue-black shadows, a single pool of warm light on the
-            // concrete, roof trusses and dust in the air. The aircraft sits
-            // in the light like a machine waiting for dawn.
-            ClearBackground({10, 12, 16, 255});
-            DrawRectangleGradientV(0, 0, previewTarget.texture.width, previewTarget.texture.height,
-                                   Color{24, 28, 34, 255}, Color{8, 9, 12, 255});
-            Camera3D previewCamera = {};
-            float cameraDrift = sinf(static_cast<float>(GetTime())*0.12f)*0.6f;
-            previewCamera.position = {9.0f + cameraDrift, 3.2f, 9.0f};
-            previewCamera.target = {0.0f, 0.1f, 0.0f};
-            previewCamera.up = {0.0f, 1.0f, 0.0f};
-            previewCamera.fovy = 36.0f;
-            previewCamera.projection = CAMERA_PERSPECTIVE;
-            BeginMode3D(previewCamera);
-            // concrete floor, big and dark
-            DrawCylinder({0.0f, -1.78f, 0.0f}, 13.0f, 13.0f, 0.16f, 36, Color{34, 34, 36, 255});
-            // the pool of light: layered warm discs, bright centre fading out
-            DrawCylinder({0.0f, -1.66f, 0.0f}, 6.5f, 6.5f, 0.03f, 30, Color{58, 54, 44, 255});
-            DrawCylinder({0.0f, -1.64f, 0.0f}, 4.6f, 4.6f, 0.03f, 28, Color{86, 80, 62, 255});
-            DrawCylinder({0.0f, -1.62f, 0.0f}, 2.8f, 2.8f, 0.03f, 24, Color{118, 108, 82, 255});
-            // roof truss silhouettes overhead — dark angular beams crossing the frame
-            for (int truss = -2; truss <= 2; ++truss)
-            {
-                float tz = truss*4.2f;
-                DrawCubeV({0.0f, 6.8f, tz}, {22.0f, 0.35f, 0.5f}, Color{16, 17, 20, 255});
-                DrawCubeV({-8.5f, 5.2f, tz}, {0.4f, 3.6f, 0.45f}, Color{15, 16, 19, 255});
-                DrawCubeV({8.5f, 5.2f, tz}, {0.4f, 3.6f, 0.45f}, Color{15, 16, 19, 255});
-            }
-            // light shaft volume: a translucent warm column falling on the machine
-            DrawCylinder({0.0f, 2.6f, 0.0f}, 2.2f, 3.4f, 8.0f, 20, Color{96, 88, 64, 32});
-            // dust motes drifting through the shaft — deterministic wander
-            for (int mote = 0; mote < 26; ++mote)
-            {
-                float seed = mote*7.31f;
-                float mx = sinf(seed*3.7f + static_cast<float>(GetTime())*0.21f + mote)*2.6f;
-                float mz = cosf(seed*2.3f + static_cast<float>(GetTime())*0.16f)*2.4f;
-                float my = 4.5f - fmodf(seed + static_cast<float>(GetTime())*0.32f, 7.0f);
-                float twinkle = 0.5f + 0.5f*sinf(static_cast<float>(GetTime())*1.4f + mote*2.0f);
-                unsigned char moteAlpha = static_cast<unsigned char>(60 + 80*twinkle);
-                DrawCubeV({mx, my, mz}, {0.03f, 0.03f, 0.03f}, Color{220, 205, 160, moteAlpha});
-            }
-            // scattered hangar dressing: oil drums and a tool trolley in the shadows
-            for (int drum = 0; drum < 3; ++drum)
-            {
-                DrawCylinder({-7.2f + drum*0.9f, -1.3f, -5.5f}, 0.42f, 0.42f, 0.9f, 10, Color{42, 46, 40, 255});
-            }
-            DrawCubeV({6.8f, -1.2f, -4.6f}, {1.4f, 0.7f, 0.8f}, Color{60, 40, 30, 255});
-            DrawAircraft(previewCraft);
-            EndMode3D();
-            EndTextureMode();
+            if (!previewMode) previewOrbitYaw += dt*0.14f;
+            previewCraft.orientation = QuaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, PI + 0.22f);
+            previewCraft.propellerAngle += dt*(previewMode ? 6.0f : 16.0f);
 
             BeginDrawing();
-            ClearBackground({12, 22, 34, 255});
-            DrawTechTreeMenu(screenWidth, screenHeight, selectedSpecIndex, thunderMetal, unlockedMask, treeScroll, previewTarget.texture, menuNation);
+            renderHangarBackdrop(false);
+            DrawTechTreeMenu(screenWidth, screenHeight, selectedSpecIndex, thunderMetal, unlockedMask, treeScroll, menuNation, previewMode);
             EndDrawing();
 
-            if (IsKeyPressed(KEY_L) && IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
+            if (!previewMode && IsKeyPressed(KEY_L) && IsAircraftUnlocked(selectedSpecIndex, unlockedMask))
             {
                 lan = LanSession{};
                 lanChoosingRole = true;
                 screen = GameScreen::LanLobby;
                 continue;
             }
-            if (startRequested && IsAircraftUnlocked(selectedSpecIndex, unlockedMask)) startSortie();
+            if (!previewMode && startRequested && IsAircraftUnlocked(selectedSpecIndex, unlockedMask)) startSortie();
 
             if (screenshotMode)
             {
@@ -2560,134 +2878,227 @@ int main(int argc, char** argv)
             int count = kNationTankTreeSize;
             int tankTreeSel[kNationTankTreeSize];
             GetNationTankTreeIndices(nation, tankTreeSel);
-            bool tankKeyboardNav = false;
-            if (IsKeyPressed(KEY_UP)) { selectedTankRow = (selectedTankRow + count - 1)%count; tankKeyboardNav = true; }
-            if (IsKeyPressed(KEY_DOWN)) { selectedTankRow = (selectedTankRow + 1)%count; tankKeyboardNav = true; }
-            float tankMaxScroll = GetTankTreeMaxScroll(screenWidth, screenHeight);
-            tankTreeScroll -= GetMouseWheelMove()*64.0f;
-            if (IsKeyDown(KEY_PAGE_UP)) tankTreeScroll -= 260.0f*dt;
-            if (IsKeyDown(KEY_PAGE_DOWN)) tankTreeScroll += 260.0f*dt;
-            tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
-            if (tankKeyboardNav)
-            {
-                Rectangle selectedRect = GetTankNodeRect(tankTreeSel[selectedTankRow], screenWidth, screenHeight, tankTreeScroll);
-                float viewportTop = 104.0f;
-                float viewportBottom = static_cast<float>(screenHeight) - 96.0f;
-                if (selectedRect.y < viewportTop) tankTreeScroll -= viewportTop - selectedRect.y;
-                if (selectedRect.y + selectedRect.height > viewportBottom)
-                    tankTreeScroll += selectedRect.y + selectedRect.height - viewportBottom;
-                tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
-            }
-            if (IsKeyPressed(KEY_ESCAPE)) screen = GameScreen::NationSelect;
-            if (IsKeyPressed(KEY_N)) g_enemyNationPick = g_enemyNationPick >= 3 ? -1 : g_enemyNationPick + 1;
-            if (IsKeyPressed(KEY_M)) g_enemyTierOffset = g_enemyTierOffset <= -2 ? 0 : g_enemyTierOffset - 1;
-            if (IsKeyPressed(KEY_F)) g_ffaMode = g_ffaMode ? 0 : 1;
-
             Vector2 menuMouse = GetMousePosition();
-            bool deploy = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            static double lastTankClickTime = 0.0;
+            static int lastTankClickRow = -1;
+
+            if (previewMode)
             {
-                for (int row = 0; row < count; ++row)
+                if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
                 {
-                    Rectangle rowRect = GetTankNodeRect(tankTreeSel[row], screenWidth, screenHeight, tankTreeScroll);
-                    bool rowVisible = rowRect.y + rowRect.height > 104.0f && rowRect.y < static_cast<float>(screenHeight) - 96.0f;
-                    if (rowVisible && CheckCollisionPointRec(menuMouse, rowRect))
+                    Vector2 md = GetMouseDelta();
+                    if (md.x != 0.0f || md.y != 0.0f)
                     {
-                        if (selectedTankRow == row) deploy = true;
-                        selectedTankRow = row;
+                        previewOrbitYaw -= md.x*0.008f;
+                        previewOrbitPitch = std::clamp(previewOrbitPitch + md.y*0.005f, 0.05f, 1.15f);
                     }
                 }
-                // Premium strip: rows 25+ select the red-column machines.
+                float wheel = GetMouseWheelMove();
+                if (wheel != 0.0f)
+                    previewOrbitZoom = std::clamp(previewOrbitZoom - wheel*0.09f, 0.55f, 1.8f);
+            }
+
+            if (IsKeyPressed(KEY_ESCAPE))
+            {
+                if (previewMode) previewMode = false;
+                else
                 {
-                    float stripW = GetPremiumStripWidth(screenWidth);
-                    float stripX = static_cast<float>(screenWidth) - stripW - 30.0f;
-                    for (int pi = 0; pi < kPremiumTankCount; ++pi)
+                    previewMode = false;
+                    screen = GameScreen::NationSelect;
+                    continue;
+                }
+            }
+
+            bool toggleRequested = IsMouseButtonPressed(MOUSE_BUTTON_LEFT)
+                && CheckCollisionPointRec(menuMouse, GetPreviewToggleRect(screenWidth));
+            if (toggleRequested)
+            {
+                previewMode = !previewMode;
+                if (previewMode)
+                {
+                    previewOrbitPitch = 0.30f;
+                    previewOrbitZoom = 1.0f;
+                }
+            }
+
+            if (!previewMode)
+            {
+                bool tankKeyboardNav = false;
+                if (IsKeyPressed(KEY_UP))
+                {
+                    selectedTankRow = (selectedTankRow <= 0 || selectedTankRow >= count) ? count - 1 : selectedTankRow - 1;
+                    tankKeyboardNav = true;
+                }
+                if (IsKeyPressed(KEY_DOWN))
+                {
+                    if (selectedTankRow >= count && selectedTankRow < count + kPremiumTankCount - 1) ++selectedTankRow;
+                    else if (selectedTankRow >= count) selectedTankRow = 0;
+                    else selectedTankRow = (selectedTankRow + 1)%count;
+                    tankKeyboardNav = true;
+                }
+                float tankMaxScroll = GetTankTreeMaxScroll(screenWidth, screenHeight);
+                tankTreeScroll -= GetMouseWheelMove()*64.0f;
+                if (IsKeyDown(KEY_PAGE_UP)) tankTreeScroll -= 260.0f*dt;
+                if (IsKeyDown(KEY_PAGE_DOWN)) tankTreeScroll += 260.0f*dt;
+                tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
+                if (tankKeyboardNav && selectedTankRow < count)
+                {
+                    Rectangle selectedRect = GetTankNodeRect(tankTreeSel[selectedTankRow], screenWidth, screenHeight, tankTreeScroll);
+                    float viewportTop = GetTechTreeTop(screenHeight);
+                    float viewportBottom = GetTechTreeViewportBottom(screenHeight);
+                    if (selectedRect.y < viewportTop) tankTreeScroll -= viewportTop - selectedRect.y;
+                    if (selectedRect.y + selectedRect.height > viewportBottom)
+                        tankTreeScroll += selectedRect.y + selectedRect.height - viewportBottom;
+                    tankTreeScroll = std::clamp(tankTreeScroll, 0.0f, tankMaxScroll);
+                }
+                if (IsKeyPressed(KEY_N)) g_enemyNationPick = g_enemyNationPick >= 3 ? -1 : g_enemyNationPick + 1;
+                if (IsKeyPressed(KEY_M)) g_enemyTierOffset = g_enemyTierOffset <= -2 ? 0 : g_enemyTierOffset - 1;
+                if (IsKeyPressed(KEY_F)) g_ffaMode = g_ffaMode ? 0 : 1;
+
+                bool deploy = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+                bool researchRequested = IsKeyPressed(KEY_R);
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !toggleRequested)
+                {
+                    bool switchedNation = false;
+                    for (int n = 0; n < 4; ++n)
                     {
-                        Rectangle pr = {stripX + 4.0f, 128.0f + 210.0f + pi*74.0f - tankTreeScroll, stripW - 8.0f, 66.0f};
-                        if (CheckCollisionPointRec(menuMouse, pr))
+                        if (!CheckCollisionPointRec(menuMouse, GetTechNationTabRect(n, screenWidth))) continue;
+                        if (menuNation != n)
                         {
-                            if (selectedTankRow == 25 + pi) deploy = true;
-                            selectedTankRow = 25 + pi;
+                            menuNation = n;
+                            nation = static_cast<Nation>(menuNation);
+                            GetNationTankTreeIndices(nation, tankTreeSel);
+                            selectedTankRow = 0;
+                            tankTreeScroll = 0.0f;
+                        }
+                        switchedNation = true;
+                    }
+                    if (CheckCollisionPointRec(menuMouse, GetTechTypeTabRect(0, screenWidth)))
+                    {
+                        armourMode = false;
+                        previewMode = false;
+                        int row = IsCustomVehicle(selectedSpecIndex) ? 0 : selectedSpecIndex%kAircraftsPerNation;
+                        menuNation = static_cast<int>(nation);
+                        selectedSpecIndex = menuNation*kAircraftsPerNation + row;
+                        screen = GameScreen::TechTree;
+                        continue;
+                    }
+                    if (!switchedNation)
+                    {
+                        float viewportTop = GetTechTreeTop(screenHeight);
+                        float viewportBottom = GetTechTreeViewportBottom(screenHeight);
+                        for (int row = 0; row < count; ++row)
+                        {
+                            Rectangle rowRect = GetTankNodeRect(tankTreeSel[row], screenWidth, screenHeight, tankTreeScroll);
+                            bool rowVisible = rowRect.y + rowRect.height > viewportTop && rowRect.y < viewportBottom;
+                            if (rowVisible && CheckCollisionPointRec(menuMouse, rowRect))
+                            {
+                                double clickTime = GetTime();
+                                if (selectedTankRow == row && lastTankClickRow == row
+                                    && clickTime - lastTankClickTime < 0.35) deploy = true;
+                                lastTankClickTime = clickTime;
+                                lastTankClickRow = row;
+                                selectedTankRow = row;
+                            }
+                        }
+                        for (int pi = 0; pi < kPremiumTankCount; ++pi)
+                        {
+                            Rectangle pr = GetTankPremiumRect(pi, screenWidth, screenHeight, tankTreeScroll);
+                            bool prVisible = pr.y + pr.height > viewportTop && pr.y < viewportBottom;
+                            if (prVisible && CheckCollisionPointRec(menuMouse, pr))
+                            {
+                                int prRow = count + pi;
+                                double clickTime = GetTime();
+                                if (selectedTankRow == prRow && lastTankClickRow == prRow
+                                    && clickTime - lastTankClickTime < 0.35) deploy = true;
+                                lastTankClickTime = clickTime;
+                                lastTankClickRow = prRow;
+                                selectedTankRow = prRow;
+                            }
+                        }
+                        if (CheckCollisionPointRec(menuMouse, GetStartButtonRect(screenWidth, screenHeight))) deploy = true;
+                        if (CheckCollisionPointRec(menuMouse, GetResearchButtonRect(screenWidth, screenHeight))) researchRequested = true;
+                        int mpSpec = (selectedTankRow >= count)
+                            ? kPremiumTankBase + (selectedTankRow - count)%kPremiumTankCount
+                            : tankTreeSel[selectedTankRow%count];
+                        bool mpUnlocked = IsTankUnlocked(mpSpec, tankMask);
+                        if (CheckCollisionPointRec(menuMouse, GetTankMultiplayerButtonRect(screenWidth, screenHeight)) && mpUnlocked)
+                        {
+                            lan = LanSession{};
+                            if (LanOpenBroadcastSocket(lan))
+                            {
+                                lan.tankMode = true;
+                                lan.ffaMode = true;
+                                lan.localSpecIndex = mpSpec;
+                                lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
+                                lan.inLobby = true;
+                                lan.discoveryTimer = 1.4f;
+                                lan.discoveryDone = false;
+                                snprintf(lan.statusLine, sizeof(lan.statusLine), "Scanning the LAN for a battle...");
+                                previewMode = false;
+                                screen = GameScreen::LanLobby;
+                                continue;
+                            }
                         }
                     }
                 }
-                Rectangle deployBtn = {screenWidth*0.5f - 170.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
-                if (CheckCollisionPointRec(menuMouse, deployBtn)) deploy = true;
-                // The big one-button multiplayer: click and you are in — host
-                // or join decided automatically by what the LAN already has.
-                Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
-                int mpSpec = tankTreeSel[selectedTankRow];
-                bool mpUnlocked = IsTankUnlocked(mpSpec, tankMask);
-                if (CheckCollisionPointRec(menuMouse, mpBtn) && mpUnlocked)
+
+                bool premiumSelected = selectedTankRow >= count;
+                int specIndex = premiumSelected
+                    ? kPremiumTankBase + (selectedTankRow - count)%kPremiumTankCount
+                    : tankTreeSel[selectedTankRow%count];
+                bool unlocked = IsTankUnlocked(specIndex, tankMask);
+                if (researchRequested && !unlocked && premiumSelected)
                 {
-                    lan = LanSession{};
-                    if (LanOpenBroadcastSocket(lan))
+                    int rdCost = kPremiumTankCost[(selectedTankRow - count)%kPremiumTankCount];
+                    if (g_redDiamonds >= rdCost)
                     {
-                        lan.tankMode = true;
-                        lan.ffaMode = true;
-                        lan.localSpecIndex = mpSpec;
-                        lan.localNetId = static_cast<uint8_t>(GetRandomValue(2, 250));
-                        lan.inLobby = true;
-                        lan.discoveryTimer = 1.4f;
-                        lan.discoveryDone = false;
-                        snprintf(lan.statusLine, sizeof(lan.statusLine), "Scanning the LAN for a battle...");
-                        screen = GameScreen::LanLobby;
+                        g_redDiamonds -= rdCost;
+                        g_customMask |= (1ULL << (8 + specIndex - kPremiumTankBase));
+                        unlocked = true;
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
                     }
                 }
-            }
-
-            bool premiumSelected = selectedTankRow >= 25;
-            int specIndex = premiumSelected
-                ? kPremiumTankBase + (selectedTankRow - 25)%kPremiumTankCount
-                : tankTreeSel[selectedTankRow%kNationTankTreeSize];
-            bool unlocked = IsTankUnlocked(specIndex, tankMask);
-
-            // Armour research uses the same one-time Thunder Metal purchase as
-            // the aircraft tree. This menu shortcut is outside battle, so it
-            // does not conflict with the multiplayer reset/respawn restrictions.
-            if (IsKeyPressed(KEY_R) && !unlocked && premiumSelected)
-            {
-                int rdCost = kPremiumTankCost[(selectedTankRow - 25)%kPremiumTankCount];
-                if (g_redDiamonds >= rdCost)
+                else if (researchRequested && !unlocked && !premiumSelected && CanResearchTank(specIndex, tankMask))
                 {
-                    g_redDiamonds -= rdCost;
-                    g_customMask |= (1ULL << (8 + specIndex - kPremiumTankBase));
-                    unlocked = true;
-                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    int cost = GetTankUnlockCost(GetTankSpec(specIndex));
+                    if (thunderMetal >= cost)
+                    {
+                        thunderMetal -= cost;
+                        tankMask |= (1ULL << TankUnlockBit(specIndex));
+                        unlocked = true;
+                        SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    }
                 }
-            }
-            else if (IsKeyPressed(KEY_R) && !unlocked && !premiumSelected && CanResearchTank(specIndex, tankMask))
-            {
-                int cost = GetTankUnlockCost(GetTankSpec(specIndex));
-                if (thunderMetal >= cost)
+                if (deploy && unlocked)
                 {
-                    thunderMetal -= cost;
-                    tankMask |= (1ULL << TankUnlockBit(specIndex));
-                    unlocked = true;
-                    SaveProgress(thunderMetal, unlockedMask, tankMask);
+                    previewMode = false;
+                    lobbySpecIndex = specIndex;
+                    lobbyNation = nation;
+                    screen = GameScreen::TankLobby;
                 }
             }
 
-            if (deploy && unlocked)
+            bool premiumForPreview = selectedTankRow >= count;
+            int previewSpec = premiumForPreview
+                ? kPremiumTankBase + (selectedTankRow - count)%kPremiumTankCount
+                : tankTreeSel[selectedTankRow%count];
+            if (previewTankSpecIndex != previewSpec)
             {
-                lobbySpecIndex = specIndex;
-                lobbyNation = nation;
-                screen = GameScreen::TankLobby;
+                ResetTank(previewTank, {0.0f, 0.065f, 0.0f}, 0.15f, false, 95, 0, previewSpec);
+                previewTankSpecIndex = previewSpec;
             }
+            float tankTime = static_cast<float>(GetTime());
+            previewTank.hullYaw = 0.15f;
+            previewTank.prevHullYaw = 0.15f;
+            previewTank.turretYaw = 0.15f + sinf(tankTime*0.42f)*0.50f;
+            previewTank.aimYaw = previewTank.turretYaw;
+            previewTank.gunElevation = 0.05f + sinf(tankTime*0.31f)*0.035f;
+            if (!previewMode) previewOrbitYaw += dt*0.14f;
 
             BeginDrawing();
-            ClearBackground({14, 18, 12, 255});
-            DrawTankSelectMenu(screenWidth, screenHeight, nation, selectedTankRow, thunderMetal, tankMask, tankTreeScroll);
-            {
-                Rectangle mpBtn = {screenWidth - 380.0f, static_cast<float>(screenHeight) - 78.0f, 340.0f, 52.0f};
-                Vector2 mm = GetMousePosition();
-                bool hov = CheckCollisionPointRec(mm, mpBtn);
-                DrawRectangleRec(mpBtn, hov ? Color{58, 42, 22, 255} : Color{34, 26, 16, 255});
-                DrawRectangleLinesEx(mpBtn, 2.5f, hov ? Color{255, 170, 60, 255} : Color{150, 100, 44, 255});
-                const char* mpText = "INTO MULTIPLAYER BATTLE";
-                DrawText(mpText, static_cast<int>(mpBtn.x + mpBtn.width/2 - MeasureText(mpText, 19)/2),
-                         static_cast<int>(mpBtn.y + mpBtn.height/2 - 9), 19, {235, 210, 165, 255});
-            }
+            renderHangarBackdrop(true);
+            DrawTankSelectMenu(screenWidth, screenHeight, nation, selectedTankRow, thunderMetal, tankMask, tankTreeScroll, previewMode);
             EndDrawing();
 
             if (screenshotMode)
@@ -5657,7 +6068,6 @@ int main(int argc, char** argv)
         UnloadMusicStream(combatMusic);
     }
     UnloadAudioStream(musicStream);
-    UnloadRenderTexture(previewTarget);
     UnloadTexture(particleTexture);
     UnloadTerrainVisuals(terrain);
     CloseAudioDevice();

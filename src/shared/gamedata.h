@@ -249,6 +249,7 @@ extern float g_gearToggleFlash;
 extern float g_ejectSequence;   // >0 while the eject camera animation runs
 extern int g_rescueOutcome;     // 0 none, 1 rescued, 2 captured, 3 died
 extern int g_enemyTierOffset ;   // 0 equal, -1 weaker, -2 much weaker
+extern bool g_wcHangarShadowSkip;   // hangar backdrop draws its own soft contact shadows
 // Player upgrade investment: [specIndex][line] where line is 0 armor,
 // 1 shells, 2 crew, 3 camo. Persisted in the save file.
 extern unsigned char g_tankUpgrades[64][4];
@@ -505,8 +506,20 @@ int GetTankNodeLane(int row);
 Rectangle GetTankRowRect(int row, int screenWidth, int screenHeight, float scroll);
 float GetTankTreeMaxScroll(int screenWidth, int screenHeight);
 Rectangle GetClassTabRect(int tab, int screenWidth);
-void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask, float scroll);
+void DrawTankSelectMenu(int screenWidth, int screenHeight, Nation nation, int selectedRow, int thunderMetal, unsigned long long tankMask, float scroll, bool previewMode);
 void DrawTankLobby(int screenWidth, int screenHeight, int playerSpecIndex, Nation playerNation, int thunderMetal);
+// Hangar / tech-tree shared glass UI helpers.
+void DrawGlassPanel(Rectangle rect, float roundness, Color border);
+void DrawThunderMetalIcon(float x, float y, float size);
+void DrawRedDiamondIcon(float x, float y, float size);
+float GetAircraftBattleRating(int specIndex);
+float GetTankBattleRating(int specIndex);
+Color GetBattleRatingColor(float br);
+Rectangle GetPreviewToggleRect(int screenWidth);
+Rectangle GetTechNationTabRect(int nation, int screenWidth);
+Rectangle GetTechTypeTabRect(int tab, int screenWidth);
+Rectangle GetTankPremiumRect(int premiumIndex, int screenWidth, int screenHeight, float scroll);
+Rectangle GetTankMultiplayerButtonRect(int screenWidth, int screenHeight);
 Rectangle GetUpgradeButtonRect(int screenWidth, int screenHeight, int line);
 Rectangle GetFighterUpgradeButtonRect(int screenWidth, int screenHeight, int line);
 Rectangle GetOrdnanceButtonRect(int screenWidth, int screenHeight, int line);
@@ -517,7 +530,7 @@ Rectangle GetTankNodeRect(int specIndex, int screenWidth, int screenHeight, floa
 float GetPremiumStripWidth(int screenWidth);
 Rectangle GetLanTreeButtonRect(int screenWidth, int screenHeight);
 Rectangle GetCustomNodeRect(int customIndex, int screenWidth, int screenHeight, float scroll);
-void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, Texture2D previewTexture, int menuNation);
+void DrawTechTreeMenu(int screenWidth, int screenHeight, int selectedSpecIndex, int thunderMetal, unsigned long long unlockedMask, float treeScroll, int menuNation, bool previewMode);
 void DrawLanLobby(int screenWidth, int screenHeight, const LanSession& lan, int selectedSpecIndex, bool choosingRole);
 void DrawTankDebriefMenu(int screenWidth, int screenHeight, const Tank& playerTank, int sortieKills, int sortieMetal, int thunderMetal, bool multiplayer);
 void DrawDebriefMenu(int screenWidth, int screenHeight, const Aircraft& player, int sortieKills, int sortieMetal, int thunderMetal, bool multiplayer);

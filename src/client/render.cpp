@@ -3612,6 +3612,7 @@ Model& GetShadowDiscModel()
 
 void DrawBlobShadow(Vector3 position, float width, float length, float yaw, float alphaScale = 1.0f)
 {
+    if (g_wcHangarShadowSkip) return;
     Model& disc = GetShadowDiscModel();
     rlDisableBackfaceCulling();
     Color tint = {255, 255, 255, static_cast<unsigned char>(255.0f*alphaScale)};
