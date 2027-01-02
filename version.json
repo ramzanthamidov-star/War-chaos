@@ -1,6 +1,6 @@
 {
   "name": "War Chaos",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "launcher_version": "1.0.6",
   "launcher_mac_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Mac.zip",
   "launcher_win_url": "https://github.com/ramzanthamidov-star/War-chaos/releases/latest/download/Launcher_Win.zip",
@@ -18,5 +18,5 @@
     "macFile": "Launcher_Mac.zip",
     "windowsFile": "Launcher_Win.zip"
   },
-  "notes": "v1.0.6: the whole front door speaks your language — and Windows pilots can finally walk through it. Fixed a critical Windows sign-in bug: cmd.exe mangled the inline JSON credentials (the server answered 'invalid JSON character' for correct passwords); auth now posts through a temp-file payload exactly like the game client. The launcher is fully translated — Russian and Spanish sign-in, enlistment, download, update and install screens — with a language picker on every screen and automatic locale detection on first run. One picker drives everything: the choice is shared with the game client through ~/.war-chaos-language, so the hangar, tech trees, tank gunsights and battle HUD follow automatically. The website speaks Russian and Spanish too. Battle HUD instruments (speed, fuel, throttle, rockets, shells, allies, radar) now translate, and server-side auth errors like 'Invalid login credentials' render in your language. Also fixed: a latent crash when closing the launcher mid-sign-in."
+  "notes": "v1.0.7: the hangar and tech trees are rebuilt in the War Thunder mould. Both menus now sit over a full-screen live 3D hangar backdrop — a floodlit runway and orbital pad with the selected aircraft or tank staged in the middle, soft contact shadows and moody dusk lighting. Clicking any tech-tree vehicle swaps the 3D model instantly; the new eye button opens Preview Mode, hiding the interface so you can drag to orbit and scroll to zoom (ESC or the eye exits). The interface uses dark translucent glass panels, crisp bilinear UI text, nation and Air/Ground tabs, an amber TO BATTLE! button, and custom vector Thunder Metal and Red Diamond currency icons. Every card carries a silhouette, colour-coded RBR badge (1.0–10.0) and exact TM/RD cost or OWNED, with a hover tooltip showing rank, nation, armament and stats. A five-slot crew lineup bar runs along the bottom, and double-clicking a tank card now deploys it."
 }
